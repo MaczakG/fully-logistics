@@ -13,6 +13,7 @@ import { validate } from './validate.js';
 import { closeTodosStmt, openTodo, queueEmail, rules } from './wms.js';
 import { CARRIERS } from './constants.js';
 import { TZ, nowIso } from './time.js';
+import { checkReplenish } from './stockmove.js';
 
 export const BEFORE_PICKING = ['received', 'shortage', 'pickable'];
 export const STORAGE_KINDS = ['pallet', 'shelf', 'pickface'];
@@ -131,9 +132,12 @@ export async function allocate(ctx, orderId) {
     FROM order_lines l JOIN products p ON p.id = l.product_id WHERE l.order_id = ? ORDER BY l.id`, orderId);
   const plan = [];
   const short = [];
+  const urgent = []; // the pick face is short for the order, a pallet place has it (ÁTT: urgent replenishment)
   for (const l of lines) {
     let need = l.qty - l.picked_qty - l.reserved;
-    for (const s of await freeStock(db, l.product_id, !!o.track_expiry)) {
+    const rows = await freeStock(db, l.product_id, !!o.track_expiry);
+    if (need > 0 && rows.filter((r) => r.kind === 'pickface').reduce((a, r) => a + r.free, 0) < need && rows.some((r) => r.kind !== 'pickface')) urgent.push(l.product_id);
+    for (const s of rows) {
       if (!need) break;
       const take = Math.min(need, s.free);
       plan.push({ line: l, stock: s, qty: take });
@@ -165,6 +169,7 @@ export async function allocate(ctx, orderId) {
     eventStmt(ctx, o.id, `Készlet lefoglalva (${o.track_expiry ? 'FEFO' : 'FIFO'}): ${where}.`),
     closeTodosStmt(ctx, { kind: 'order_shortage', refType: 'order', refId: o.id, decision: 'Készlet érkezett, a rendelés lefoglalva.' }),
   ]);
+  if (urgent.length) await checkReplenish(ctx, urgent, { urgent: true, orderId: o.id });
   return 'pickable';
 }
 

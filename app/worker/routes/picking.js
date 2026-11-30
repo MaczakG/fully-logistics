@@ -21,6 +21,7 @@ import { LEADS, STAFF } from '../lib/perm.js';
 import { locationByCode, logScan, movementStmt, normCode, openTodo, productByCode, scanError } from '../lib/wms.js';
 import { eventStmt, freeStock } from '../lib/orders.js';
 import { nowIso } from '../lib/time.js';
+import { checkReplenish } from '../lib/stockmove.js';
 
 export const ROUND = 8; // orders in one round
 
@@ -202,6 +203,7 @@ export function register(r) {
     statements.push(stmt(db, 'UPDATE pick_items SET picked_qty = ?, status = ? WHERE id = ?', d.qty, missing ? 'short' : 'done', it.id));
     await batch(db, statements);
     await logScan(ctx, { step: 'KS2', code: link.code, locationId: link.tote_id, message: `${it.sku} ${d.qty}/${it.qty} db → ${it.order_number}` });
+    if (d.qty > 0) await checkReplenish(ctx, [it.product_id]); // ÁTT1
 
     let replacement = null;
     if (missing) {

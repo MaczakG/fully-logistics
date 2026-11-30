@@ -132,5 +132,18 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
 
   Nincs még: „Várható visszáru” lista. Ehhez a futárok követési API-jából kellene a „visszaküldve a
   feladónak” állapot, és visszáru címkét sem generálunk még; külön egyeztetendő.
-- [ ] **7. Áttár (ÁTT1–ÁTT7) és szabad áttárolás (SZ1–SZ5).**
+- [x] **7. Áttár (ÁTT1–ÁTT7) és szabad áttárolás (SZ1–SZ5):** kézi eszközön (Kézi eszköz > Áttár).
+  Kiszedés és áttárolás után a rendszer megnézi a cikk kispolc készletét; ha a cikktörzsben
+  megadott minimum alá esett, áttár feladatot készít: raklaphelyről vagy polcról (FEFO / FIFO) a
+  cikk kispolcára, a feltöltési mennyiséget, de legfeljebb amennyi a forráson van; cikkenként egy
+  nyitott feladat. Ha egy rendelés foglalásához a kispolcon nincs elég, de raklaphelyen van, a
+  feladat sürgős (a lista tetején). A raktáros megnyitja (Folyamatban, az övé): forráshely, termék
+  vagy egységcímke, mennyiség, kispolc szkennelése; más kispolcnál megerősítés kell (EAN nélküli
+  cikknél csak a sajátja). Ha a forráson kevesebb van: a hely a Teendőkbe kerül, a maradék másik
+  forrásról jön, vagy a feladat hiánnyal zárul. A műszakvezető a félbehagyott feladatot
+  visszaállíthatja nyitottra. Szabad áttárolás csak „Szabad áttárolás” joggal: forrás, termék
+  (vagy egységcímke: a teljes egység), mennyiség, cél; a rendszer ellenőrzi a szabályokat (EAN
+  nélküli cikk csak saját vagy üres kispolcra, karantén csak karanténba, kiszedés alatt álló
+  készlet nem mozdul). Mozgatáskor a még nem kiszedés alatt álló rendelések foglalása követi az
+  árut. Asztali nézet: Folyamatok > Áttárolás.
 - [ ] **8. Mintaadatok, telepítés a teszt környezetbe (AWS).**
