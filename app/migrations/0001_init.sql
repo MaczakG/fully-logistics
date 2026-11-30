@@ -357,7 +357,8 @@ CREATE TABLE orders (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   shipped_at TEXT,
-  cancelled_at TEXT
+  cancelled_at TEXT,
+  fulfillment_synced_at TEXT                -- the parcel numbers went back to the webshop (CS8)
 );
 CREATE INDEX orders_status ON orders(status, ship_date);
 CREATE INDEX orders_client ON orders(client_id, created_at);
@@ -566,6 +567,32 @@ CREATE TABLE webshop_orders (
   fulfillment_next_at TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   UNIQUE (connection_id, remote_id)
+);
+
+-- Webshop orders that cannot be imported yet (unknown article number ...): retried on later syncs.
+CREATE TABLE webshop_pending_orders (
+  id INTEGER PRIMARY KEY,
+  connection_id INTEGER NOT NULL REFERENCES webshop_connections(id) ON DELETE CASCADE,
+  remote_id TEXT NOT NULL,
+  external_number TEXT NOT NULL DEFAULT '',
+  payload TEXT NOT NULL,
+  error TEXT NOT NULL DEFAULT '',
+  attempts INTEGER NOT NULL DEFAULT 1,
+  first_seen_at TEXT NOT NULL,
+  last_attempt_at TEXT NOT NULL,
+  next_attempt_at TEXT,
+  UNIQUE (connection_id, remote_id)
+);
+
+-- Per connection: the API token cache, pauses after refused credentials or rate limits, the run lock.
+CREATE TABLE webshop_connection_state (
+  connection_id INTEGER PRIMARY KEY REFERENCES webshop_connections(id) ON DELETE CASCADE,
+  token TEXT NOT NULL DEFAULT '',
+  backoff_until TEXT,
+  backoff_reason TEXT NOT NULL DEFAULT '',
+  failed_credentials TEXT NOT NULL DEFAULT '', -- SHA-256 of the credentials that were refused
+  failed_at TEXT,
+  lock_until TEXT
 );
 
 CREATE TABLE courier_accounts (

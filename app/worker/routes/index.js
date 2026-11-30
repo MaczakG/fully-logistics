@@ -6,8 +6,9 @@ import * as masterdata from './masterdata.js';
 import * as admin from './admin.js';
 import * as receiving from './receiving.js';
 import * as putaway from './putaway.js';
+import * as orders from './orders.js';
 
-const MODULES = [core, users, masterdata, admin, receiving, putaway];
+const MODULES = [core, users, masterdata, admin, receiving, putaway, orders];
 
 export function registerAll(router) {
   for (const m of MODULES) m.register(router);

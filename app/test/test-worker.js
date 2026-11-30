@@ -12,6 +12,7 @@ import * as accounts from '../worker/lib/accounts.js';
 import * as crypto from '../worker/lib/crypto.js';
 import * as wms from '../worker/lib/wms.js';
 import { scheduled } from '../worker/cron.js';
+import { listPlatforms, runWithMockedHttp, testConnection } from '../worker/integrations/webshops/index.js';
 
 // Splits SQL text into statements at semicolons outside quotes and comments.
 function splitSql(text) {
@@ -37,9 +38,9 @@ function splitSql(text) {
   return out;
 }
 
-const LIBS = { accounts, crypto, wms, cron: { scheduled } };
+const LIBS = { accounts, crypto, wms, cron: { scheduled }, webshops: { runWithMockedHttp, listPlatforms, testConnection } };
 // Functions whose first parameter is env rather than ctx.
-const TAKES_ENV = /^(accounts|crypto)\.|^cron\.scheduled$/;
+const TAKES_ENV = /^(accounts|crypto|webshops)\.|^cron\.scheduled$/;
 // Functions whose first parameter is the D1 database.
 const TAKES_DB = /^wms\.(productByCode|searchProducts|locationByCode|rules)$/;
 

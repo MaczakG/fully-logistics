@@ -12,7 +12,6 @@
 // Statuses: orderStatus links; names come from /orderStatusDescriptions.
 // Fulfilment: PUT /orders/{id} { orderStatus: { id } }. The public API has no tracking number field;
 //   optionally the tracking number is appended to the order comment.
-// Stock: GET /products?sku=..., then PUT /products/{id} { stock1 }.
 
 import {
   WebshopError, commonSettingFields, excerpt, fromBudapestLocal, isCod, joinParts, list, money, orderInput, orderLines, remoteOrder, resolveShipping,
@@ -23,7 +22,7 @@ const PER_PAGE = 50;
 
 export const credentialFields = [
   { key: 'client_id', label: 'API kliens azonosító (Client ID)', type: 'text', required: true,
-    help: 'A bolt adminjában: Beállítások > API beállítások, egyedi API kliens. Jogosultságok: rendelések olvasása és írása, rendelési állapotok olvasása (készlethez termékek írása).' },
+    help: 'A bolt adminjában: Beállítások > API beállítások, egyedi API kliens. Jogosultságok: rendelések olvasása és írása, rendelési állapotok olvasása.' },
   { key: 'client_secret', label: 'API kliens titkos kulcs (Client secret)', type: 'password', required: true, help: 'Az API kliens létrehozásakor kapott titkos kulcs.' },
 ];
 
@@ -248,22 +247,6 @@ export function connect({ shopUrl, credentials = {}, settings, http, tokens }) {
       if (!Object.keys(body).length) return { message: 'A rendelés már feladott állapotú volt a Shoprenterben.', already: true };
       await request('order.update', `/orders/${id}`, { method: 'PUT', body });
       return { message: 'Feladott állapotra állítva a Shoprenterben.' };
-    },
-
-    async pushStock(items) {
-      const out = { updated: [], missing: [], failed: [] };
-      for (const it of items) {
-        const res = await request('stock.find', '/products', { query: { sku: it.sku, full: '1', limit: '5' } });
-        const p = (res.data.items || []).find((x) => x.sku === it.sku);
-        if (!p) {
-          out.missing.push(it.sku);
-          continue;
-        }
-        const id = p.id || tail(p.href);
-        await request('stock.update', `/products/${encodeURIComponent(id)}`, { method: 'PUT', body: { stock1: String(it.qty) } });
-        out.updated.push(it.sku);
-      }
-      return out;
     },
   };
 }

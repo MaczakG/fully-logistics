@@ -1,0 +1,298 @@
+/* Rendelések (docs/specifikacio.md 4., MR1-MR4) and the webshop connections they come from.
+   #/rendelesek            the list (status, client, ship date), a manual order for the shift lead
+   #/rendelesek/<id>       lines with their reservations (which location, how many, LOT), the
+                           history, the parcels; re-check the stock, cancel
+   #/beallitasok/webshopok the webshop connections (MR1): credentials, settings, test, import now */
+(() => {
+  'use strict';
+  const FL = window.FL;
+  const { html, ui, api, fmt } = FL;
+  const BASE = '#/rendelesek';
+
+  const carrierName = (c) => (c ? FL.state.meta.carriers[c] || c : '');
+
+  /* ---------------------------------------------------------------- list */
+  async function list(root, ctx) {
+    root.classList.add('list-page');
+    const q = ctx.query.get('q') || '';
+    const status = ctx.query.get('status') ?? 'open';
+    const client = ctx.query.get('client_id') || '';
+    const day = ctx.query.get('ship_date') || '';
+    const [{ items }, clients] = await Promise.all([api.get('/api/orders', { q, status, client_id: client, ship_date: day }), ui.clientOptions()]);
+    const statuses = FL.state.meta.statuses.order;
+    const columns = [
+      { key: 'number', label: 'Szám', render: (o) => html`<a href="${BASE}/${o.id}">${o.number}</a>` },
+      { key: 'external_number', label: 'Webshop szám' },
+      { key: 'client_code', label: 'Ügyfél' },
+      { key: 'customer_name', label: 'Vásárló' },
+      { key: 'city', label: 'Város' },
+      { key: 'carrier', label: 'Futár', render: (o) => carrierName(o.carrier) },
+      { key: 'pieces', label: 'Db', align: 'num', render: (o) => fmt.int(o.pieces) },
+      { key: 'status', label: 'Állapot', render: (o) => FL.status('order', o.status) },
+      { key: 'ship_date', label: 'Feladás napja', render: (o) => fmt.date(o.ship_date) },
+      { key: 'created_at', label: 'Beérkezett', render: (o) => fmt.dateTime(o.created_at) },
+    ];
+    root.innerHTML = String(html`
+      ${ui.pageHead({ title: 'Rendelések', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>
+        ${FL.isLead() ? html`<button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Kézi rendelés</button>` : ''}` })}
+      <form class="toolbar" data-filters role="search">
+        <div class="field field--grow"><label for="or-q">Keresés</label><input class="input" id="or-q" name="q" type="search" value="${q}" placeholder="Szám, webshop szám, vásárló, város" autocomplete="off"></div>
+        ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
+        ${ui.field({ name: 'status', label: 'Állapot', type: 'select', value: status, placeholder: 'Mind', options: [['open', 'Nyitott (nincs feladva)'], ...Object.entries(statuses).map(([k, s]) => [k, s.label])] })}
+        ${ui.field({ name: 'ship_date', label: 'Feladás napja', type: 'date', value: day })}
+        ${ui.searchButtons(q || status !== 'open' || client || day ? { href: BASE } : {})}
+      </form>
+      ${ui.table({ caption: 'Rendelések', rows: items, columns, rowHref: (o) => `${BASE}/${o.id}`, empty: 'Nincs a szűrésnek megfelelő rendelés.' })}`);
+    ui.enableRowLinks(root);
+    root.querySelector('[data-filters]').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = e.target;
+      FL.go(`${BASE}${FL.qs({ q: f.q.value.trim(), client_id: f.client_id.value, status: f.status.value === 'open' ? '' : f.status.value || 'all', ship_date: f.ship_date.value })}`);
+    });
+    ui.bind(root, { export: () => ui.exportCsv('rendelesek', columns, items), new: () => manualOrder(clients) });
+    return null;
+  }
+
+  // A manual order: when the webshop cannot send it (the shift lead types it in).
+  function manualOrder(clients) {
+    const lines = [{ product: null, qty: '' }];
+    let clientId = '';
+    const lineRows = () => html`${lines.map((l, i) => html`<div class="order-line">
+      ${ui.field({ name: `p_${i}`, label: i ? '' : 'Cikk', type: 'search', value: l.product ? `${l.product.sku} ${l.product.name}` : '', placeholder: 'Cikkszám vagy név' })}
+      ${ui.field({ name: `q_${i}`, label: i ? '' : 'Db', type: 'number', int: true, min: 1, value: l.qty })}
+      <button class="btn btn--ghost btn--icon" type="button" data-drop="${i}" aria-label="Sor törlése" ${lines.length === 1 ? 'disabled' : ''}>${FL.icon('trash')}</button></div>`)}`;
+    ui.dialog({
+      title: 'Kézi rendelés',
+      size: 'wide',
+      submitLabel: 'Rendelés rögzítése',
+      body: html`${ui.notice('A rendelések a webshopból érkeznek automatikusan. Kézzel csak akkor rögzíts, ha a webshop nem tudja elküldeni.', 'info')}
+        <div class="form-grid">
+          ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients })}
+          ${ui.field({ name: 'external_number', label: 'Webshop rendelésszám', optional: true })}
+          ${ui.field({ name: 'customer_name', label: 'Vásárló neve', required: true })}
+          ${ui.field({ name: 'company', label: 'Cégnév', optional: true })}
+          ${ui.field({ name: 'zip', label: 'Irányítószám', required: true })}
+          ${ui.field({ name: 'city', label: 'Város', required: true })}
+          ${ui.field({ name: 'address', label: 'Cím', required: true, span: 2 })}
+          ${ui.field({ name: 'phone', label: 'Telefon', optional: true })}
+          ${ui.field({ name: 'email', label: 'E-mail', type: 'email', optional: true })}
+          ${ui.field({ name: 'carrier', label: 'Futár', type: 'select', required: true, placeholder: 'Válassz', options: Object.entries(FL.state.meta.carriers) })}
+          ${ui.field({ name: 'pickup_point', label: 'Átvevőpont azonosító', optional: true })}
+          ${ui.field({ name: 'cod_amount', label: 'Utánvét (Ft)', type: 'number', min: 0, optional: true })}
+          ${ui.field({ name: 'note', label: 'Megjegyzés', type: 'textarea', rows: 2, optional: true, span: 'all' })}
+        </div>
+        <h3>Tételek</h3><div data-lines></div>
+        <button class="btn" type="button" data-add>${FL.icon('plus')}Új sor</button>`,
+      onOpen: (dlg) => {
+        const box = dlg.form.querySelector('[data-lines]');
+        const draw = () => {
+          box.innerHTML = String(lineRows());
+          lines.forEach((l, i) => {
+            const input = box.querySelector(`[name="p_${i}"]`);
+            ui.autocomplete(input, {
+              source: async (q) => (clientId ? (await api.get('/api/products/find', { client_id: clientId, q })).items : []),
+              label: (p) => `${p.sku} ${p.name}`,
+              sub: (p) => p.codes || '',
+              onSelect: (p) => { l.product = p; input.value = `${p.sku} ${p.name}`; },
+            });
+            box.querySelector(`[name="q_${i}"]`).addEventListener('input', (e) => { l.qty = e.target.value; });
+          });
+          box.querySelectorAll('[data-drop]').forEach((b) => b.addEventListener('click', () => { lines.splice(Number(b.dataset.drop), 1); draw(); }));
+        };
+        dlg.form.client_id.addEventListener('change', (e) => { clientId = e.target.value; lines.forEach((l) => { l.product = null; }); draw(); });
+        dlg.form.querySelector('[data-add]').addEventListener('click', () => { lines.push({ product: null, qty: '' }); draw(); });
+        draw();
+      },
+      onSubmit: async (form) => {
+        const v = ui.formValues(form);
+        const body = { ...v, client_id: Number(v.client_id) || null, cod_amount: v.cod_amount || 0, lines: lines.filter((l) => l.product).map((l) => ({ product_id: l.product.id, qty: Number(l.qty) })) };
+        for (const k of Object.keys(body)) if (/^[pq]_\d+$/.test(k)) delete body[k];
+        const o = await api.post('/api/orders', body);
+        ui.toast(`${o.number} rögzítve: ${FL.statusLabel('order', o.status)}.`, 'ok');
+        FL.go(`${BASE}/${o.id}`);
+      },
+    });
+  }
+
+  /* ---------------------------------------------------------------- detail */
+  async function detail(root, id) {
+    const o = await api.get(`/api/orders/${id}`);
+    const lead = FL.isLead();
+    const lineCols = [
+      { key: 'name', label: 'Cikk', render: (l) => `${l.sku} ${l.name}` },
+      { key: 'qty', label: 'Rendelt', align: 'num', render: (l) => fmt.int(l.qty) },
+      { key: 'reservations', label: 'Foglalás (hely: db)', render: (l) => l.reservations.map((r) => `${r.location}: ${fmt.int(r.qty)}${r.lot ? ` (LOT ${r.lot}${r.expiry ? `, ${fmt.date(r.expiry)}` : ''})` : ''}`).join('; ') },
+      { key: 'picked_qty', label: 'Kiszedve', align: 'num', render: (l) => fmt.int(l.picked_qty) },
+      { key: 'packed_qty', label: 'Csomagolva', align: 'num', render: (l) => fmt.int(l.packed_qty) },
+    ];
+    const eventCols = [
+      { key: 'at', label: 'Mikor', render: (e) => fmt.dateTime(e.at) },
+      { key: 'text', label: 'Esemény' },
+      { key: 'user_name', label: 'Ki', render: (e) => e.user_name || 'Rendszer' },
+    ];
+    const pkgCols = [
+      { key: 'seq', label: 'Csomag', render: (p) => `${p.seq}.` },
+      { key: 'carrier', label: 'Futár', render: (p) => carrierName(p.carrier) },
+      { key: 'tracking_number', label: 'Csomagszám' },
+      { key: 'weight_g', label: 'Súly', align: 'num', render: (p) => (p.weight_g ? fmt.kg(p.weight_g / 1000) : '') },
+      { key: 'label_id', label: 'Címke', render: (p) => (p.label_id ? html`<a href="${api.documentUrl(p.label_id, true)}" target="_blank" rel="noopener">PDF</a>` : '') },
+    ];
+    const canCancel = lead && !['shipped', 'cancelled'].includes(o.status);
+    root.innerHTML = String(html`
+      ${ui.pageHead({ title: `${o.number} · ${o.customer_name}`, crumb: { href: BASE, label: 'Rendelések' }, actions: html`
+        ${lead && o.status === 'shortage' ? html`<button class="btn" type="button" data-action="allocate">${FL.icon('arrow-clockwise')}Készlet újraellenőrzése</button>` : ''}
+        ${canCancel ? html`<button class="btn btn--danger" type="button" data-action="cancel">${FL.icon('x')}Rendelés törlése</button>` : ''}` })}
+      <section class="panel">${ui.facts([
+        { label: 'Állapot', value: FL.status('order', o.status) },
+        { label: 'Ügyfél', value: `${o.client_name} (${o.client_code})` },
+        { label: 'Forrás', value: o.source === 'manual' ? 'Kézi rögzítés' : html`${o.platform || o.source}${o.external_number ? ` · ${o.external_number}` : ''}` },
+        { label: 'Vásárló', value: [o.customer_name, o.company].filter(Boolean).join(', ') },
+        { label: 'Cím', value: [o.zip, o.city, o.address].filter(Boolean).join(' ') },
+        { label: 'Elérhetőség', value: [o.phone, o.email].filter(Boolean).join(' · ') || '-' },
+        { label: 'Futár', value: [carrierName(o.carrier), o.service, o.pickup_point && `átvevőpont: ${o.pickup_point}`].filter(Boolean).join(' · ') || '-' },
+        ...(o.cod_amount ? [{ label: 'Utánvét', value: fmt.money(o.cod_amount) }] : []),
+        { label: 'Feladás napja', value: fmt.date(o.ship_date) },
+        ...(o.note ? [{ label: 'Megjegyzés', value: o.note }] : []),
+      ])}</section>
+      <section class="panel"><h2>Tételek</h2>${ui.table({ caption: 'Tételek', rows: o.lines, columns: lineCols })}</section>
+      ${o.packages.length ? html`<section class="panel"><h2>Csomagok</h2>${ui.table({ caption: 'Csomagok', rows: o.packages, columns: pkgCols })}</section>` : ''}
+      <section class="panel"><h2>Előzmények</h2>${ui.table({ caption: 'Előzmények', rows: o.events, columns: eventCols })}</section>`);
+    ui.bind(root, {
+      allocate: async (el) => ui.run(el, async () => {
+        const r = await api.post(`/api/orders/${o.id}/allocate`);
+        ui.toast(r.status === 'pickable' ? 'A készlet lefoglalva, a rendelés kiszedhető.' : 'Még mindig nincs elég készlet.', r.status === 'pickable' ? 'ok' : 'info');
+        FL.reload();
+      }),
+      cancel: () => ui.dialog({
+        title: `${o.number} törlése`,
+        size: 'narrow',
+        submitLabel: 'Törlés',
+        submitTone: 'danger',
+        body: html`<p>${['received', 'shortage', 'pickable'].includes(o.status) ? 'A foglalás felszabadul.' : 'A rendelés már kiszedés alatt van: a kiszedett árut vissza kell tárolni (teendő készül róla).'}</p>
+          ${ui.field({ name: 'reason', label: 'Miért?', type: 'textarea', rows: 2, required: true })}`,
+        onSubmit: async (form) => {
+          await api.post(`/api/orders/${o.id}/cancel`, ui.formValues(form));
+          ui.toast('A rendelés törölve.', 'ok');
+          FL.reload();
+        },
+      }),
+    });
+    return null;
+  }
+
+  FL.view('orders', {
+    render(root, ctx) {
+      const [id] = ctx.params;
+      return id ? detail(root, Number(id)) : list(root, ctx);
+    },
+  });
+
+  /* ---------------------------------------------------------------- webshop connections */
+  // Inputs from the platform's field definitions: credentials "cred_<key>", settings "set_<key>".
+  function platformFields(def, conn) {
+    if (!def) return '';
+    const masked = conn ? conn.credentials || {} : {};
+    const settings = conn ? conn.settings || {} : {};
+    const creds = (def.credentialFields || []).map((f) => {
+      const saved = masked[f.key];
+      const t = String(f.type || 'password').toLowerCase();
+      if (t === 'select') return ui.field({ name: `cred_${f.key}`, label: f.label, type: 'select', options: f.options || [], required: !!f.required && !saved, placeholder: saved ? 'Mentett érték megtartása' : 'Válassz', hint: f.help || '' });
+      return ui.field({ name: `cred_${f.key}`, label: f.label, type: ['text', 'url', 'email'].includes(t) ? 'text' : 'password', required: !!f.required && !saved, optional: !f.required,
+        placeholder: saved ? `Mentve: ${saved}` : '', hint: [saved ? 'Hagyd üresen, ha nem változik.' : '', f.help || ''].filter(Boolean).join(' '), attrs: 'autocomplete="new-password" spellcheck="false"' });
+    });
+    const sets = (def.settingFields || []).map((f) => {
+      const value = settings[f.key] !== undefined ? settings[f.key] : f.default;
+      const t = String(f.type || 'text').toLowerCase();
+      const common = { name: `set_${f.key}`, label: f.label, required: !!f.required, optional: !f.required && t !== 'checkbox', hint: f.help || '', value };
+      if (t === 'checkbox') return ui.field({ ...common, type: 'checkbox', span: 'all' });
+      if (t === 'select') return ui.field({ ...common, type: 'select', options: f.options || [], placeholder: f.required ? undefined : 'Nincs megadva' });
+      if (t === 'number') return ui.field({ ...common, type: 'number' });
+      return ui.field({ ...common, type: 'text', span: 'all' });
+    });
+    return html`${creds.length ? html`<h3>Hozzáférési adatok</h3><p class="small muted">Titkosítva tároljuk, és nem küldjük vissza a böngészőbe.</p><div class="form-grid">${creds}</div>` : ''}
+      ${sets.length ? html`<h3>Beállítások</h3><div class="form-grid">${sets}</div>` : ''}`;
+  }
+
+  function connectionDialog(defs, clients, conn) {
+    let def = conn ? defs.find((d) => d.code === conn.platform) : defs[0];
+    ui.dialog({
+      title: conn ? `${conn.platform_name}: ${conn.client_name}` : 'Új webshop kapcsolat',
+      size: 'wide',
+      submitLabel: conn ? 'Mentés' : 'Kapcsolat felvétele',
+      body: html`<div class="form-grid">
+          ${conn ? '' : ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients })}
+          ${conn ? '' : ui.field({ name: 'platform', label: 'Platform', type: 'select', options: defs.map((d) => [d.code, d.name]), value: def.code, required: true })}
+          ${ui.field({ name: 'shop_url', label: 'Webshop címe', value: conn ? conn.shop_url : '', required: true, placeholder: 'https://bolt.hu', attrs: 'inputmode="url" spellcheck="false"' })}
+          ${ui.field({ name: 'active', label: 'Aktív (a rendelések 10 percenként érkeznek)', type: 'checkbox', value: conn ? conn.active : true, span: 'all' })}
+        </div><div data-platform-fields>${platformFields(def, conn)}</div>`,
+      onOpen: ({ form }) => {
+        const sel = form.querySelector('[name="platform"]');
+        if (sel) sel.addEventListener('change', () => { def = defs.find((d) => d.code === sel.value); form.querySelector('[data-platform-fields]').innerHTML = String(platformFields(def, null)); });
+      },
+      onSubmit: async (form) => {
+        const v = ui.formValues(form);
+        const body = { shop_url: v.shop_url, active: v.active, credentials: {}, settings: {} };
+        if (!conn) Object.assign(body, { platform: v.platform, client_id: Number(v.client_id) || null });
+        for (const [k, val] of Object.entries(v)) {
+          if (k.startsWith('cred_')) { if (val !== '') body.credentials[k.slice(5)] = val; } else if (k.startsWith('set_')) body.settings[k.slice(4)] = val;
+        }
+        if (conn && !Object.keys(body.credentials).length) delete body.credentials;
+        if (conn) await api.patch(`/api/webshops/${conn.id}`, body);
+        else await api.post('/api/webshops', body);
+        ui.toast(conn ? 'Webshop kapcsolat mentve.' : 'Webshop kapcsolat felvéve. Teszteld a kapcsolatot.', 'ok');
+        FL.reload();
+      },
+    });
+  }
+
+  FL.settingsSection('webshopok', async (root) => {
+    root.classList.add('list-page');
+    const [d, clients] = await Promise.all([api.get('/api/webshops'), ui.clientOptions()]);
+    const columns = [
+      { key: 'client_name', label: 'Ügyfél', render: (c) => html`<button class="link-btn" type="button" data-action="edit" data-id="${c.id}">${c.client_name}</button>` },
+      { key: 'platform_name', label: 'Platform' },
+      { key: 'shop_url', label: 'Webshop' },
+      { key: 'active', label: 'Állapot', render: (c) => (c.active ? 'Aktív' : 'Kikapcsolva') },
+      { key: 'last_sync_at', label: 'Utolsó szinkron', render: (c) => (c.last_sync_at ? fmt.dateTime(c.last_sync_at) : 'Még nem volt') },
+      { key: 'pending', label: 'Nem importálható', align: 'num', render: (c) => (c.pending ? html`<button class="link-btn" type="button" data-action="pending" data-id="${c.id}">${fmt.int(c.pending)}</button>` : '') },
+      { key: 'last_error', label: 'Hiba', render: (c) => c.credentials_error || c.last_error },
+      { key: 'act', label: '', cls: 'w-actions', render: (c) => html`<button class="btn btn--sm" type="button" data-action="test" data-id="${c.id}">Teszt</button>
+        <button class="btn btn--sm" type="button" data-action="sync" data-id="${c.id}" ${c.active ? '' : 'disabled'}>Szinkron most</button>
+        <button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="del" data-id="${c.id}" aria-label="Törlés">${FL.icon('trash')}</button>` },
+    ];
+    root.innerHTML = String(html`
+      ${ui.pageHead({ title: 'Webshop kapcsolatok', actions: html`<button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új kapcsolat</button>` })}
+      ${ui.notice('A rendelések a webshopokból API-n érkeznek, 10 percenként (MR1). Feladáskor a csomagszám és az állapot visszamegy a webshopba (CS8).', 'info')}
+      ${ui.table({ caption: 'Webshop kapcsolatok', rows: d.items, columns, empty: 'Még nincs webshop kapcsolat.' })}`);
+    const byId = (el) => d.items.find((c) => c.id === Number(el.dataset.id));
+    ui.bind(root, {
+      new: () => connectionDialog(d.platforms, clients, null),
+      edit: (el) => connectionDialog(d.platforms, clients, byId(el)),
+      test: (el) => ui.run(el, async () => {
+        const r = await api.post(`/api/webshops/${el.dataset.id}/test`);
+        ui.toast(r.result.message, r.result.ok ? 'ok' : 'error');
+      }),
+      sync: (el) => ui.run(el, async () => {
+        const r = (await api.post(`/api/webshops/${el.dataset.id}/sync`)).result;
+        ui.toast(`${r.imported} új rendelés${r.cancelled ? `, ${r.cancelled} törölve` : ''}${r.errors.length ? `. Hiba: ${r.errors[0]}` : '.'}`, r.errors.length ? 'error' : 'ok');
+        FL.reload();
+      }),
+      pending: async (el) => {
+        const { items } = await api.get(`/api/webshops/${el.dataset.id}/pending`);
+        ui.dialog({
+          title: 'Nem importálható rendelések', size: 'wide', hideSubmit: true, cancelLabel: 'Bezárás',
+          body: html`<p class="muted">Ezeket a rendszer újrapróbálja; legtöbbször egy hiányzó cikk felvétele megoldja.</p>${ui.table({ caption: 'Nem importálható', rows: items, columns: [
+            { key: 'external_number', label: 'Rendelés' }, { key: 'error', label: 'Hiba' }, { key: 'attempts', label: 'Próbálkozás', align: 'num' },
+            { key: 'first_seen_at', label: 'Először', render: (x) => fmt.dateTime(x.first_seen_at) }] })}`,
+        });
+      },
+      del: async (el) => {
+        const c = byId(el);
+        if (!(await ui.confirm({ title: 'Kapcsolat törlése', text: `${c.platform_name}: ${c.shop_url}. A már beérkezett rendelések megmaradnak.`, confirmLabel: 'Törlés', tone: 'danger' }))) return;
+        await api.del(`/api/webshops/${c.id}`);
+        FL.reload();
+      },
+    });
+    return null;
+  });
+})();

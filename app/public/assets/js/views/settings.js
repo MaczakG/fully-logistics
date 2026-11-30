@@ -1,6 +1,6 @@
 /* Beállítások (#/beallitasok/...): Felhasználók (four roles, the client of a portal user, the
    "Szabad áttárolás" right), Általános (company, 14:00 cut-off, putaway hours, the two buttons of
-   VR7), Kimenő e-mailek (ÁT9, VR8). */
+   VR7), Kimenő e-mailek (ÁT9, VR8); other files add sections with FL.settingsSection. */
 (() => {
   'use strict';
   const FL = window.FL;
@@ -143,9 +143,14 @@
     ui.bind(root, { export: () => ui.exportCsv('emailek', columns, items) });
   }
 
+  // Sections other files add (views/orders.js: webshopok).
+  const extra = {};
+  FL.settingsSection = (key, render) => { extra[key] = render; };
+
   FL.view('settings', {
     async render(root, ctx) {
       const [section] = ctx.params;
+      if (extra[section]) return extra[section](root, ctx);
       if (section === 'altalanos') return general(root, ctx);
       root.classList.add('list-page');
       if (section === 'emailek') return emails(root, ctx);

@@ -23,6 +23,8 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
 | Aláírás | A kézi eszköz képernyőjén, ujjal; képként tárolva. |
 | Címkék (hely, egység, rekesz) | Böngészőből nyomtatható címkelap (címkenyomtatóra méretezve). |
 | Táblázatok | Minden sor egysoros: nincs második sor a cellában, a hosszú szöveg levágva (…), a teljes szöveg a cella súgójában. |
+| Kézi rendelés | A műszakvezető kézzel is rögzíthet rendelést (ha a webshop nem tudja elküldeni); ugyanúgy foglal, mint a webshopos. |
+| Készlet visszaküldése a webshopba | Nincs a folyamatban, ezért kikerült (a webshop kapcsolat csak rendelést hoz és feladást küld vissza). |
 
 ## Adatmodell (új)
 
@@ -81,8 +83,15 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   fér el; polcon „elfér” = ott már van ugyanebből a cikkből. Teli raklap (a cikk teli raklap
   mennyisége) → üres raklaphely; fél raklap vagy doboz → polc vagy raklaphely, a cikk tárolási
   módja dönti el, melyik az első.
-- [ ] **3. Rendelések (MR1–MR4):** webshop import, elérhető készlet, készlethiány, foglalás
-  FEFO / FIFO.
+- [x] **3. Rendelések (MR1–MR4):** a rendelések a webshopokból érkeznek (Shopify, WooCommerce,
+  Shoprenter, UNAS; 10 percenként, Beállítások > Webshop kapcsolatok). Ismeretlen cikkszámú
+  rendelés vár, és a cikk felvétele után magától bekerül. Beérkezéskor a rendszer a teljes rendelést
+  konkrét helyekre foglalja (FEFO, ha az ügyfélnél be van kapcsolva a lejárat kezelés, különben
+  FIFO; egyezésnél a kispolc elöl) → „Kiszedhető”; ha bármelyik tételből nincs elég elérhető
+  készlet → „Készlethiány”, teendő a műszakvezetőnek, értesítő e-mail az ügyfélnek, és minden
+  betárolás után (BT9) újra ellenőrzi. Feladás napja: 14:00-ig beérkezett rendelés aznap
+  (munkanapon), később érkezett a következő munkanapon. Webshopban törölt rendelés: kiszedés előtt
+  a foglalás felszabadul, utána teendő a visszatárolásra. Asztali nézet: Folyamatok > Rendelések.
 - [ ] **4. Kiszedés (KS1–KS5):** kiszedési kör, rekeszek, hiány és másik hely.
 - [ ] **5. Csomagolás és kiadás (CS1–CS8):** ellenőrző szkennelés, csomagolóanyag, számolt súly,
   futárcímke, átadás, feladás a webshopnak.

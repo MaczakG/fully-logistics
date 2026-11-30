@@ -9,13 +9,10 @@
 //   - older apps created in the Shopify admin: the Admin API access token (shpat_...).
 //   Every request sends the token in X-Shopify-Access-Token.
 // Scopes: read_orders, read_merchant_managed_fulfillment_orders, write_merchant_managed_fulfillment_orders
-//   (and read_products, read_inventory, write_inventory for the stock sync).
 //
 // Orders: orders(query: "updated_at:>='...'", sortKey: UPDATED_AT) with cursor pagination.
 // Fulfilment: order.fulfillmentOrders (those that support CREATE_FULFILLMENT), then one
 //   fulfillmentCreate per assigned location with trackingInfo { company, number, url }.
-// Stock: productVariants by SKU, then inventorySetQuantities (name "available") at the configured
-//   location, with the @idempotent directive that 2026-04 and later require.
 
 import {
   WebshopError, commonSettingFields, isCod, isoSeconds, joinParts, list, money, orderInput, orderLines, remoteOrder, resolveShipping,
@@ -73,18 +70,6 @@ export const FULFILLMENT_CREATE = `mutation FlFulfillmentCreate($fulfillment: Fu
   }
 }`;
 
-export const VARIANTS_QUERY = `query FlVariants($query: String!) {
-  productVariants(first: 100, query: $query) {
-    nodes { sku inventoryItem { id tracked } }
-  }
-}`;
-
-const STOCK_MUTATION = (key) => `mutation FlSetStock($input: InventorySetQuantitiesInput!) {
-  inventorySetQuantities(input: $input) @idempotent(key: "${key}") {
-    userErrors { field message code }
-  }
-}`;
-
 // Names Shopify knows (it builds the tracking link itself for those it supports).
 const COMPANY = { gls: 'GLS', dpd: 'DPD', dhl: 'DHL Express', mpl: 'Magyar Posta', foxpost: 'Foxpost' };
 
@@ -104,8 +89,6 @@ export const settingFields = [
     help: 'Ha a csomagpontválasztó alkalmazás a rendelés további adatai (note attributes) között adja át a csomagpont azonosítót, add meg a mező nevét.' },
   { key: 'notify_customer', label: 'Vásárló értesítése feladáskor', type: 'checkbox', required: false, default: true,
     help: 'A Shopify elküldi a vásárlónak a szállítási értesítőt a csomagszámmal.' },
-  { key: 'stock_location_id', label: 'Shopify helyszín azonosító (készlethez)', type: 'text', required: false, default: '',
-    help: 'Csak a készlet visszaküldéséhez: a raktárunkat jelentő Shopify helyszín azonosítója (szám vagy gid://shopify/Location/...).' },
   ...commonSettingFields({ codDefault: 'Cash on Delivery (COD), Utánvét' }),
 ];
 
@@ -292,48 +275,6 @@ export function connect({ shopUrl, credentials = {}, settings, http, tokens, sle
         if (errs && errs.length) throw new WebshopError(`Shopify: ${errs.map((e) => e.message).join('; ').slice(0, 500)}`, { kind: 'data' });
       }
       return { message: 'Teljesítve a Shopifyban.' };
-    },
-
-    // items: [{ sku, qty }] -> { updated: [sku], missing: [sku], failed: [{ sku, message }] }
-    async pushStock(items) {
-      const raw = settings.stock_location_id;
-      if (!raw) throw new WebshopError('A készlet visszaküldéséhez add meg a Shopify helyszín azonosítóját a kapcsolat beállításaiban.', { kind: 'config' });
-      const locationId = /^\d+$/.test(raw) ? `gid://shopify/Location/${raw}` : raw;
-      const out = { updated: [], missing: [], failed: [] };
-      for (let i = 0; i < items.length; i += 25) {
-        const chunk = items.slice(i, i + 25);
-        const query = chunk.map((it) => `sku:"${String(it.sku).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(' OR ');
-        const data = await graphql('stock.variants', VARIANTS_QUERY, { query });
-        const bySku = new Map();
-        for (const v of (data.productVariants && data.productVariants.nodes) || []) {
-          if (!v.inventoryItem) continue;
-          if (!bySku.has(v.sku)) bySku.set(v.sku, []);
-          bySku.get(v.sku).push(v.inventoryItem);
-        }
-        const quantities = [];
-        const sent = [];
-        for (const it of chunk) {
-          const inv = bySku.get(it.sku);
-          if (!inv) {
-            out.missing.push(it.sku);
-            continue;
-          }
-          if (!inv.some((x) => x.tracked)) {
-            out.failed.push({ sku: it.sku, message: 'A Shopifyban nincs bekapcsolva a készletkövetés.' });
-            continue;
-          }
-          for (const x of inv.filter((y) => y.tracked)) quantities.push({ inventoryItemId: x.id, locationId, quantity: it.qty, changeFromQuantity: null });
-          sent.push(it.sku);
-        }
-        if (!quantities.length) continue;
-        const res = await graphql('stock.set', STOCK_MUTATION(crypto.randomUUID()), { input: { name: 'available', reason: 'correction', quantities } });
-        const errs = res.inventorySetQuantities ? res.inventorySetQuantities.userErrors : [];
-        if (errs && errs.length) {
-          const message = errs.map((e) => e.message).join('; ').slice(0, 300);
-          for (const sku of sent) out.failed.push({ sku, message });
-        } else out.updated.push(...sent);
-      }
-      return out;
     },
   };
 }

@@ -7,9 +7,6 @@
 // Fulfilment: PUT /wp-json/wc/v3/orders/<id> { status: "completed" }, a customer note
 //   POST /wp-json/wc/v3/orders/<id>/notes { note, customer_note: true }, and optionally the official
 //   Shipment Tracking extension: POST /wp-json/wc-shipment-tracking/v3/orders/<id>/shipment-trackings.
-// Stock: GET /wp-json/wc/v3/products?sku=..., then POST /wp-json/wc/v3/products/batch
-//   { update: [{ id, manage_stock: true, stock_quantity }] } (variations through
-//   /products/<parent>/variations/batch when the product found is a variation).
 // Pickup points: the meta key the pickup point plugin writes to the order (default
 //   "_vp_woo_pont_point_id", the "Csomagpontok és Címkék WooCommerce-hez" plugin, which also
 //   writes the provider to "_vp_woo_pont_provider").
@@ -204,44 +201,6 @@ export function connect({ shopUrl, credentials = {}, settings, http }) {
         await request('order.complete', `wc/v3/orders/${id}`, { method: 'PUT', body: { status: 'completed' } });
       }
       return { message: 'Teljesítve a WooCommerce-ben.' };
-    },
-
-    async pushStock(items) {
-      const out = { updated: [], missing: [], failed: [] };
-      const simple = [];
-      const variations = new Map();
-      for (const it of items) {
-        const res = await request('stock.find', 'wc/v3/products', { query: { sku: it.sku, per_page: '5' } });
-        const p = (Array.isArray(res.data) ? res.data : []).find((x) => x.sku === it.sku);
-        if (!p) {
-          out.missing.push(it.sku);
-          continue;
-        }
-        if (p.type === 'variable') {
-          out.failed.push({ sku: it.sku, message: 'Változatos termék: a változatok cikkszámára küldjük a készletet.' });
-          continue;
-        }
-        const row = { id: p.id, manage_stock: true, stock_quantity: it.qty };
-        if (p.type === 'variation' && p.parent_id) {
-          if (!variations.has(p.parent_id)) variations.set(p.parent_id, []);
-          variations.get(p.parent_id).push({ row, sku: it.sku });
-        } else simple.push({ row, sku: it.sku });
-      }
-      const send = async (path, group) => {
-        for (let i = 0; i < group.length; i += 100) {
-          const chunk = group.slice(i, i + 100);
-          const res = await request('stock.batch', path, { method: 'POST', body: { update: chunk.map((c) => c.row) } });
-          const results = Array.isArray(res.data.update) ? res.data.update : [];
-          for (const c of chunk) {
-            const r = results.find((x) => x && x.id === c.row.id);
-            if (r && r.error) out.failed.push({ sku: c.sku, message: String(r.error.message || 'hiba').slice(0, 200) });
-            else out.updated.push(c.sku);
-          }
-        }
-      };
-      if (simple.length) await send('wc/v3/products/batch', simple);
-      for (const [parent, group] of variations) await send(`wc/v3/products/${parent}/variations/batch`, group);
-      return out;
     },
   };
 }

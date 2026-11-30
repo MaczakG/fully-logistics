@@ -129,6 +129,8 @@ img, svg { max-width: 100%; }
 .panel--flush { gap: 0.5rem; }
 .grid-2 { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); align-items: start; }
 .grid-3 { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); align-items: start; }
+/* a line of a manual order: article (search), quantity, delete */
+.order-line { display: grid; grid-template-columns: minmax(0, 1fr) 6rem auto; gap: 0.5rem; align-items: end; margin-bottom: 0.5rem; }
 /* photo thumbnails in a single-line table row */
 .thumbs { display: inline-flex; gap: 0.25rem; vertical-align: middle; }
 .thumbs img { display: block; width: 1.75rem; height: 1.75rem; object-fit: cover; border: 1px solid var(--line); border-radius: 0.125rem; }

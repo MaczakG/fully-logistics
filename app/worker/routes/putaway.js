@@ -20,6 +20,7 @@ import { audit } from '../lib/audit.js';
 import { STAFF } from '../lib/perm.js';
 import { locationByCode, logScan, movementStmt, normCode, productByCode, scanError } from '../lib/wms.js';
 import { nowIso } from '../lib/time.js';
+import { recheckShortages } from '../lib/orders.js';
 
 const ITEM_SQL = `SELECT pi.*, p.sku, p.name, p.photo_id, p.weight_g, p.storage_mode, p.pallet_qty,
     EXISTS (SELECT 1 FROM barcodes b WHERE b.product_id = p.id) AS has_barcode, c.code AS client_code, c.name AS client_name,
@@ -201,6 +202,7 @@ export function register(r) {
       ...finishStmts(db, [...new Set(waiting.map((c) => c.putaway_item_id).filter(Boolean))]),
     ]);
     await logScan(ctx, { step: 'BT4', code: d.location, locationId: loc.id, message: unit.code });
+    await recheckShortages(ctx, waiting.map((c) => c.product_id)); // BT9: waiting orders get their stock
     return { ok: true, unit: unit.code, location: loc.code };
   }, { roles: STAFF });
 
@@ -254,6 +256,7 @@ export function register(r) {
       ...finishStmts(db, [it.id]),
     ]);
     await logScan(ctx, { step: 'BT8', code: d.location, locationId: loc.id, message: `${it.sku} ${d.qty} db` });
+    await recheckShortages(ctx, [it.product_id]); // BT9
     return { ok: true, location: loc.code, remaining: it.remaining - d.qty, dedicated: !it.has_barcode };
   }, { roles: STAFF });
 }
