@@ -91,6 +91,9 @@ export const ISSUE_TYPES = { shortage: 'Hiány', surplus: 'Többlet', damaged: '
 export const PACKAGING_KINDS = { box: 'Doboz', envelope: 'Boríték', filler: 'Töltőanyag' };
 
 export const CARRIERS = { gls: 'GLS', dpd: 'DPD', foxpost: 'Foxpost', mpl: 'MPL (Magyar Posta)', dhl: 'DHL' };
+// The heaviest package a courier takes (kg), for the warning at packing (CS5). Default values:
+// change them here if the contracts say otherwise.
+export const CARRIER_MAX_KG = { gls: 40, dpd: 31.5, foxpost: 25, mpl: 40, dhl: 70 };
 export const WEBSHOP_PLATFORMS = { shopify: 'Shopify', woocommerce: 'WooCommerce', shoprenter: 'Shoprenter', unas: 'UNAS' };
 
 export const MOVEMENT_REASONS = {

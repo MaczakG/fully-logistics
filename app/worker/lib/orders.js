@@ -126,18 +126,20 @@ export async function allocate(ctx, orderId) {
   const o = await first(db, 'SELECT o.*, c.track_expiry, c.name AS client_name FROM orders o JOIN clients c ON c.id = o.client_id WHERE o.id = ?', orderId);
   if (!o) throw notFound('A rendelés nem található.');
   if (!['received', 'shortage'].includes(o.status)) return o.status;
-  const lines = await all(db, 'SELECT l.*, p.sku, p.name FROM order_lines l JOIN products p ON p.id = l.product_id WHERE l.order_id = ? ORDER BY l.id', orderId);
+  // what is still to reserve: a new order all of it, one sent back to picking (CS4) the rest
+  const lines = await all(db, `SELECT l.*, p.sku, p.name, (SELECT COALESCE(SUM(qty), 0) FROM reservations WHERE order_line_id = l.id) AS reserved
+    FROM order_lines l JOIN products p ON p.id = l.product_id WHERE l.order_id = ? ORDER BY l.id`, orderId);
   const plan = [];
   const short = [];
   for (const l of lines) {
-    let need = l.qty;
+    let need = l.qty - l.picked_qty - l.reserved;
     for (const s of await freeStock(db, l.product_id, !!o.track_expiry)) {
       if (!need) break;
       const take = Math.min(need, s.free);
       plan.push({ line: l, stock: s, qty: take });
       need -= take;
     }
-    if (need > 0) short.push({ sku: l.sku, name: l.name, qty: l.qty, missing: need });
+    if (need > 0) short.push({ sku: l.sku, name: l.name, qty: l.qty - l.picked_qty - l.reserved, missing: need });
   }
   if (short.length) {
     const text = short.map((x) => `${x.sku}: ${x.missing} db hiányzik (${x.qty} db-ból)`).join('; ');

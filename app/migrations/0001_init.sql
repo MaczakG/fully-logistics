@@ -416,12 +416,17 @@ CREATE TABLE pick_items (
 CREATE INDEX pick_items_task ON pick_items(task_id, seq);
 
 -- A parcel of an order: packaging used, weight worked out, the courier label's id (CS6, VR2).
+-- closed_at: the package is done (CS5: its packaging scanned, its weight worked out);
+-- location_id: the dispatch location it was put on (CS7).
 CREATE TABLE packages (
   id INTEGER PRIMARY KEY,
   order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
   seq INTEGER NOT NULL DEFAULT 1,
   packaging_id INTEGER REFERENCES packaging(id),
+  filler_id INTEGER REFERENCES packaging(id),
   weight_g INTEGER NOT NULL DEFAULT 0,
+  closed_at TEXT,
+  location_id INTEGER REFERENCES locations(id),
   carrier TEXT NOT NULL DEFAULT '',
   tracking_number TEXT NOT NULL DEFAULT '',
   return_tracking_number TEXT NOT NULL DEFAULT '',
@@ -437,6 +442,12 @@ CREATE TABLE package_items (
   order_line_id INTEGER NOT NULL REFERENCES order_lines(id),
   qty INTEGER NOT NULL,
   PRIMARY KEY (package_id, order_line_id)
+);
+
+-- One label request at a time per order (CS6).
+CREATE TABLE courier_label_locks (
+  order_id INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+  locked_at TEXT NOT NULL
 );
 
 -- Handing parcels to a courier: per courier list (PDF) and signature (CS7).

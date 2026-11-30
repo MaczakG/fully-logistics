@@ -24,6 +24,8 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
 | Címkék (hely, egység, rekesz) | Böngészőből nyomtatható címkelap (címkenyomtatóra méretezve). |
 | Táblázatok | Minden sor egysoros: nincs második sor a cellában, a hosszú szöveg levágva (…), a teljes szöveg a cella súgójában. |
 | Kézi rendelés | A műszakvezető kézzel is rögzíthet rendelést (ha a webshop nem tudja elküldeni); ugyanúgy foglal, mint a webshopos. |
+| Futárok súlyhatára (CS5) | Alapértékek: GLS 40 kg, DPD 31,5 kg, Foxpost 25 kg, MPL 40 kg, DHL 70 kg (worker/lib/constants.js); a szerződések szerint egyeztetendő. |
+| Kézbesítés követése | A régi „Kézbesítve” állapot megszűnt (nincs a folyamatban); a futár követési API-k a várható visszáruhoz (VR) kellhetnek. |
 | Készlet visszaküldése a webshopba | Nincs a folyamatban, ezért kikerült (a webshop kapcsolat csak rendelést hoz és feladást küld vissza). |
 
 ## Adatmodell (új)
@@ -101,8 +103,20 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   műszakvezető Teendői közé kerül, és amíg ellenőrzi, onnan a rendszer nem foglal. A végén a
   csomagolóhely szkennelése: a rendelések „Kiszedve”. A kiszedett áru a rekeszen (mint helyen) van.
   Asztali nézet: Folyamatok > Kiszedés (a körök).
-- [ ] **5. Csomagolás és kiadás (CS1–CS8):** ellenőrző szkennelés, csomagolóanyag, számolt súly,
-  futárcímke, átadás, feladás a webshopnak.
+- [x] **5. Csomagolás és kiadás (CS1–CS8):** kézi eszközön (Csomagolás, Átadás futárnak). A
+  rekesz szkennelése megnyitja a rendelést; minden darabot be kell szkennelni (EAN nélkülit a
+  listából, fotóval); többet vagy idegen cikket nem fogad el. Eltérésnél (CS4) teendő a
+  műszakvezetőnek, a rekeszből hiányzó mennyiség kikerül a készletből, a hiányzó tételek újra
+  kiszedésre kerülnek (új rekeszbe), és utána a csomagolás folytatódik. A csomagolóanyag
+  (doboz / boríték, töltőanyag) helyének szkennelése csökkenti a készletét; a csomag súlyát a rendszer
+  számolja (cikkek + doboz + töltőanyag); súly nélküli cikknél figyelmeztet és a „Súly hiányzik”
+  listára teszi; a futár súlyhatára fölött nem zárja le a csomagot (több csomagra kell bontani).
+  Futárcímke a futár API-ján (GLS, DPD, Foxpost, MPL, DHL; Beállítások > Futárszolgálatok),
+  csomagonként külön csomagszám a csomaghoz mentve; ha a futár rendszere nem elérhető, kézzel
+  megadható. A kiadóhely szkennelésekor az áru a rekeszből a kiadóhelyre kerül („Csomagolva”).
+  Átadáskor a futár csomagjainak szkennelése, aláírás, átadási lista PDF; a rendelések „Feladva”,
+  az áru kikerül a készletből, a csomagszám visszamegy a webshopba, MPL-nél napi zárás.
+  Asztali nézet: Folyamatok > Átadások.
 - [ ] **6. Visszáru (VR1–VR8) és karantén:** futárcímke alapján, ügyfélportál döntés.
 - [ ] **7. Áttár (ÁTT1–ÁTT7) és szabad áttárolás (SZ1–SZ5).**
 - [ ] **8. Mintaadatok, telepítés a teszt környezetbe (AWS).**

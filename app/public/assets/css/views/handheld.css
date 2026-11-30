@@ -31,7 +31,7 @@
 .hh-big { font-size: 1.5rem; font-weight: bold; letter-spacing: 0.02em; }
 .hh-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-width: 0; }
 .hh-row > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hh-photo { width: 4rem; height: 4rem; object-fit: cover; background: var(--sap-bg); border: 1px solid var(--line); border-radius: 0.25rem; }
+.hh-photo { flex: none; width: 4rem; height: 4rem; object-fit: cover; background: var(--sap-bg); border: 1px solid var(--line); border-radius: 0.25rem; }
 .hh-list { display: grid; gap: 0.375rem; }
 .hh-item { display: flex; align-items: center; gap: 0.625rem; min-height: 3.25rem; padding: 0.5rem 0.625rem; text-align: left; font: inherit; color: inherit;
   background: #fff; border: 1px solid var(--line); border-radius: 0.375rem; cursor: pointer; }

@@ -127,7 +127,7 @@ export function register(r) {
         putaway: await n("SELECT (SELECT COUNT(*) FROM putaway_items WHERE status = 'waiting' AND done_qty < qty) + (SELECT COUNT(*) FROM units u JOIN locations l ON l.id = u.location_id WHERE l.kind = 'putaway') AS n"),
         picking: await n("SELECT COUNT(*) AS n FROM orders WHERE status = 'pickable'"),
         packing: await n("SELECT COUNT(*) AS n FROM orders WHERE status IN ('picked', 'packing')"),
-        handover: await n("SELECT COUNT(*) AS n FROM packages WHERE handover_id IS NULL AND tracking_number <> ''"),
+        handover: await n("SELECT COUNT(*) AS n FROM packages pk JOIN orders o ON o.id = pk.order_id WHERE o.status = 'packed' AND pk.handover_id IS NULL"),
         transfers: await n("SELECT COUNT(*) AS n FROM transfer_tasks WHERE status IN ('open', 'in_progress')"),
         todos: await n("SELECT COUNT(*) AS n FROM todos WHERE audience = 'shift_lead' AND status = 'open'"),
       },

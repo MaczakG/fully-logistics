@@ -25,6 +25,7 @@
     { key: 'putaway', route: 'betarolas', label: 'Betárolás', roles: LEADS },
     { key: 'orders', route: 'rendelesek', label: 'Rendelések', roles: LEADS },
     { key: 'picking', route: 'kiszedes', label: 'Kiszedés', roles: LEADS },
+    { key: 'handovers', route: 'atadasok', label: 'Átadások', roles: LEADS },
     { key: 'stock', route: 'keszlet', label: 'Készlet', roles: STAFF },
     { key: 'masterdata', route: 'torzsadatok', label: 'Törzsadatok', roles: LEADS },
     { key: 'settings', route: 'beallitasok', label: 'Beállítások', roles: LEADS },
@@ -40,6 +41,7 @@
       { key: 'putaway', path: 'betarolas', label: 'Betárolás' },
       { key: 'orders', path: 'rendelesek', label: 'Rendelések' },
       { key: 'picking', path: 'kiszedes', label: 'Kiszedés' },
+      { key: 'handovers', path: 'atadasok', label: 'Átadások' },
     ] },
     { title: 'Készlet', items: [
       { key: 'stock', path: 'keszlet', label: 'Készlet' },
@@ -56,6 +58,7 @@
       { key: 'settings', path: 'beallitasok/felhasznalok', label: 'Felhasználók' },
       { key: 'settings', path: 'beallitasok/altalanos', label: 'Általános', roles: ['admin'] },
       { key: 'settings', path: 'beallitasok/webshopok', label: 'Webshop kapcsolatok' },
+      { key: 'settings', path: 'beallitasok/futarok', label: 'Futárszolgálatok' },
       { key: 'settings', path: 'beallitasok/emailek', label: 'Kimenő e-mailek' },
     ] },
   ];

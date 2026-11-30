@@ -1,54 +1,38 @@
-// Courier integrations (GLS, DPD, Foxpost, MPL, DHL): labels and tracking.
+// Courier integrations (GLS, DPD, Foxpost, MPL, DHL): labels (CS6) and the daily closing (CS7).
 //
-// Contract used by the rest of the app (do not change the signatures without updating callers):
-//   listCouriers()                         -> [{ code, name, credentialFields, settingFields, features }]
-//        field: { key, label, type: text|password|select|number|checkbox, required, options, help, default }
-//        The Beállítások screen renders these and saves them with saveCourierAccount().
+//   listCouriers()                          -> [{ code, name, credentialFields, settingFields, features }]
 //   isConfigured(env, carrierCode)          -> Promise<boolean>  account saved, active, required fields filled
-//   createLabel(ctx, orderId, { packages }) -> Promise<{ trackingNumber, documentId, parcelNumbers, carrierCode, trackingUrl, warnings }>
-//        packages: [{ weight_kg, length_cm, width_cm, height_cm, size }] (all optional; without it
-//        the order's package_count and weight, or the products' weight, are used).
-//        Books the shipment with the carrier of the order (partners.carrier_code of orders.carrier_id),
-//        stores the label PDF in R2 (documents, kind "label"), writes orders.tracking_number (first
-//        parcel number), label_document_id, package_count, weight_kg and an order event with every
-//        parcel number. Throws HttpError with a Hungarian message on failure (409 configuration or
-//        carrier unavailable, 400 order data or the carrier refused it), so the packing screen can
-//        fall back to a manual tracking number. The error is also saved as the account's last_error.
-//   trackingUrl(carrierCode, trackingNumber) -> string ('' if unknown)  public tracking page for customers
-//   testConnection(env, carrierCode)        -> Promise<{ ok, message }>  cheap authenticated call
-//   syncDeliveries(env)                     -> Promise<{ [carrierCode]: { checked, delivered, error } }>
-//        For orders shipped in the last 14 days with a tracking number, asks the carrier's tracking
-//        API and moves delivered orders to "delivered" (setOrderStatus, system user). GLS, Foxpost
-//        and DHL answer at once; MPL tracking is asynchronous (the first run submits, a later run
-//        at least a minute after collects the report); DPD has no tracking API (see dpd.js).
-//        Meant for an hourly cron; wiring it into worker/cron.js is up to the owner of that file.
+//   createLabel(ctx, orderId, { packages }) -> Promise<{ parcelNumbers, trackingNumber, documentId, labelProblem, warnings, trackingUrl }>
+//        packages: [{ weightKg }] the weight the system worked out per package (CS5). One shipment
+//        with the courier of the order, one parcel number per package; the label PDF (every
+//        package's label) is stored as a document of kind "label". The caller saves the parcel
+//        numbers on the packages even when labelProblem says the PDF could not be kept, so a retry
+//        never books the parcels twice. Throws HttpError with a Hungarian message (409 setup or the
+//        courier unavailable, 400 order data refused).
+//   trackingUrl(carrierCode, trackingNumber) -> string ('' if unknown)
+//   testConnection(env, carrierCode)        -> Promise<{ ok, message }>
 //   closeShipments(ctx, carrierCode, { trackingNumbers }) -> Promise<{ required, documentIds, closed }>
-//        Daily closing where the carrier needs it (MPL: mandatory "zárás", returns the manifest PDFs,
-//        stored as documents of kind "manifest"). Other carriers answer { required: false }.
+//        Daily closing where the courier needs it (MPL "zárás", with the manifest PDFs); others
+//        answer { required: false }.
 //
 // Order fields used: customer_name, company, email, phone, country, zip, city, address,
-// pickup_point_id (parcel locker or pickup point), cod_amount and currency, carrier_service (per
-// order service: GLS extra service codes like "T12", DPD main service code, MPL delivery mode
-// HA/PM/PP/CS or basic service, DHL product code), package_count, weight_kg.
-// Sender: account settings sender_* override the company settings (settings "company").
+// pickup_point (parcel locker or pickup point), cod_amount, service (GLS extra service, DPD
+// service code, MPL delivery mode HA/PM/PP/CS, DHL product code). Sender: the account settings
+// sender_* override the company settings.
 //
-// Adapters (one file per carrier) export: code, name, credentialFields, settingFields,
+// Adapters (one file per courier) export: code, name, credentialFields, settingFields,
 // requiredCredentials, requiredSettings, features, trackingUrl(n), validate(shipment, account),
 // createShipment(shipment, account, http), testConnection(account, http) and optionally
-// trackDelivered(numbers, account, http, state) and closeShipments(account, http, opts).
-// They use only common.js, so they can be unit tested in plain Node with a fake fetch.
-//
-// Tests: the hidden account setting api_base_url (accepted only for http://127.0.0.1 or
-// http://localhost, see common.baseUrl) points an adapter at a fake carrier server.
+// closeShipments(account, http, opts). They use only common.js and are tested in plain Node.
+// The hidden account setting api_base_url (only http://127.0.0.1 or http://localhost, see
+// common.baseUrl) points an adapter at a fake courier server in tests.
 
-import { all, first, getSetting, run } from '../../lib/db.js';
+import { first, getSetting, run } from '../../lib/db.js';
 import { badRequest, conflict, notFound } from '../../lib/http.js';
 import { getCourierAccount, setCourierError } from '../../lib/accounts.js';
 import { storeFile } from '../../lib/files.js';
-import { addOrderEvent, setOrderStatus } from '../../lib/orders.js';
+import { addOrderEvent } from '../../lib/orders.js';
 import { audit, integrationLog } from '../../lib/audit.js';
-import { STATUSES } from '../../lib/constants.js';
-import { nowIso } from '../../lib/time.js';
 import { CourierError, budapestDay, isPdf, isTestMode, makeHttp, normalizePhone, round, splitStreet } from './common.js';
 import * as gls from './gls.js';
 import * as dpd from './dpd.js';
@@ -58,8 +42,6 @@ import * as dhl from './dhl.js';
 
 const ADAPTERS = { gls, dpd, foxpost, mpl, dhl };
 const WHO = { gls: 'a GLS', dpd: 'a DPD', foxpost: 'a Foxpost', mpl: 'az MPL', dhl: 'a DHL' };
-const LABEL_STATUSES = ['new', 'picking', 'packed'];
-const DEFAULT_WEIGHT_KG = 1;
 const LOCK_MS = 2 * 60 * 1000;
 
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -97,44 +79,11 @@ export function trackingUrl(carrierCode, trackingNumber) {
 
 // ---------------------------------------------------------------- shipment from an order
 
-const num = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
-
-async function productWeight(env, orderId) {
-  const row = await first(env.DB,
-    'SELECT COALESCE(SUM(ol.qty * COALESCE(p.weight_kg, 0)), 0) AS w FROM order_lines ol JOIN products p ON p.id = ol.product_id WHERE ol.order_id = ?',
-    orderId);
-  return row ? Number(row.w) || 0 : 0;
-}
-
-export async function normalizePackages(env, order, packages) {
-  if (packages !== undefined && packages !== null && !Array.isArray(packages)) throw badRequest('A csomagok listáját tömbként add meg.');
-  const given = packages || [];
-  if (given.length > 99) throw badRequest('Legfeljebb 99 csomag adható meg.');
-  const errors = {};
-  let list = given.map((p, i) => {
-    const item = p || {};
-    const weightKg = num(item.weight_kg ?? item.weightKg ?? item.weight);
-    const dims = [item.length_cm ?? item.lengthCm, item.width_cm ?? item.widthCm, item.height_cm ?? item.heightCm].map(num);
-    if (weightKg !== null && !(weightKg > 0 && weightKg <= 1000)) errors[`packages.${i}.weight_kg`] = 'A súlyt 0 és 1000 kg között add meg.';
-    dims.forEach((d, j) => {
-      if (d !== null && !(d > 0 && d <= 400)) errors[`packages.${i}.${['length_cm', 'width_cm', 'height_cm'][j]}`] = 'A méretet 0 és 400 cm között add meg.';
-    });
-    return { weightKg, lengthCm: dims[0], widthCm: dims[1], heightCm: dims[2], size: item.size ? String(item.size).trim() : '' };
-  });
-  if (Object.keys(errors).length) throw badRequest('Ellenőrizd a csomagok adatait.', errors);
-  if (!list.length) {
-    const count = Math.max(1, Math.min(99, parseInt(order.package_count, 10) || 1));
-    list = Array.from({ length: count }, () => ({ weightKg: null, lengthCm: null, widthCm: null, heightCm: null, size: '' }));
-  }
-  const unknown = list.filter((p) => !p.weightKg);
-  if (unknown.length) {
-    const known = list.reduce((s, p) => s + (p.weightKg || 0), 0);
-    const total = Number(order.weight_kg) > 0 ? Number(order.weight_kg) : await productWeight(env, order.id);
-    const rest = total - known;
-    const each = rest > 0 ? Math.max(0.1, round(rest / unknown.length, 2)) : DEFAULT_WEIGHT_KG;
-    for (const p of unknown) p.weightKg = each;
-  }
-  return list;
+// The packages with the weight the system worked out (CS5), at least 0.1 kg each.
+function normalizePackages(packages) {
+  if (!Array.isArray(packages) || !packages.length) throw badRequest('Nincs csomag a címkéhez.');
+  if (packages.length > 99) throw badRequest('Legfeljebb 99 csomag adható meg.');
+  return packages.map((p) => ({ weightKg: Math.max(0.1, round(Number(p.weightKg) || 0, 3)), lengthCm: null, widthCm: null, heightCm: null, size: '' }));
 }
 
 export async function buildShipment(env, order, account, packages) {
@@ -165,8 +114,8 @@ export async function buildShipment(env, order, account, packages) {
     address,
     ...splitStreet(address),
   };
-  const pk = await normalizePackages(env, order, packages);
-  const cod = Number(order.cod_amount) > 0 ? { amount: Number(order.cod_amount), currency: String(order.currency || 'HUF').toUpperCase() } : null;
+  const pk = normalizePackages(packages);
+  const cod = Number(order.cod_amount) > 0 ? { amount: Number(order.cod_amount), currency: 'HUF' } : null;
   return {
     orderId: order.id,
     orderNumber: order.number,
@@ -174,8 +123,8 @@ export async function buildShipment(env, order, account, packages) {
     content: order.external_number ? `${order.number} (${order.external_number})` : order.number,
     recipient,
     sender,
-    pickupPointId: String(order.pickup_point_id || '').trim(),
-    service: String(order.carrier_service || '').trim(),
+    pickupPointId: String(order.pickup_point || '').trim(),
+    service: String(order.service || '').trim(),
     cod,
     packages: pk,
     totalWeightKg: round(pk.reduce((sum, p) => sum + p.weightKg, 0), 3),
@@ -198,7 +147,7 @@ async function lockOrder(env, orderId) {
 const unlockOrder = (env, orderId) => run(env.DB, 'DELETE FROM courier_label_locks WHERE order_id = ?', orderId);
 
 const logFor = (env, code, order) => (e) => integrationLog(env, {
-  system: code, partnerId: order ? order.partner_id : null, action: e.action, ok: e.ok, status: e.status,
+  system: code, clientId: order ? order.client_id : null, action: e.action, ok: e.ok, status: e.status,
   message: order ? `${order.number}: ${e.message}` : e.message, refType: order ? 'order' : '', refId: order ? order.id : null,
 });
 
@@ -206,7 +155,7 @@ const logFor = (env, code, order) => (e) => integrationLog(env, {
 async function fail(env, code, order, message, status) {
   try {
     await setCourierError(env, code, order ? `${order.number}: ${message}` : message);
-    await integrationLog(env, { system: code, partnerId: order ? order.partner_id : null, action: 'createLabel', ok: false, message: order ? `${order.number}: ${message}` : message, refType: order ? 'order' : '', refId: order ? order.id : null });
+    await integrationLog(env, { system: code, clientId: order ? order.client_id : null, action: 'createLabel', ok: false, message: order ? `${order.number}: ${message}` : message, refType: order ? 'order' : '', refId: order ? order.id : null });
   } catch {
     // The original problem matters more than a failed log write.
   }
@@ -215,28 +164,20 @@ async function fail(env, code, order, message, status) {
 
 export async function createLabel(ctx, orderId, { packages } = {}) {
   const env = ctx.env;
-  const order = await first(env.DB,
-    'SELECT o.*, c.carrier_code, c.name AS carrier_name FROM orders o LEFT JOIN partners c ON c.id = o.carrier_id WHERE o.id = ?', orderId);
+  const order = await first(env.DB, 'SELECT * FROM orders WHERE id = ?', orderId);
   if (!order) throw notFound('A rendelés nem található.');
-  const code = order.carrier_code || '';
+  const code = order.carrier || '';
   const adapter = ADAPTERS[code];
-  if (!adapter) {
-    throw conflict(order.carrier_id
-      ? `A rendelés fuvarozójához (${order.carrier_name}) nincs futár API. Add meg kézzel a nyomkövetési számot.`
-      : 'A rendeléshez nincs futárszolgálat rendelve. Válassz futárt a rendelésnél, vagy add meg kézzel a nyomkövetési számot.');
-  }
-  if (!LABEL_STATUSES.includes(order.status)) {
-    throw conflict(`A(z) ${order.number} rendelés „${STATUSES.order[order.status] ? STATUSES.order[order.status].label : order.status}” állapotú, ehhez nem készíthető címke.`);
-  }
-  if (order.tracking_number) {
-    throw conflict(`A(z) ${order.number} rendeléshez már van nyomkövetési szám (${order.tracking_number}). A címkét a rendelés dokumentumai közül nyomtathatod újra.`);
-  }
+  if (!adapter) throw conflict('A rendeléshez nincs futár rendelve. Add meg kézzel a csomagszámot.');
+  if (order.status !== 'packing') throw conflict(`A(z) ${order.number} rendelés nincs csomagolás alatt, ehhez nem készíthető címke.`);
+  const booked = await first(env.DB, "SELECT tracking_number FROM packages WHERE order_id = ? AND tracking_number <> '' LIMIT 1", order.id);
+  if (booked) throw conflict(`A(z) ${order.number} rendelés csomagjainak már van csomagszáma (${booked.tracking_number}).`);
   const account = await getCourierAccount(env, code);
   if (!account || !account.active) {
-    throw conflict(`${capital(WHO[code])} fiók nincs beállítva vagy ki van kapcsolva (Beállítások, Futárszolgálatok). Addig add meg kézzel a nyomkövetési számot.`);
+    throw conflict(`${capital(WHO[code])} fiók nincs beállítva vagy ki van kapcsolva (Beállítások > Futárszolgálatok). Addig add meg kézzel a csomagszámot.`);
   }
   const missing = missingFields(adapter, account);
-  if (missing.length) throw await fail(env, code, order, `Hiányzó ${adapter.name} beállítás: ${missing.join(', ')} (Beállítások, Futárszolgálatok).`, 409);
+  if (missing.length) throw await fail(env, code, order, `Hiányzó ${adapter.name} beállítás: ${missing.join(', ')} (Beállítások > Futárszolgálatok).`, 409);
 
   const shipment = await buildShipment(env, order, account, packages);
   const problems = adapter.validate(shipment, account);
@@ -244,9 +185,6 @@ export async function createLabel(ctx, orderId, { packages } = {}) {
 
   if (!(await lockOrder(env, order.id))) throw conflict(`A(z) ${order.number} rendeléshez éppen készül a címke. Várj pár másodpercet.`);
   try {
-    const again = await first(env.DB, 'SELECT tracking_number FROM orders WHERE id = ?', order.id);
-    if (again && again.tracking_number) throw conflict(`A(z) ${order.number} rendeléshez közben elkészült a címke (${again.tracking_number}).`);
-
     const http = makeHttp({ log: logFor(env, code, order) });
     let result;
     try {
@@ -254,45 +192,32 @@ export async function createLabel(ctx, orderId, { packages } = {}) {
       if (!result || !result.trackingNumber) throw new CourierError('nem érkezett csomagszám.', { kind: 'response' });
     } catch (err) {
       if (!(err instanceof CourierError)) throw err;
-      const hint = err.kind === 'unavailable' || err.kind === 'response' ? ' Ha sürgős, add meg kézzel a nyomkövetési számot.' : '';
+      const hint = err.kind === 'unavailable' || err.kind === 'response' ? ' Ha sürgős, add meg kézzel a csomagszámot.' : '';
       throw await fail(env, code, order, `Nem készült el ${WHO[code]} címke: ${err.message}${hint}`, err.kind === 'rejected' ? 400 : 409);
     }
-
-    // From here the parcel is booked with the carrier: the tracking number is saved even when the
-    // label cannot be kept, so a retry does not book it twice.
+    // the parcels are booked from here: the numbers go back to the caller whatever happens to the PDF
     const parcels = result.parcelNumbers && result.parcelNumbers.length ? result.parcelNumbers : [result.trackingNumber];
     const testNote = isTestMode(account) ? ' (teszt környezet)' : '';
     let documentId = null;
     let labelProblem = result.labelError || (isPdf(result.label) ? '' : 'a kapott címke nem PDF');
     if (!labelProblem) {
       try {
-        documentId = await storeFile(ctx, {
-          kind: 'label', partnerId: order.partner_id, filename: `${order.number}_${code}_${result.trackingNumber}.pdf`, contentType: 'application/pdf', body: result.label,
-        });
+        documentId = await storeFile(ctx, { kind: 'label', clientId: order.client_id, filename: `${order.number}_${code}_${result.trackingNumber}.pdf`, contentType: 'application/pdf', body: result.label });
       } catch (err) {
         labelProblem = `a PDF mentése nem sikerült (${String((err && err.message) || err).slice(0, 200)})`;
       }
     }
-    await run(env.DB,
-      'UPDATE orders SET tracking_number = ?, label_document_id = ?, package_count = ?, weight_kg = ?, updated_at = ? WHERE id = ?',
-      result.trackingNumber, documentId, shipment.packages.length, shipment.totalWeightKg, nowIso(), order.id);
     const warnings = result.warnings || [];
-    const text = [
+    await addOrderEvent(ctx, order.id, [
       `${adapter.name} címke elkészült${testNote}, ${shipment.packages.length} csomag, ${String(shipment.totalWeightKg).replace('.', ',')} kg.`,
       `${parcels.length > 1 ? 'Csomagszámok' : 'Csomagszám'}: ${parcels.join(', ')}.`,
       warnings.length ? `Figyelmeztetés: ${warnings.join(' ')}` : '',
       labelProblem ? `A címke nem érhető el (${labelProblem}), a futár felületén nyomtasd ki.` : '',
-    ].filter(Boolean).join(' ');
-    await addOrderEvent(ctx, order.id, 'label', text);
-    await audit(ctx, { module: 'orders', action: 'edit', entity: 'order', entityId: order.id, summary: `${order.number}: ${adapter.name} címke (${result.trackingNumber})${testNote}` });
-    await integrationLog(env, { system: code, partnerId: order.partner_id, action: 'createLabel', ok: !labelProblem, message: `${order.number}: ${parcels.join(', ')}${testNote}${labelProblem ? `, címke nélkül: ${labelProblem}` : ''}`, refType: 'order', refId: order.id });
-    if (labelProblem) {
-      const message = `${capital(WHO[code])} csomag elkészült (${parcels.join(', ')}), de a címke nem érhető el: ${labelProblem}. Nyomtasd ki a futár felületén, a nyomkövetési számot elmentettük.`;
-      await setCourierError(env, code, `${order.number}: ${message}`);
-      throw conflict(message);
-    }
-    await setCourierError(env, code, '');
-    return { trackingNumber: result.trackingNumber, documentId, parcelNumbers: parcels, carrierCode: code, trackingUrl: adapter.trackingUrl(result.trackingNumber), warnings };
+    ].filter(Boolean).join(' '));
+    await audit(ctx, { module: 'packing', action: 'label', entity: 'order', entityId: order.id, summary: `${order.number}: ${adapter.name} címke (${parcels.join(', ')})${testNote}` });
+    await integrationLog(env, { system: code, clientId: order.client_id, action: 'createLabel', ok: !labelProblem, message: `${order.number}: ${parcels.join(', ')}${testNote}${labelProblem ? `, címke nélkül: ${labelProblem}` : ''}`, refType: 'order', refId: order.id });
+    await setCourierError(env, code, labelProblem ? `${order.number}: a címke nem érhető el: ${labelProblem}` : '');
+    return { trackingNumber: result.trackingNumber, parcelNumbers: parcels, documentId, labelProblem, warnings, carrierCode: code, trackingUrl: adapter.trackingUrl(result.trackingNumber) };
   } finally {
     await unlockOrder(env, order.id);
   }
@@ -320,69 +245,6 @@ export async function testConnection(env, carrierCode) {
   await setCourierError(env, carrierCode, out.ok ? '' : out.message);
   await integrationLog(env, { system: carrierCode, action: 'testConnection', ok: out.ok, message: out.message });
   return out;
-}
-
-// ---------------------------------------------------------------- delivery sync
-
-const loadState = async (env, code) => {
-  const row = await first(env.DB, 'SELECT state FROM courier_sync_state WHERE carrier_code = ?', code);
-  try {
-    return row ? JSON.parse(row.state) : {};
-  } catch {
-    return {};
-  }
-};
-
-const saveState = (env, code, state) => run(env.DB,
-  `INSERT INTO courier_sync_state (carrier_code, state, updated_at) VALUES (?, ?, ?)
-   ON CONFLICT (carrier_code) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`,
-  code, JSON.stringify(state || {}), nowIso());
-
-// Accepts env (cron) or a ctx ({ env }) as test/test-worker.js passes it.
-export async function syncDeliveries(envOrCtx) {
-  const env = envOrCtx && envOrCtx.DB ? envOrCtx : envOrCtx.env;
-  const ctx = { env, user: null, apiPartner: null };
-  const since = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000).toISOString();
-  const summary = {};
-  for (const adapter of Object.values(ADAPTERS)) {
-    if (!adapter.trackDelivered) continue;
-    const account = await getCourierAccount(env, adapter.code);
-    if (!account || !account.active || missingFields(adapter, account).length) continue;
-    const orders = await all(env.DB,
-      `SELECT o.id, o.number, o.tracking_number FROM orders o JOIN partners c ON c.id = o.carrier_id
-       WHERE o.status = 'shipped' AND c.carrier_code = ? AND o.tracking_number <> '' AND o.shipped_at >= ?
-       ORDER BY o.shipped_at LIMIT 2000`,
-      adapter.code, since);
-    const entry = { checked: orders.length, delivered: 0, error: '' };
-    summary[adapter.code] = entry;
-    const state = await loadState(env, adapter.code);
-    if (!orders.length) {
-      if (Object.keys(state).length) await saveState(env, adapter.code, {});
-      continue;
-    }
-    const http = makeHttp({ log: logFor(env, adapter.code, null) });
-    try {
-      const res = await adapter.trackDelivered(orders.map((o) => o.tracking_number), account, http, state);
-      if (res.state !== undefined) await saveState(env, adapter.code, res.state);
-      const byNumber = new Map(orders.map((o) => [String(o.tracking_number), o]));
-      for (const d of res.delivered) {
-        const o = byNumber.get(String(d.trackingNumber));
-        if (!o) continue;
-        try {
-          await setOrderStatus(ctx, o.id, 'delivered', `Kézbesítve (${adapter.name} nyomkövetés): ${d.text}`);
-          entry.delivered++;
-        } catch {
-          // The order moved on in the meantime (e.g. returned); nothing to do.
-        }
-      }
-      await integrationLog(env, { system: adapter.code, action: 'syncDeliveries', ok: true, message: `${orders.length} rendelés ellenőrizve, ${entry.delivered} kézbesítve.` });
-    } catch (err) {
-      entry.error = err instanceof CourierError ? `${adapter.name}: ${err.message}` : String((err && err.message) || err);
-      await integrationLog(env, { system: adapter.code, action: 'syncDeliveries', ok: false, message: entry.error });
-      if (!(err instanceof CourierError)) console.error('courier sync failed', adapter.code, err && err.stack ? err.stack : err);
-    }
-  }
-  return summary;
 }
 
 // ---------------------------------------------------------------- daily closing
@@ -413,7 +275,7 @@ export async function closeShipments(ctx, carrierCode, { trackingNumbers = [] } 
     documentIds.push(await storeFile(ctx, { kind: 'manifest', filename: `${carrierCode}_jegyzek_${day}_${i + 1}.pdf`, contentType: 'application/pdf', body: pdf }));
   }
   const closed = res.prices.length || trackingNumbers.length;
-  await audit(ctx, { module: 'transport', action: 'edit', entity: 'courier_closing', entityId: carrierCode, summary: `${adapter.name} napi zárás: ${closed} küldemény, ${documentIds.length} jegyzék` });
+  await audit(ctx, { module: 'handover', action: 'close', entity: 'courier_closing', entityId: carrierCode, summary: `${adapter.name} napi zárás: ${closed} küldemény, ${documentIds.length} jegyzék` });
   await integrationLog(env, { system: carrierCode, action: 'closeShipments', ok: true, message: `${closed} küldemény lezárva.` });
   return { required: true, documentIds, closed };
 }
