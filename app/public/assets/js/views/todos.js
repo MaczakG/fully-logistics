@@ -17,13 +17,19 @@
       const columns = [
         { key: 'created_at', label: 'Mikor', render: (t) => fmt.dateTime(t.created_at) },
         { key: 'kind', label: 'Típus', render: (t) => kinds[t.kind] || t.kind },
-        { key: 'title', label: 'Teendő', render: (t) => (t.link ? html`<a href="${t.link}">${t.title}</a>` : t.title) },
+        { key: 'title', label: 'Teendő', render: (t) => html`${t.link ? html`<a href="${t.link}">${t.title}</a>` : t.title}
+          ${t.details && t.details.photos && t.details.photos.length ? html` <span class="thumbs">${t.details.photos.map((d) => html`<a href="${api.documentUrl(d, true)}" target="_blank" rel="noopener"><img src="${api.documentUrl(d, true)}" alt="Fotó" loading="lazy"></a>`)}</span>` : ''}` },
         ...(portal ? [] : [{ key: 'client_name', label: 'Ügyfél' }]),
         { key: 'status', label: 'Állapot', render: (t) => FL.status('todo', t.status) },
         { key: 'decision', label: 'Döntés', render: (t) => (t.status === 'closed' ? `${t.decision}${t.decided_by_name ? ` (${t.decided_by_name})` : ''}` : '') },
         {
-          key: 'act', label: '', cls: 'w-actions', render: (t) => (t.status === 'open' && t.kind !== 'return_decision'
-            ? html`<button class="btn btn--sm" type="button" data-action="close" data-id="${t.id}">${FL.icon('check')}Lezárás döntéssel</button>` : ''),
+          key: 'act', label: '', cls: 'w-actions', render: (t) => {
+            if (t.status !== 'open') return '';
+            // VR7: the client chooses one of the two buttons
+            if (t.kind === 'return_decision') return html`${(t.details.choices || []).map((c) => html`<button class="btn btn--sm" type="button" data-action="decide" data-id="${t.ref_id}" data-choice="${c}">${c}</button> `)}`;
+            if (['return_unmatched', 'return_action'].includes(t.kind)) return t.link ? html`<a class="btn btn--sm" href="${t.link}">Megnyitás</a>` : '';
+            return html`<button class="btn btn--sm" type="button" data-action="close" data-id="${t.id}">${FL.icon('check')}Lezárás döntéssel</button>`;
+          },
         },
       ];
       root.innerHTML = String(html`
@@ -55,6 +61,7 @@
             },
           });
         },
+        decide: async (el) => { if (await FL.returnDecision(Number(el.dataset.id), el.dataset.choice)) FL.reload(); },
         export: () => ui.exportCsv('teendok', columns, items),
       });
       return null;

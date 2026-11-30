@@ -24,9 +24,10 @@ import { recheckShortages } from '../lib/orders.js';
 
 const ITEM_SQL = `SELECT pi.*, p.sku, p.name, p.photo_id, p.weight_g, p.storage_mode, p.pallet_qty,
     EXISTS (SELECT 1 FROM barcodes b WHERE b.product_id = p.id) AS has_barcode, c.code AS client_code, c.name AS client_name,
-    COALESCE(r.number, '') AS source_number
+    COALESCE(r.number, rt.number, '') AS source_number
   FROM putaway_items pi JOIN products p ON p.id = pi.product_id JOIN clients c ON c.id = pi.client_id
-  LEFT JOIN receipt_lines rl ON pi.source_type = 'receipt' AND rl.id = pi.source_id LEFT JOIN receipts r ON r.id = rl.receipt_id`;
+  LEFT JOIN receipt_lines rl ON pi.source_type = 'receipt' AND rl.id = pi.source_id LEFT JOIN receipts r ON r.id = rl.receipt_id
+  LEFT JOIN return_lines xl ON pi.source_type = 'return' AND xl.id = pi.source_id LEFT JOIN returns rt ON rt.id = xl.return_id`;
 
 const needConfirm = (message, suggestion) => Object.assign(new HttpError(409, message, 'needs_confirm'), { fields: { location: message, suggestion: suggestion ? suggestion.code : '' } });
 
@@ -108,7 +109,7 @@ export function register(r) {
     const client = Number(ctx.query.get('client_id'));
     if (client > 0) { where.push('pi.client_id = ?'); args.push(client); }
     const q = (ctx.query.get('q') || '').trim();
-    if (q) { where.push('(p.sku LIKE ? OR p.name LIKE ? OR r.number LIKE ?)'); args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
+    if (q) { where.push('(p.sku LIKE ? OR p.name LIKE ? OR r.number LIKE ? OR rt.number LIKE ?)'); args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`); }
     const items = await all(db, `${ITEM_SQL} WHERE ${where.join(' AND ')} ORDER BY pi.deadline_at, pi.id LIMIT 1000`, ...args);
     const unitRows = await all(db, `SELECT u.id FROM units u JOIN locations l ON l.id = u.location_id WHERE l.kind = 'putaway'
       ${client > 0 ? 'AND u.client_id = ?' : ''} ORDER BY u.id`, ...(client > 0 ? [client] : []));

@@ -485,10 +485,14 @@ CREATE TABLE return_lines (
   qty INTEGER NOT NULL CHECK (qty > 0),
   sellable INTEGER NOT NULL,                -- VR5
   reason TEXT NOT NULL DEFAULT '',          -- sérült | hiányos | bontott
-  stock_id INTEGER REFERENCES stock(id),
+  lot TEXT NOT NULL DEFAULT '',             -- as shipped (from the ship movement of the order)
+  expiry TEXT NOT NULL DEFAULT '',
+  stock_id INTEGER REFERENCES stock(id),    -- not sellable: the stock row on its quarantine location
   decision TEXT,                            -- the client's choice (VR7)
   decided_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   decided_at TEXT,
+  executed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,  -- the warehouse carried the decision out
+  executed_at TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 

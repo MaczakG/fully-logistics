@@ -40,7 +40,8 @@
 .hh-item b, .hh-item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hh-item small { color: var(--sap-text-2); }
 .hh-choice { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
-.hh-choice .btn { min-height: 3.5rem; font-size: 1rem; }
+.hh-choice--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hh-choice .btn { min-height: 3.5rem; font-size: 1rem; white-space: normal; }
 .hh-choice .btn[aria-pressed="true"] { color: #fff; background: var(--sap-brand); border-color: var(--sap-brand); }
 .hh-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 0.5rem; }
 .hh-actions .btn { min-height: 3rem; white-space: normal; text-align: center; justify-content: center; }

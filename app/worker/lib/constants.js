@@ -110,4 +110,6 @@ export const TODO_KINDS = {
   pending_item: 'Függőben lévő átvételi tétel',
   order_cancelled: 'Kiszedés után törölt rendelés',
   return_decision: 'Döntés nem értékesíthető visszáruról',
+  return_action: 'Visszáru döntés végrehajtása',
 };
+export const RETURN_REASONS = { damaged: 'Sérült', incomplete: 'Hiányos', opened: 'Bontott' };

@@ -117,6 +117,20 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   Átadáskor a futár csomagjainak szkennelése, aláírás, átadási lista PDF; a rendelések „Feladva”,
   az áru kikerül a készletből, a csomagszám visszamegy a webshopba, MPL-nél napi zárás.
   Asztali nézet: Folyamatok > Átadások.
-- [ ] **6. Visszáru (VR1–VR8) és karantén:** futárcímke alapján, ügyfélportál döntés.
+- [x] **6. Visszáru (VR1–VR8) és karantén:** kézi eszközön (Kézi eszköz > Visszáru). A futárcímke
+  szkennelése a csomagszám alapján megtalálja a rendelést és az ügyfelet. Ha nincs egyezés: fotó,
+  és a műszakvezető Teendői közé kerül; ő a visszáru oldalán rendelést rendel hozzá, vagy lezárja
+  rendelés nélkül a döntésével. Tételenként: szkennelés vagy keresés, figyelmeztetés, ha a cikk nem
+  volt a rendelésben, vagy több jött vissza, mint amennyit kiszállítottunk. Újra értékesíthető:
+  a betárolási listára kerül darabosként (a kiszállított LOT-tal és lejárattal). Nem értékesíthető:
+  ok és fotó kötelező, a rendszer karantén helyet oszt ki, a raktáros a hely szkennelésével
+  igazolja („Karanténba áthelyezendő” → „Karantén”). Lezáráskor visszáru értesítő e-mail az
+  ügyfélnek, a döntést igénylő tételek az ügyfélportál Teendői közé kerülnek fotóval, két gombbal,
+  „Biztosan …?” megerősítéssel; a döntésből a műszakvezető végrehajtási teendőt kap, a
+  „Végrehajtva” jelölés kiveszi az árut a karanténból. Asztali nézet és ügyfélportál:
+  Folyamatok > Visszáruk.
+
+  Nincs még: „Várható visszáru” lista. Ehhez a futárok követési API-jából kellene a „visszaküldve a
+  feladónak” állapot, és visszáru címkét sem generálunk még; külön egyeztetendő.
 - [ ] **7. Áttár (ÁTT1–ÁTT7) és szabad áttárolás (SZ1–SZ5).**
 - [ ] **8. Mintaadatok, telepítés a teszt környezetbe (AWS).**

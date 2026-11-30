@@ -128,6 +128,7 @@ export function register(r) {
         picking: await n("SELECT COUNT(*) AS n FROM orders WHERE status = 'pickable'"),
         packing: await n("SELECT COUNT(*) AS n FROM orders WHERE status IN ('picked', 'packing')"),
         handover: await n("SELECT COUNT(*) AS n FROM packages pk JOIN orders o ON o.id = pk.order_id WHERE o.status = 'packed' AND pk.handover_id IS NULL"),
+        returns: await n("SELECT COUNT(*) AS n FROM returns WHERE status = 'open'"),
         transfers: await n("SELECT COUNT(*) AS n FROM transfer_tasks WHERE status IN ('open', 'in_progress')"),
         todos: await n("SELECT COUNT(*) AS n FROM todos WHERE audience = 'shift_lead' AND status = 'open'"),
       },
@@ -147,6 +148,7 @@ export function register(r) {
     webshopPlatforms: C.WEBSHOP_PLATFORMS,
     movementReasons: C.MOVEMENT_REASONS,
     todoKinds: C.TODO_KINDS,
+    returnReasons: C.RETURN_REASONS,
   }), { roles: EVERYONE });
 
   // ---------------------------------------------------------------- lookups for pickers
