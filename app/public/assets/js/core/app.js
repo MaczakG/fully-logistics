@@ -22,6 +22,7 @@
     { key: 'handheld', route: 'kezi', label: 'Kézi eszköz', roles: STAFF },
     { key: 'todos', route: 'teendok', label: 'Teendők', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'receipts', route: 'atvetelek', label: 'Átvételek', roles: ['admin', 'shift_lead', 'client'] },
+    { key: 'putaway', route: 'betarolas', label: 'Betárolás', roles: LEADS },
     { key: 'stock', route: 'keszlet', label: 'Készlet', roles: STAFF },
     { key: 'masterdata', route: 'torzsadatok', label: 'Törzsadatok', roles: LEADS },
     { key: 'settings', route: 'beallitasok', label: 'Beállítások', roles: LEADS },
@@ -34,6 +35,7 @@
     ] },
     { title: 'Folyamatok', items: [
       { key: 'receipts', path: 'atvetelek', label: 'Átvételek' },
+      { key: 'putaway', path: 'betarolas', label: 'Betárolás' },
     ] },
     { title: 'Készlet', items: [
       { key: 'stock', path: 'keszlet', label: 'Készlet' },

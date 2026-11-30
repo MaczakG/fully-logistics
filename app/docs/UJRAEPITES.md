@@ -68,8 +68,19 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   tételek 24 órás határidővel, átvételi értesítő e-mail a kimenő levelek közé. Asztali nézet és
   ügyfélportál: Folyamatok > Átvételek (lista, részletek, fotók, jegyzőkönyv); a műszakvezető itt
   rendeli a függő tételhez az új cikket.
-- [ ] **2. Betárolás (BT1–BT9):** súlymérés, egységcímke, helyjavaslat, dedikált kispolc, 24 órás
-  határidő.
+- [x] **2. Betárolás (BT1–BT9):** kézi eszközön (Kézi eszköz > Betárolás), a legsürgősebb elöl,
+  a 24 órás határidő kiemelve. Súly nélküli cikknél előbb „Mérd le a terméket” (a súly a
+  cikktörzsbe kerül, a „Súly hiányzik” teendő lezárul). Raklap / doboz: egységcímke `E-000123`
+  (a darabszámot a raktáros írja be; egy egységbe több cikk is kerülhet), a címke szkennelése,
+  helyjavaslat, a hely szkennelése. Darabos: EAN szkennelése (vagy fotó és név alapján), kispolc
+  javaslat, mennyiség, a kispolc szkennelése; EAN nélküli cikk csak a saját kispolcára (üres kispolc
+  a sajátja lesz), helycímke a hely kódjával és a cikk nevével. A javaslattól eltérő hely
+  megerősítéssel fogadható el. Asztali nézet: Folyamatok > Betárolás.
+
+  Helyjavaslat (egyszerűsítés, mert a helyeknek nincs kapacitás adata): egy raklaphelyen egy egység
+  fér el; polcon „elfér” = ott már van ugyanebből a cikkből. Teli raklap (a cikk teli raklap
+  mennyisége) → üres raklaphely; fél raklap vagy doboz → polc vagy raklaphely, a cikk tárolási
+  módja dönti el, melyik az első.
 - [ ] **3. Rendelések (MR1–MR4):** webshop import, elérhető készlet, készlethiány, foglalás
   FEFO / FIFO.
 - [ ] **4. Kiszedés (KS1–KS5):** kiszedési kör, rekeszek, hiány és másik hely.

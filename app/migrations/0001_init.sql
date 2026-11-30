@@ -185,8 +185,9 @@ CREATE TABLE units (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
--- status: available (elérhető) | to_quarantine (karanténba áthelyezendő: the location is assigned, the move not
--- confirmed yet) | quarantine. Goods waiting for putaway are putaway_items, not stock yet.
+-- status: putaway (betárolásra vár: in a labelled unit on the putaway zone, BT2-BT3) | available (elérhető)
+-- | to_quarantine (karanténba áthelyezendő: the location is assigned, the move not confirmed yet) | quarantine.
+-- Received goods not yet in a unit or on a pick face are putaway_items only, not stock.
 CREATE TABLE stock (
   id INTEGER PRIMARY KEY,
   client_id INTEGER NOT NULL REFERENCES clients(id),
@@ -197,9 +198,10 @@ CREATE TABLE stock (
   expiry TEXT NOT NULL DEFAULT '',
   serial TEXT NOT NULL DEFAULT '',
   received_on TEXT NOT NULL,                -- FIFO
-  status TEXT NOT NULL DEFAULT 'available' CHECK (status IN ('available', 'to_quarantine', 'quarantine')),
+  status TEXT NOT NULL DEFAULT 'available' CHECK (status IN ('putaway', 'available', 'to_quarantine', 'quarantine')),
   qty INTEGER NOT NULL CHECK (qty >= 0),
   receipt_line_id INTEGER,
+  putaway_item_id INTEGER,                  -- the putaway item it came from (BT2: a unit is stored when all of it is)
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX stock_product ON stock(product_id, status);

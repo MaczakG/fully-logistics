@@ -65,6 +65,14 @@ export async function openTodo(ctx, { audience = 'shift_lead', clientId = null, 
   return res.meta.last_row_id;
 }
 
+// "Súly hiányzik" (0., BT): an article to put away has no weight yet; measured at the start of putaway.
+export async function weightTodo(ctx, productId) {
+  const p = await first(ctx.env.DB, 'SELECT id, client_id, sku, name, weight_g FROM products WHERE id = ?', productId);
+  if (!p || p.weight_g) return null;
+  return openTodo(ctx, { kind: 'weight_missing', clientId: p.client_id, title: `Súly hiányzik: ${p.sku} ${p.name}`,
+    details: { text: 'Betárolás előtt 1 darabot le kell mérni (a kézi eszköz kéri). Ha lemérték, a teendő magától lezárul.' }, refType: 'product', refId: p.id });
+}
+
 export function closeTodosStmt(ctx, { kind, refType, refId, decision }) {
   return stmt(ctx.env.DB, `UPDATE todos SET status = 'closed', decision = ?, decided_by = ?, decided_at = ?
     WHERE kind = ? AND ref_type = ? AND ref_id = ? AND status = 'open'`, decision, ctx.user ? ctx.user.id : null, nowIso(), kind, refType, refId);

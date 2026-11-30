@@ -24,7 +24,7 @@ import { audit } from '../lib/audit.js';
 import { EVERYONE, LEADS, clientScope } from '../lib/perm.js';
 import { ISSUE_TYPES, UNIT_TYPES } from '../lib/constants.js';
 import { readUpload, storeFile } from '../lib/files.js';
-import { logScan, movementStmt, normCode, openTodo, productByCode, queueEmail, rules, scanError } from '../lib/wms.js';
+import { logScan, movementStmt, normCode, openTodo, productByCode, queueEmail, rules, scanError, weightTodo } from '../lib/wms.js';
 import { addBarcode } from './masterdata.js';
 import { budapestDate, nowIso } from '../lib/time.js';
 
@@ -345,6 +345,7 @@ export function register(r) {
         note: `${rc.number}: ${l.qty} ${UNIT_TYPES[l.unit_type].toLowerCase()}, betárolásra vár` }));
     }
     await batch(db, statements);
+    for (const pid of new Set(full.lines.filter((x) => x.status === 'received').map((x) => x.product_id))) await weightTodo(ctx, pid);
 
     // ÁT9: the notice to the client, with the protocol and the photos
     const unit = (l) => `${l.qty} ${UNIT_TYPES[l.unit_type].toLowerCase()}`;
@@ -380,6 +381,7 @@ export function register(r) {
     statements.push(stmt(db, "UPDATE todos SET status = 'closed', decision = ?, decided_by = ?, decided_at = ? WHERE ref_type = 'receipt_line' AND ref_id = ? AND status = 'open'",
       `Felvett cikk: ${p.sku}`, ctx.user.id, nowIso(), line.id));
     await batch(db, statements);
+    if (line.receipt_status === 'closed') await weightTodo(ctx, p.id);
     await audit(ctx, { module: 'receiving', action: 'resolve', entity: 'receipt_line', entityId: line.id, summary: `${line.number}: függő tétel → ${p.sku}` });
     return { ok: true };
   }, { roles: LEADS });

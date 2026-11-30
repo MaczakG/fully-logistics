@@ -23,6 +23,7 @@ export const STATUSES = {
     stored: { label: 'Betárolva', tone: 'ok' },
   },
   stock: {
+    putaway: { label: 'Betárolásra vár', tone: 'info' },
     available: { label: 'Elérhető', tone: 'ok' },
     to_quarantine: { label: 'Karanténba áthelyezendő', tone: 'warn' },
     quarantine: { label: 'Karantén', tone: 'danger' },

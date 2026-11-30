@@ -357,6 +357,7 @@ dialog.dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .content > .list-page { gap: 0; }
 .list-page > :not(.notice) { padding-inline: var(--pad); background: #fff; }
 .list-page > .page-head { padding-block: 0.625rem; }
+.list-page > .list-title { padding-block: 0.75rem 0.25rem; font-size: 1rem; }
 .list-page > .tabs { border-bottom: 1px solid var(--line); }
 .list-page > .notice { margin: 0.5rem var(--pad); }
 .content > .list-page > form.toolbar[data-filters] { position: relative; z-index: 2; margin: 0; }

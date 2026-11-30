@@ -1,0 +1,142 @@
+// Betárolás (BT1-BT9): weigh first, units with labels (pallet, box, mixed), the location suggestion
+// (full pallet to a pallet place, shelf where the article is, else empty), a pallet place holds one
+// unit, another location than suggested needs a confirmation, pieces to a pick face (EAN checked),
+// an article without EAN only to its own pick face; the item and the receipt line end up stored.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer } from './helpers.mjs';
+
+let srv;
+let op;
+const items = {};
+before(async () => {
+  srv = await startServer();
+  const admin = await srv.admin();
+  await srv.seedBasics();
+  op = await srv.userWithRole('operator', 'op@example.com');
+  await srv.sql("INSERT INTO locations (id, code, zone, kind, seq) VALUES (34, 'A-01-05', 'A', 'pickface', 34)");
+  await admin.post('/api/products', { client_id: 102, sku: 'KG-2004', name: 'Horgolt alátét', storage_mode: 'piece', weight_g: 50 });
+
+  const receive = async (clientId, note, lines) => {
+    const rc = (await op.post('/api/receipts', { client_id: clientId, delivery_note: note })).data;
+    for (const l of lines) {
+      const r = await op.post(`/api/receipts/${rc.id}/lines`, l);
+      assert.equal(r.status, 200, JSON.stringify(r.data));
+    }
+    assert.equal((await op.post(`/api/receipts/${rc.id}/close`, {})).status, 200);
+  };
+  await receive(101, 'SZL-1', [
+    { product_id: 1001, unit_type: 'pallet', qty: 1, lot: 'P1', expiry: '2027-06-30' },
+    { product_id: 1002, unit_type: 'box', qty: 2, lot: 'B1', expiry: '2028-01-31' },
+    { product_id: 1002, unit_type: 'box', qty: 1, lot: 'B2', expiry: '2028-03-31' },
+    { product_id: 1003, unit_type: 'piece', qty: 30, lot: 'C1', expiry: '2028-02-28' },
+  ]);
+  const kg2004 = (await srv.query("SELECT id FROM products WHERE sku = 'KG-2004'"))[0].id;
+  await receive(102, 'SZL-2', [
+    { product_id: 1103, unit_type: 'piece', qty: 10 },
+    { product_id: kg2004, unit_type: 'piece', qty: 5 },
+  ]);
+  for (const it of (await op.get('/api/putaway')).data.items) items[`${it.sku}/${it.lot}`] = it;
+});
+after(async () => { await srv.stop(); });
+
+const ok = (r) => { assert.ok(r.status >= 200 && r.status < 300, `${r.status} ${JSON.stringify(r.data)}`); return r.data; };
+
+test('the list: every item with its 24-hour deadline', async () => {
+  const list = ok(await op.get('/api/putaway'));
+  assert.equal(list.items.length, 6);
+  assert.ok(list.items.every((i) => i.source_number.startsWith('AT-') && i.deadline_at));
+  assert.deepEqual(Object.keys(items).sort(), ['KB-1001/P1', 'KB-1002/B1', 'KB-1002/B2', 'KB-1003/C1', 'KG-2003/', 'KG-2004/']);
+  assert.equal(ok(await op.get('/api/home')).counts.putaway, 6);
+});
+
+test('weigh first: the article without weight cannot be put away, measuring closes the to-do', async () => {
+  const it = items['KB-1003/C1'];
+  const todo = await srv.query("SELECT status FROM todos WHERE kind = 'weight_missing' AND ref_id = 1003");
+  assert.deepEqual(todo, [{ status: 'open' }], 'opened when the receipt was closed');
+  const r = await op.post(`/api/putaway/${it.id}/store`, { location: 'A-01-02', qty: 5 });
+  assert.equal(r.status, 409);
+  assert.equal(r.data.error.code, 'weight_missing');
+  ok(await op.post('/api/products/1003/weight', { weight_g: 145 }));
+  assert.equal((await srv.query("SELECT status FROM todos WHERE kind = 'weight_missing' AND ref_id = 1003"))[0].status, 'closed');
+});
+
+test('BT2-BT4: a full pallet goes to an empty pallet place; another place needs a confirmation', async () => {
+  const it = items['KB-1001/P1'];
+  assert.equal((await op.post(`/api/putaway/${it.id}/units`, { contents: [] })).status, 400, 'the pieces are typed in');
+  const unit = ok(await op.post(`/api/putaway/${it.id}/units`, { contents: [{ item_id: it.id, qty: 48 }] }));
+  assert.match(unit.code, /^E-\d{6}$/);
+  assert.equal(unit.location_kind, 'putaway');
+  assert.equal((await op.post(`/api/putaway/${it.id}/units`, { contents: [{ item_id: it.id, qty: 48 }] })).status, 409, 'one pallet, one unit');
+
+  const scanned = ok(await op.post('/api/units/scan', { code: unit.code.toLowerCase() }));
+  assert.equal(scanned.suggestion.code, 'P-01-02', 'full pallet: the first empty pallet place');
+  assert.equal((await op.post(`/api/units/${unit.id}/store`, { location: 'P-01-01' })).status, 400, 'a pallet place holds one unit');
+  assert.equal((await op.post(`/api/units/${unit.id}/store`, { location: 'A-01-01' })).status, 400, 'not a pallet place or shelf');
+  const differ = await op.post(`/api/units/${unit.id}/store`, { location: 'P-02-01' });
+  assert.equal(differ.status, 409);
+  assert.equal(differ.data.error.code, 'needs_confirm');
+  assert.equal(differ.data.error.fields.suggestion, 'P-01-02');
+  ok(await op.post(`/api/units/${unit.id}/store`, { location: 'P-02-01', confirm: true }));
+
+  const st = await srv.query('SELECT location_id, status, qty, lot FROM stock WHERE unit_id = ?', unit.id);
+  assert.deepEqual(st, [{ location_id: 12, status: 'available', qty: 48, lot: 'P1' }]);
+  assert.equal((await srv.query('SELECT status FROM putaway_items WHERE id = ?', it.id))[0].status, 'stored');
+  assert.equal((await srv.query('SELECT status FROM receipt_lines WHERE id = ?', it.source_id))[0].status, 'stored');
+  assert.equal((await op.post('/api/units/scan', { code: unit.code })).status, 400, 'already on its place');
+  const mv = await srv.query("SELECT from_location_id, to_location_id, qty FROM movements WHERE reason = 'putaway' AND unit_id = ?", unit.id);
+  assert.deepEqual(mv, [{ from_location_id: 1, to_location_id: 12, qty: 48 }]);
+});
+
+test('boxes: a mixed unit, a shelf first, then the shelf where the article already is', async () => {
+  const a = items['KB-1002/B1'];
+  const b = items['KB-1002/B2'];
+  const mixed = ok(await op.post(`/api/putaway/${a.id}/units`, { contents: [{ item_id: a.id, qty: 20 }, { item_id: b.id, qty: 10 }] }));
+  assert.equal(mixed.contents.length, 2);
+  assert.ok(mixed.contents.every((c) => c.status === 'putaway'));
+  const list = ok(await op.get('/api/putaway'));
+  assert.deepEqual(list.units.map((u) => u.code), [mixed.code], 'labelled, waiting on the putaway zone');
+  assert.ok(!list.items.some((i) => i.id === b.id), 'B2 has no unit left to label');
+
+  assert.equal(ok(await op.post('/api/units/scan', { code: mixed.code })).suggestion.code, 'B-01-01', 'box: an empty shelf first');
+  ok(await op.post(`/api/units/${mixed.id}/store`, { location: 'B-01-01' }));
+  assert.equal((await srv.query('SELECT status FROM putaway_items WHERE id = ?', b.id))[0].status, 'stored');
+  assert.equal((await srv.query('SELECT status FROM putaway_items WHERE id = ?', a.id))[0].status, 'waiting', 'one more box of B1');
+
+  const second = ok(await op.post(`/api/putaway/${a.id}/units`, { contents: [{ item_id: a.id, qty: 20 }] }));
+  assert.equal(ok(await op.post('/api/units/scan', { code: second.code })).suggestion.code, 'B-01-01', 'where the article already is');
+  ok(await op.post(`/api/units/${second.id}/store`, { location: 'B-01-01' }));
+  assert.equal((await srv.query('SELECT status FROM putaway_items WHERE id = ?', a.id))[0].status, 'stored');
+});
+
+test('BT5-BT8: pieces with EAN to the pick face where the article is, in parts', async () => {
+  const it = items['KB-1003/C1'];
+  const d = ok(await op.get(`/api/putaway/${it.id}`));
+  assert.equal(d.suggestion.code, 'A-01-02');
+  assert.equal((await op.post(`/api/putaway/${it.id}/product`, { code: '5990000010015' })).status, 400, 'another article');
+  ok(await op.post(`/api/putaway/${it.id}/product`, { code: '5990000010039' }));
+  assert.equal((await op.post(`/api/putaway/${it.id}/store`, { location: 'A-01-02', qty: 31 })).status, 400, 'more than received');
+  assert.equal((await op.post(`/api/putaway/${it.id}/store`, { location: 'B-01-02', qty: 5 })).status, 400, 'not a pick face');
+  assert.equal(ok(await op.post(`/api/putaway/${it.id}/store`, { location: 'A-01-02', qty: 20 })).remaining, 10);
+  ok(await op.post(`/api/putaway/${it.id}/store`, { location: 'A-01-02', qty: 10 }));
+  const st = await srv.query("SELECT qty, lot FROM stock WHERE location_id = 31 AND lot = 'C1'");
+  assert.deepEqual(st, [{ qty: 30, lot: 'C1' }], 'one row, the two parts merged');
+  assert.equal((await srv.query('SELECT status FROM putaway_items WHERE id = ?', it.id))[0].status, 'stored');
+});
+
+test('BT6: an article without EAN to its own pick face only; an empty one becomes its own', async () => {
+  const own = items['KG-2003/'];
+  assert.equal(ok(await op.get(`/api/putaway/${own.id}`)).suggestion.code, 'A-01-04', 'its dedicated pick face');
+  assert.equal((await op.post(`/api/putaway/${own.id}/store`, { location: 'A-01-01', qty: 10, confirm: true })).status, 400, 'another article is there');
+  ok(await op.post(`/api/putaway/${own.id}/store`, { location: 'A-01-04', qty: 10 }));
+
+  const fresh = items['KG-2004/'];
+  assert.equal(ok(await op.get(`/api/putaway/${fresh.id}`)).suggestion.code, 'A-01-05', 'an empty pick face');
+  ok(await op.post(`/api/putaway/${fresh.id}/store`, { location: 'A-01-05', qty: 5 }));
+  assert.equal((await srv.query("SELECT product_id FROM locations WHERE code = 'A-01-05'"))[0].product_id, fresh.product_id, 'now its own');
+
+  assert.equal(ok(await op.get('/api/putaway')).items.length, 0);
+  assert.equal(ok(await op.get('/api/home')).counts.putaway, 0);
+  const scans = await srv.query("SELECT step, ok FROM scans WHERE step LIKE 'BT%' ORDER BY id");
+  assert.ok(scans.some((s) => s.step === 'BT4' && s.ok === 0) && scans.some((s) => s.step === 'BT8' && s.ok === 1));
+});
