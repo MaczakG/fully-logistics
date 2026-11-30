@@ -1,0 +1,72 @@
+# A WMS újraépítése a folyamat-specifikáció szerint
+
+Forrás: [specifikacio.md](specifikacio.md) (2026. november 30.). A tulajdonos kérése: a teljes WMS
+előröl, **csak a specifikációban leírt folyamatokkal** (minden más később, külön kérésre), a
+raktáros a kézi eszköz nézetet látja a weben bejelentkezve (később alkalmazás lesz belőle), és
+**minden táblázatban egysoros sorok**.
+
+Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden szakasz végén frissül.
+
+## Döntések (alapértelmezés, amíg a tulajdonos mást nem kér)
+
+| Kérdés | Döntés |
+| --- | --- |
+| Technika | Marad: Node.js + SQLite (Cloudflare Worker-kompatibilis API), sima JS felület, ugyanaz a build és telepítés (AWS Lambda, irodai Docker szerver). |
+| Régi adatok | Nem költöznek át. Az új verzió új adatbázissal indul (új migrációk 0001-től); éles üzembe állításkor a régi adatbázist félre kell tenni. |
+| Ami megszűnik | Számlázás, ajánlatok, fuvarszervezés és fuvartervező, leltár, rendeléstörténet, partner API (v1), számlázó integráció, beszállítók, a régi demóadatok és a Lightsail telepítés. |
+| Ami marad és átalakul | Bejelentkezés, felhasználók, beállítások, fájltárolás, napló; webshop integrációk (MR1); futár integrációk (CS6, VR). |
+| Szerepkörök | Adminisztrátor, Műszakvezető, Raktáros, Ügyfél (ügyfélportál). Felhasználónként: „Szabad áttárolás” jog. |
+| Kézi eszköz nézet | A Raktáros mindig ezt látja, bármilyen eszközön. A Műszakvezető és az Adminisztrátor az asztali nézetet látja, és átválthat a kézi eszközre. |
+| Ügyfélportál | Az Ügyfél szerepkörű felhasználó a saját ügyfele adatait látja: Teendők (döntések), értesítések, átvételek, visszáruk. |
+| E-mail (ÁT9, VR8) | Kimenő levelek listája az adatbázisban; küldés AWS SES-sel, ha be van állítva. Addig az ügyfélportálon és az admin felületen látszanak. |
+| VR7 két gombja | Nyitott kérdés; addig „Selejtezés” és „Visszakérem”, a Beállításokban átnevezhető. |
+| Aláírás | A kézi eszköz képernyőjén, ujjal; képként tárolva. |
+| Címkék (hely, egység, rekesz) | Böngészőből nyomtatható címkelap (címkenyomtatóra méretezve). |
+| Táblázatok | Minden sor egysoros: nincs második sor a cellában, a hosszú szöveg levágva (…), a teljes szöveg a cella súgójában. |
+
+## Adatmodell (új)
+
+- **Ügyfél** (`clients`): kód, név, értesítési e-mail, LOT / lejárat / sorozatszám kezelés (be/ki).
+- **Cikk** (`products`): ügyfél, cikkszám, megnevezés, fotó, tárolási mód (raklap / doboz / darabos),
+  súly (g/db), teli raklap mennyisége, kispolc minimum, kispolc feltöltési mennyiség.
+- **Vonalkód** (`barcodes`): kód, típus (EAN-13, EAN-8, ITF-14), cikk; ügyfél + kód egyedi.
+- **Hely** (`locations`): kód, zóna, típus (raklaphely, polc, kispolc, karantén, betárolásra váró
+  zóna, csomagoló, kiadóhely, csomagolóanyag), dedikált cikk (EAN nélküli cikkhez), bejárási sorrend.
+- **Egység** (`units`): `E-000123`, raklap vagy doboz, hely; tartalma a készletsorokban.
+- **Készlet** (`stock`): cikk, hely, egység, LOT, lejárat, sorozatszám, beérkezés napja (FIFO),
+  állapot (betárolásra vár, elérhető, karanténba áthelyezendő, karantén), mennyiség.
+- **Foglalás** (`reservations`): rendeléssor → konkrét készletsor (hely), mennyiség.
+- **Átvétel** (`receipts`, `receipt_lines`, `receipt_issues`): fejléc (ügyfél, szállítólevél / CMR,
+  fuvarozó, rendszám), tételek egységgel (raklap / doboz / darab), eltérések fotóval,
+  jegyzőkönyv (`JK-2026-0001`), aláírások.
+- **Rendelés** (`orders`, `order_lines`): webshopból; állapotok a specifikáció 10. pontja szerint.
+- **Kiszedési feladat** (`pick_tasks`, `pick_task_orders`, `pick_items`): több rendelés egy körben,
+  rendelésenként rekesz.
+- **Csomag** (`packages`, `package_items`): csomagolóanyag, számolt súly, futárcímke-azonosító.
+- **Átadás a futárnak** (`handovers`): futáronkénti lista, aláírás.
+- **Visszáru** (`returns`, `return_lines`): futárcímke, rendelés, tételenként értékesíthető-e, fotók,
+  ügyfél döntése.
+- **Áttár feladat** (`transfer_tasks`): utántöltés (sürgős jelöléssel).
+- **Csomagolóanyag** (`packaging`, `packaging_stock`): típus, méret, súly, raktárhely, készlet.
+- **Teendő** (`todos`): műszakvezetőnek vagy ügyfélnek; döntéssel zárul.
+- **Napló**: szkennelések (`scans`: felhasználó, időpont, eszköz, kód, hely) és készletmozgások
+  (`movements`: forrás, cél, cikk, mennyiség).
+
+## Szakaszok
+
+- [x] **0. Alapok:** a régi modulok eltávolítása, új adatbázis-séma, szerepkörök, három felület
+  (asztali, kézi eszköz, ügyfélportál), egysoros táblázatok, törzsadatok (ügyfelek, cikkek és
+  vonalkódok, helyek, csomagolóanyagok, felhasználók), Teendők, napló.
+  A webshop és futár integrációk kódja még a régi modellhez szól: a 3. és 5. szakaszban kötöm be.
+- [ ] **1. Átvétel (ÁT1–ÁT9):** kézi eszközön; eltérés, karantén, jegyzőkönyv PDF, aláírás,
+  átvételi értesítő.
+- [ ] **2. Betárolás (BT1–BT9):** súlymérés, egységcímke, helyjavaslat, dedikált kispolc, 24 órás
+  határidő.
+- [ ] **3. Rendelések (MR1–MR4):** webshop import, elérhető készlet, készlethiány, foglalás
+  FEFO / FIFO.
+- [ ] **4. Kiszedés (KS1–KS5):** kiszedési kör, rekeszek, hiány és másik hely.
+- [ ] **5. Csomagolás és kiadás (CS1–CS8):** ellenőrző szkennelés, csomagolóanyag, számolt súly,
+  futárcímke, átadás, feladás a webshopnak.
+- [ ] **6. Visszáru (VR1–VR8) és karantén:** futárcímke alapján, ügyfélportál döntés.
+- [ ] **7. Áttár (ÁTT1–ÁTT7) és szabad áttárolás (SZ1–SZ5).**
+- [ ] **8. Mintaadatok, telepítés a teszt környezetbe (AWS).**

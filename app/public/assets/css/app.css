@@ -178,6 +178,10 @@ legend { padding: 0; }
 .table tr > :first-child { border-left-width: 0; }
 .table { width: 100%; border-collapse: separate; border-spacing: 0; } /* separate: sticky heads keep their background */
 .table th, .table td { padding: 0.25rem 0.5rem; text-align: left; vertical-align: top; border: 0 solid var(--line); border-width: 0 0 1px 1px; }
+/* Every row is one line (the owner's rule): no wrapping, a long value is cut with an ellipsis, the
+   whole text is in the cell's tooltip (core/app.js sets it). */
+.table th, .table td { white-space: nowrap; }
+.table td { max-width: 26rem; overflow: hidden; text-overflow: ellipsis; }
 .table thead th { border-top-width: 1px; }
 .table th { white-space: nowrap; background: #f5f5f5; }
 .table .r, .table th.r { text-align: right; }
@@ -206,34 +210,6 @@ dialog.dialog.is-closing::backdrop { animation: backdrop-out 0.2s ease-in forwar
 @keyframes dialog-out { to { transform: translateX(100%); } }
 @keyframes backdrop-in { from { opacity: 0; } }
 @keyframes backdrop-out { to { opacity: 0; } }
-/* Line tables of forms (FL.ui.productCell): a bordered table with inputs in the cells, the column
-   heads name them. Narrow screens: every line is a box with its labels. */
-.lines-table { width: 100%; border-collapse: collapse; border: 1px solid var(--line); }
-.lines-table th { padding: 0.375rem 0.5rem; font-weight: bold; text-align: left; white-space: nowrap; color: var(--sap-text); background: var(--sap-header); border-bottom: 1px solid var(--line); }
-.lines-table td { padding: 0.3125rem 0.5rem; vertical-align: middle; border-bottom: 1px solid var(--line); }
-.lines-table th + th, .lines-table td + td { border-left: 1px solid var(--line); }
-.lines-table tbody tr:hover td { background: var(--sap-hover); }
-.lines-table .r { text-align: right; }
-.lines-table__no { width: 2.25rem; color: var(--sap-text-2); }
-.lines-table__combo { position: relative; display: flex; gap: 0.25rem; }
-.lines-table__combo .input { flex: 1 1 auto; min-width: 0; }
-.lines-table__label { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.lines-table__stock { white-space: nowrap; }
-.lines-table td .field__error:not([hidden]), .lines-table td .field__hint { margin-top: 0.25rem; }
-@media (max-width: 719.98px) {
-  .lines-table { border: 0; }
-  .lines-table thead { display: none; }
-  .lines-table, .lines-table tbody { display: block; }
-  .lines-table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.5rem; margin-bottom: 0.5rem; padding: 0.5rem; border: 1px solid var(--line); }
-  .lines-table td { display: block; padding: 0 !important; border: 0 !important; }
-  .lines-table tbody tr:hover td { background: none; }
-  .lines-table td.lines-table__wide { grid-column: 1 / -1; }
-  .lines-table td.lines-table__no { display: none; }
-  .lines-table__label { position: static !important; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
-}
-/* FL.ui.pickProduct: the client's products, the highlighted row is picked */
-.pp-list tbody tr { cursor: pointer; }
-.pp-list tbody tr[aria-selected="true"] td { background: var(--sap-selected); }
 @media (prefers-reduced-motion: reduce) {
   dialog.dialog[open], dialog.dialog[open]::backdrop, dialog.dialog.is-closing, dialog.dialog.is-closing::backdrop { animation: none; }
 }
@@ -507,29 +483,6 @@ dialog.dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
   form.toolbar:not([data-filters-open="true"]) > .field:not(.toolbar__keep):has(~ .toolbar__toggle),
   form.toolbar:not([data-filters-open="true"]) > .toolbar__toggle ~ .field { display: none; }
 
-  /* Tables as cards: the first column is the title, the others "label: value" lines */
-  .table--cards, .table--cards tbody, .table--cards tfoot, .table--cards tr, .table--cards td { display: block; }
-  .table.table--cards { width: 100%; min-width: 0 !important; }
-  .table.table--cards td { width: auto; max-width: none; white-space: normal; }
-  .table--cards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .table--cards tr { position: relative; display: flex; flex-direction: column; padding: 0.5rem var(--pad); border-bottom: 1px solid var(--line); }
-  .table--cards td.td-title { order: -1; }
-  .table--cards td, .table--cards tfoot td { min-width: 0; padding: 0.125rem 0; text-align: right; overflow-wrap: anywhere; border: 0; }
-  .table--cards td::before { content: attr(data-label); float: left; max-width: 45%; margin-right: 0.75rem; text-align: left; }
-  .table--cards td::after { content: ""; display: table; clear: both; }
-  .table--cards td > * { justify-content: flex-end; }
-  .table--cards td.td-title > *, .table--cards tr:not(:has(.td-title)) td:first-child > * { justify-content: flex-start; }
-  .table--cards td[data-label=""]::before, .table--cards td:not([data-label])::before { content: none; }
-  .table--cards td:empty { display: none; }
-  .table--cards tr:not(:has(.td-title)) td:first-child, .table--cards tr:not(:has(.td-title)) td.w-check + td, .table--cards td.td-title {
-    padding: 0 0 0.25rem; font-weight: bold; text-align: left;
-  }
-  .table--cards tr:not(:has(.td-title)) td:first-child::before, .table--cards tr:not(:has(.td-title)) td.w-check + td::before, .table--cards td.td-title::before { content: none; }
-  .table--cards td .sub { font-weight: normal; }
-  .table--cards td.w-check { position: absolute; top: 0.375rem; right: var(--pad); width: auto; padding: 0.25rem; }
-  .table--cards tr:has(td.w-check) td.w-check + td, .table--cards tr:has(td.w-check) td.td-title { padding-right: 2.5rem; }
-  .table-foot .actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
-
   /* Dialogs: the full screen width */
   dialog.dialog, dialog.dialog--wide, dialog.dialog--narrow { width: 100vw; }
   .dialog__foot .form-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
@@ -555,4 +508,16 @@ dialog.camscan::backdrop { background: #000; }
   .shell { display: block; height: auto; }
   .content, .list-page, .list-page .table-wrap { padding: 0; overflow: visible !important; }
   .table tr { break-inside: avoid; }
+}
+
+/* ---------- Labels (FL.ui.printLabels): only the label sheet prints, one label per page ---------- */
+.label-sheet { display: none; }
+@media print {
+  body.printing-labels > *:not(.label-sheet) { display: none !important; }
+  body.printing-labels .label-sheet { display: block; }
+  .label { display: grid; align-content: start; gap: 1mm; height: 100%; page-break-after: always; break-after: page; color: #000; font-family: Arial, sans-serif; }
+  .label__bars { width: 100%; height: 18mm; }
+  .label__code { font-size: 16pt; font-weight: bold; letter-spacing: 0.05em; }
+  .label__title { font-size: 10pt; font-weight: bold; }
+  .label__line { font-size: 8pt; }
 }

@@ -56,14 +56,10 @@ A `config.json` a nem titkos azonosítókat őrzi (tárhely, hálózat, cím); e
 ## Feladatok
 
 ```bash
-node deploy/aws-lambda/deploy.mjs task demo-seed     # mintaadatok (előbb legyen adminisztrátor)
-node deploy/aws-lambda/deploy.mjs task demo-remove   # a mintaadatok törlése
 node deploy/aws-lambda/deploy.mjs task backup        # azonnali mentés
 node deploy/aws-lambda/deploy.mjs task net           # eléri-e a külvilágot
+node deploy/aws-lambda/deploy.mjs task migrate       # adatbázis-frissítések (az első kérés is lefuttatja)
 ```
-
-A fél évnyi demótörténet (`demo-history.mjs`) itt nem futtatható, mert tovább tart, mint amennyit
-egy Lambda futhat (15 perc).
 
 ## Saját domain
 

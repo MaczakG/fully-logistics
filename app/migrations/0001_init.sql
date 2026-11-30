@@ -1,25 +1,29 @@
--- Fully Logistics WMS: initial schema.
--- Conventions: INTEGER PRIMARY KEY ids, timestamps as ISO 8601 UTC text ("2026-10-16T08:30:00.000Z"),
--- calendar dates as "YYYY-MM-DD" in Europe/Budapest, money in HUF as REAL, quantities as INTEGER pieces.
+-- Fully Logistics WMS, rebuilt to docs/specifikacio.md (step codes ÁT, BT, VR, MR, KS, CS, ÁTT, SZ).
+-- Conventions: INTEGER PRIMARY KEY ids, timestamps ISO 8601 UTC text ("2026-11-30T08:30:00.000Z"),
+-- calendar dates "YYYY-MM-DD" (Europe/Budapest), quantities INTEGER pieces, weights INTEGER grams.
 
--- ------------------------------------------------------------------ users, roles, sessions
+-- ------------------------------------------------------------------ users, sessions, settings
 
+-- admin | shift_lead (műszakvezető) | operator (raktáros) | client (ügyfélportál)
 CREATE TABLE roles (
   id INTEGER PRIMARY KEY,
-  key TEXT NOT NULL UNIQUE,              -- stable identifier, e.g. "admin", "warehouse_manager"
-  name TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  is_admin INTEGER NOT NULL DEFAULT 0,   -- 1: every permission, cannot be edited or deleted
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  key TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL
 );
 
--- One row per granted (role, module, action). Missing row = not allowed.
--- action: view | create | edit | delete | approve
-CREATE TABLE role_permissions (
-  role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
-  module TEXT NOT NULL,
-  action TEXT NOT NULL,
-  PRIMARY KEY (role_id, module, action)
+CREATE TABLE clients (
+  id INTEGER PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL DEFAULT '',          -- notifications (ÁT9, VR8)
+  phone TEXT NOT NULL DEFAULT '',
+  track_lot INTEGER NOT NULL DEFAULT 0,    -- LOT asked at receiving
+  track_expiry INTEGER NOT NULL DEFAULT 0, -- expiry asked at receiving, FEFO reservation
+  track_serial INTEGER NOT NULL DEFAULT 0, -- serial number asked at receiving
+  active INTEGER NOT NULL DEFAULT 1,
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 CREATE TABLE users (
@@ -28,7 +32,9 @@ CREATE TABLE users (
   name TEXT NOT NULL,
   phone TEXT NOT NULL DEFAULT '',
   role_id INTEGER NOT NULL REFERENCES roles(id),
-  password_hash TEXT NOT NULL,           -- "pbkdf2-sha256$<iterations>$<salt b64>$<hash b64>"
+  client_id INTEGER REFERENCES clients(id) ON DELETE CASCADE, -- client portal users only
+  free_transfer INTEGER NOT NULL DEFAULT 0,                   -- "Szabad áttárolás" right (SZ1)
+  password_hash TEXT NOT NULL,
   active INTEGER NOT NULL DEFAULT 1,
   must_change_password INTEGER NOT NULL DEFAULT 0,
   failed_logins INTEGER NOT NULL DEFAULT 0,
@@ -37,9 +43,10 @@ CREATE TABLE users (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+CREATE INDEX users_client ON users(client_id);
 
 CREATE TABLE sessions (
-  token_hash TEXT PRIMARY KEY,           -- SHA-256 of the cookie value; the raw token is never stored
+  token_hash TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
@@ -49,14 +56,12 @@ CREATE TABLE sessions (
 );
 CREATE INDEX sessions_user ON sessions(user_id);
 
--- ------------------------------------------------------------------ settings, numbering, audit
-
 CREATE TABLE settings (
   key TEXT PRIMARY KEY,
-  value TEXT NOT NULL                    -- JSON
+  value TEXT NOT NULL                      -- JSON
 );
 
--- Per prefix and year running numbers: BT-2026-00001, R-2026-000001 ...
+-- Running numbers per prefix and year: AT-2026-00001, JK-2026-0001, R-2026-000001 ...
 CREATE TABLE sequences (
   prefix TEXT NOT NULL,
   year INTEGER NOT NULL,
@@ -68,81 +73,22 @@ CREATE TABLE audit_log (
   id INTEGER PRIMARY KEY,
   at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  actor TEXT NOT NULL DEFAULT '',        -- user name, "API: <partner>" or "Rendszer"
+  actor TEXT NOT NULL DEFAULT '',
   module TEXT NOT NULL,
   action TEXT NOT NULL,
   entity TEXT NOT NULL DEFAULT '',
   entity_id TEXT NOT NULL DEFAULT '',
   summary TEXT NOT NULL DEFAULT '',
-  details TEXT                           -- JSON
+  details TEXT
 );
 CREATE INDEX audit_at ON audit_log(at);
 CREATE INDEX audit_entity ON audit_log(entity, entity_id);
 
--- ------------------------------------------------------------------ partners
-
--- type: client (we store and ship for them) | carrier | supplier
-CREATE TABLE partners (
-  id INTEGER PRIMARY KEY,
-  type TEXT NOT NULL CHECK (type IN ('client', 'carrier', 'supplier')),
-  code TEXT NOT NULL UNIQUE,             -- short code, e.g. "KUTYA", also used as SKU prefix hint
-  name TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
-  tax_number TEXT NOT NULL DEFAULT '',
-  eu_vat_number TEXT NOT NULL DEFAULT '',
-  company_reg_number TEXT NOT NULL DEFAULT '',
-  country TEXT NOT NULL DEFAULT 'HU',
-  zip TEXT NOT NULL DEFAULT '',
-  city TEXT NOT NULL DEFAULT '',
-  address TEXT NOT NULL DEFAULT '',
-  billing_name TEXT NOT NULL DEFAULT '',
-  billing_country TEXT NOT NULL DEFAULT 'HU',
-  billing_zip TEXT NOT NULL DEFAULT '',
-  billing_city TEXT NOT NULL DEFAULT '',
-  billing_address TEXT NOT NULL DEFAULT '',
-  billing_email TEXT NOT NULL DEFAULT '',
-  payment_days INTEGER NOT NULL DEFAULT 8,
-  currency TEXT NOT NULL DEFAULT 'HUF',
-  website TEXT NOT NULL DEFAULT '',
-  carrier_code TEXT NOT NULL DEFAULT '', -- carriers only: gls | dpd | foxpost | mpl | dhl | other
-  notes TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-);
-CREATE INDEX partners_type ON partners(type, status);
-
-CREATE TABLE partner_contacts (
-  id INTEGER PRIMARY KEY,
-  partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  position TEXT NOT NULL DEFAULT '',
-  email TEXT NOT NULL DEFAULT '',
-  phone TEXT NOT NULL DEFAULT '',
-  is_primary INTEGER NOT NULL DEFAULT 0,
-  notes TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX partner_contacts_partner ON partner_contacts(partner_id);
-
-CREATE TABLE partner_contracts (
-  id INTEGER PRIMARY KEY,
-  partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
-  number TEXT NOT NULL DEFAULT '',
-  title TEXT NOT NULL DEFAULT '',
-  start_date TEXT,
-  end_date TEXT,                         -- NULL: indefinite
-  notice_days INTEGER NOT NULL DEFAULT 30,
-  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('draft', 'active', 'terminated', 'expired')),
-  notes TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-);
-CREATE INDEX partner_contracts_partner ON partner_contracts(partner_id);
-
--- Files live in R2 (binding FILES) under r2_key.
+-- Files in the bucket: photos, signatures, protocol PDFs, labels.
 CREATE TABLE documents (
   id INTEGER PRIMARY KEY,
-  partner_id INTEGER REFERENCES partners(id) ON DELETE CASCADE,
-  contract_id INTEGER REFERENCES partner_contracts(id) ON DELETE SET NULL,
-  kind TEXT NOT NULL DEFAULT 'other',    -- contract | quote | invoice | label | other
+  client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL DEFAULT 'other',      -- photo | product_photo | signature | protocol | label | handover | other
   filename TEXT NOT NULL,
   content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
   size INTEGER NOT NULL DEFAULT 0,
@@ -150,159 +96,246 @@ CREATE TABLE documents (
   uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   uploaded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
-CREATE INDEX documents_partner ON documents(partner_id);
 
--- ------------------------------------------------------------------ locations
-
--- Location sizes (M, L, XL, pallet ...). Extendable. Prices are per partner (partner_storage_prices).
-CREATE TABLE location_sizes (
+-- Photos and other files attached to a record: entity = receipt_line | receipt_issue | return | return_line | todo ...
+CREATE TABLE attachments (
   id INTEGER PRIMARY KEY,
-  code TEXT NOT NULL UNIQUE,
-  name TEXT NOT NULL,
-  width_cm REAL,
-  depth_cm REAL,
-  height_cm REAL,
-  max_kg REAL,
-  sort INTEGER NOT NULL DEFAULT 0,
-  active INTEGER NOT NULL DEFAULT 1
+  entity TEXT NOT NULL,
+  entity_id INTEGER NOT NULL,
+  document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+CREATE INDEX attachments_entity ON attachments(entity, entity_id);
 
--- One location holds the goods of one partner at a time (enforced in worker/lib/stock.js).
--- partner_id: optional fixed assignment ("dedicated location").
-CREATE TABLE locations (
-  id INTEGER PRIMARY KEY,
-  code TEXT NOT NULL UNIQUE,             -- e.g. "A-01-03": zone, rack, level
-  zone TEXT NOT NULL DEFAULT '',
-  size_id INTEGER NOT NULL REFERENCES location_sizes(id),
-  partner_id INTEGER REFERENCES partners(id) ON DELETE SET NULL,
-  kind TEXT NOT NULL DEFAULT 'storage' CHECK (kind IN ('storage', 'receiving', 'packing', 'returns', 'quarantine')),
-  pick_sequence INTEGER NOT NULL DEFAULT 0, -- walking order for pick lists; 0: sort by code
-  active INTEGER NOT NULL DEFAULT 1,
-  note TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX locations_zone ON locations(zone);
-
--- ------------------------------------------------------------------ products and stock
+-- ------------------------------------------------------------------ master data
 
 CREATE TABLE products (
   id INTEGER PRIMARY KEY,
-  partner_id INTEGER NOT NULL REFERENCES partners(id),
+  client_id INTEGER NOT NULL REFERENCES clients(id),
   sku TEXT NOT NULL,
   name TEXT NOT NULL,
-  ean TEXT NOT NULL DEFAULT '',
-  unit TEXT NOT NULL DEFAULT 'db',
-  weight_kg REAL,
-  width_cm REAL,
-  depth_cm REAL,
-  height_cm REAL,
-  min_stock INTEGER NOT NULL DEFAULT 0,
-  track_lot INTEGER NOT NULL DEFAULT 0,
-  track_expiry INTEGER NOT NULL DEFAULT 0,
+  photo_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
+  storage_mode TEXT NOT NULL DEFAULT 'piece' CHECK (storage_mode IN ('pallet', 'box', 'piece')),
+  weight_g INTEGER,                        -- per piece; NULL: weigh before putaway (BT1)
+  pallet_qty INTEGER,                      -- pieces on a full pallet (BT3)
+  pickface_min INTEGER,                    -- replenish the pick face below this (ÁTT1)
+  pickface_refill INTEGER,                 -- replenish up to this
   active INTEGER NOT NULL DEFAULT 1,
-  notes TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  UNIQUE (partner_id, sku)
+  UNIQUE (client_id, sku)
 );
-CREATE INDEX products_ean ON products(ean);
 
--- Current stock by product, location and lot. Rows with qty 0 are deleted.
+-- Codes of a product: client + code is unique (the same EAN can belong to two clients).
+CREATE TABLE barcodes (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'EAN-13' CHECK (type IN ('EAN-13', 'EAN-8', 'ITF-14', 'egyéb')),
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE (client_id, code)
+);
+CREATE INDEX barcodes_product ON barcodes(product_id);
+CREATE INDEX barcodes_code ON barcodes(code);
+
+-- kind: pallet (raklaphely) | shelf (polc) | pickface (kispolc) | quarantine | putaway (betárolásra váró zóna)
+--       | packing (csomagoló) | dispatch (kiadóhely, carrier) | packaging (csomagolóanyag) | tote (rekesz)
+CREATE TABLE locations (
+  id INTEGER PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  zone TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL CHECK (kind IN ('pallet', 'shelf', 'pickface', 'quarantine', 'putaway', 'packing', 'dispatch', 'packaging', 'tote')),
+  product_id INTEGER REFERENCES products(id) ON DELETE SET NULL, -- dedicated pick face of a product without EAN
+  carrier TEXT NOT NULL DEFAULT '',         -- dispatch locations: the courier
+  seq INTEGER NOT NULL DEFAULT 0,           -- walking order (KS1)
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX locations_kind ON locations(kind, zone);
+
+-- Boxes, envelopes, filler: each kept at a location of kind packaging (CS5).
+CREATE TABLE packaging (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('box', 'envelope', 'filler')),
+  name TEXT NOT NULL,
+  size TEXT NOT NULL DEFAULT '',
+  weight_g INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE TABLE packaging_stock (
+  location_id INTEGER PRIMARY KEY REFERENCES locations(id),
+  packaging_id INTEGER NOT NULL REFERENCES packaging(id),
+  qty INTEGER NOT NULL DEFAULT 0
+);
+
+-- ------------------------------------------------------------------ stock
+
+-- Handling units: a labelled pallet or box (E-000123); its content is the stock rows with its unit_id.
+CREATE TABLE units (
+  id INTEGER PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  type TEXT NOT NULL CHECK (type IN ('pallet', 'box')),
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  location_id INTEGER REFERENCES locations(id),
+  receipt_line_id INTEGER,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- status: available (elérhető) | to_quarantine (karanténba áthelyezendő: the location is assigned, the move not
+-- confirmed yet) | quarantine. Goods waiting for putaway are putaway_items, not stock yet.
 CREATE TABLE stock (
   id INTEGER PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
   product_id INTEGER NOT NULL REFERENCES products(id),
   location_id INTEGER NOT NULL REFERENCES locations(id),
+  unit_id INTEGER REFERENCES units(id),
   lot TEXT NOT NULL DEFAULT '',
-  expiry TEXT NOT NULL DEFAULT '',       -- YYYY-MM-DD or ''
+  expiry TEXT NOT NULL DEFAULT '',
+  serial TEXT NOT NULL DEFAULT '',
+  received_on TEXT NOT NULL,                -- FIFO
+  status TEXT NOT NULL DEFAULT 'available' CHECK (status IN ('available', 'to_quarantine', 'quarantine')),
   qty INTEGER NOT NULL CHECK (qty >= 0),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  UNIQUE (product_id, location_id, lot, expiry)
+  receipt_line_id INTEGER,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+CREATE INDEX stock_product ON stock(product_id, status);
 CREATE INDEX stock_location ON stock(location_id);
+CREATE INDEX stock_unit ON stock(unit_id);
 
--- Every stock change, the ledger behind stock history and billing.
--- type: inbound | pick | return | adjust | transfer_out | transfer_in | cancel_pick
+-- Reservation of an order line on a stock row (MR4).
+CREATE TABLE reservations (
+  id INTEGER PRIMARY KEY,
+  order_line_id INTEGER NOT NULL,
+  stock_id INTEGER NOT NULL REFERENCES stock(id),
+  qty INTEGER NOT NULL CHECK (qty > 0),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX reservations_line ON reservations(order_line_id);
+CREATE INDEX reservations_stock ON reservations(stock_id);
+
+-- Every stock movement: from, to, product, quantity, who and when (0. Naplózás).
 CREATE TABLE movements (
   id INTEGER PRIMARY KEY,
   at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  date TEXT NOT NULL,                    -- Budapest calendar date of the movement
-  type TEXT NOT NULL,
-  partner_id INTEGER NOT NULL REFERENCES partners(id),
-  product_id INTEGER NOT NULL REFERENCES products(id),
-  location_id INTEGER REFERENCES locations(id),
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  device TEXT NOT NULL DEFAULT '',
+  client_id INTEGER REFERENCES clients(id),
+  product_id INTEGER REFERENCES products(id),
+  unit_id INTEGER REFERENCES units(id),
+  qty INTEGER NOT NULL,
+  from_location_id INTEGER REFERENCES locations(id),
+  to_location_id INTEGER REFERENCES locations(id),
   lot TEXT NOT NULL DEFAULT '',
   expiry TEXT NOT NULL DEFAULT '',
-  qty INTEGER NOT NULL,                  -- signed: + into stock, - out of stock
-  ref_type TEXT NOT NULL DEFAULT '',     -- inbound | order | wave | count | return | manual
+  reason TEXT NOT NULL,                     -- receipt | putaway | pick | ship | transfer | replenish | return | quarantine | adjust
+  ref_type TEXT NOT NULL DEFAULT '',
   ref_id INTEGER,
-  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   note TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX movements_partner_date ON movements(partner_id, date);
+CREATE INDEX movements_at ON movements(at);
 CREATE INDEX movements_product ON movements(product_id, at);
-CREATE INDEX movements_ref ON movements(ref_type, ref_id);
 
--- End of day occupancy, one row per occupied location and day (storage billing, pro rata by day).
-CREATE TABLE storage_snapshots (
-  date TEXT NOT NULL,
-  location_id INTEGER NOT NULL REFERENCES locations(id),
-  partner_id INTEGER NOT NULL REFERENCES partners(id),
-  size_id INTEGER NOT NULL REFERENCES location_sizes(id),
-  PRIMARY KEY (date, location_id)
-);
-CREATE INDEX storage_snapshots_partner ON storage_snapshots(partner_id, date);
-
--- ------------------------------------------------------------------ inbound (Betárolás)
-
--- status: expected | arrived | receiving | completed | cancelled
-CREATE TABLE inbounds (
+-- Every scan: who, when, which device, the code, where, and whether it was accepted.
+CREATE TABLE scans (
   id INTEGER PRIMARY KEY,
-  number TEXT NOT NULL UNIQUE,
-  partner_id INTEGER NOT NULL REFERENCES partners(id),
-  supplier_id INTEGER REFERENCES partners(id),
-  source TEXT NOT NULL DEFAULT 'manual', -- manual | csv | api
-  external_ref TEXT NOT NULL DEFAULT '', -- supplier delivery note, partner ASN id
-  expected_date TEXT,
-  arrived_at TEXT,
-  completed_at TEXT,
-  status TEXT NOT NULL DEFAULT 'expected',
-  pallets INTEGER NOT NULL DEFAULT 0,
-  cartons INTEGER NOT NULL DEFAULT 0,
-  note TEXT NOT NULL DEFAULT '',
-  has_discrepancy INTEGER NOT NULL DEFAULT 0,
+  at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  device TEXT NOT NULL DEFAULT '',
+  step TEXT NOT NULL DEFAULT '',            -- e.g. ÁT4, KS2
+  code TEXT NOT NULL,
+  location_id INTEGER REFERENCES locations(id),
+  ok INTEGER NOT NULL DEFAULT 1,
+  message TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX scans_at ON scans(at);
+
+-- ------------------------------------------------------------------ receiving (ÁT)
+
+CREATE TABLE receipts (
+  id INTEGER PRIMARY KEY,
+  number TEXT NOT NULL UNIQUE,              -- AT-2026-00001
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  delivery_note TEXT NOT NULL,              -- szállítólevél / CMR szám, required
+  carrier_name TEXT NOT NULL DEFAULT '',
+  plate TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'receiving', 'closed')),
+  protocol_number TEXT,                     -- JK-2026-0001 when there was a discrepancy
+  protocol_status TEXT NOT NULL DEFAULT 'none' CHECK (protocol_status IN ('none', 'signed', 'refused')),
+  protocol_id INTEGER REFERENCES documents(id),
+  warehouse_signature_id INTEGER REFERENCES documents(id),
+  driver_signature_id INTEGER REFERENCES documents(id),
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  closed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  closed_at TEXT
 );
-CREATE INDEX inbounds_status ON inbounds(status, expected_date);
-CREATE INDEX inbounds_partner ON inbounds(partner_id);
+CREATE INDEX receipts_client ON receipts(client_id, created_at);
 
-CREATE TABLE inbound_lines (
+-- status: pending (függőben: not in the catalogue yet) | received (betárolásra vár) | stored (betárolva)
+CREATE TABLE receipt_lines (
   id INTEGER PRIMARY KEY,
-  inbound_id INTEGER NOT NULL REFERENCES inbounds(id) ON DELETE CASCADE,
-  product_id INTEGER NOT NULL REFERENCES products(id),
-  expected_qty INTEGER NOT NULL DEFAULT 0,
-  received_qty INTEGER NOT NULL DEFAULT 0,
-  damaged_qty INTEGER NOT NULL DEFAULT 0,
+  receipt_id INTEGER NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+  product_id INTEGER REFERENCES products(id),
+  pending_text TEXT NOT NULL DEFAULT '',    -- what the pending item is (name, code on it)
+  unit_type TEXT NOT NULL CHECK (unit_type IN ('pallet', 'box', 'piece')),
+  qty INTEGER NOT NULL CHECK (qty > 0),     -- in the chosen unit (3 doboz), as typed in
+  pieces INTEGER,                           -- pieces in it, known at putaway at the latest
   lot TEXT NOT NULL DEFAULT '',
   expiry TEXT NOT NULL DEFAULT '',
-  location_id INTEGER REFERENCES locations(id),
-  putaway_qty INTEGER NOT NULL DEFAULT 0, -- already booked into stock
-  note TEXT NOT NULL DEFAULT ''
+  serial TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'received' CHECK (status IN ('pending', 'received', 'stored')),
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
-CREATE INDEX inbound_lines_inbound ON inbound_lines(inbound_id);
+CREATE INDEX receipt_lines_receipt ON receipt_lines(receipt_id);
 
--- ------------------------------------------------------------------ orders (Megrendelések, Rendeléstörténet)
+CREATE TABLE receipt_issues (
+  id INTEGER PRIMARY KEY,
+  receipt_id INTEGER NOT NULL REFERENCES receipts(id) ON DELETE CASCADE,
+  line_id INTEGER REFERENCES receipt_lines(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('shortage', 'surplus', 'damaged', 'wrong_item', 'other')),
+  qty INTEGER NOT NULL DEFAULT 0,
+  description TEXT NOT NULL DEFAULT '',
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
 
--- status: new | hold | picking | packed | shipped | delivered | returned | cancelled
+-- The putaway list (BT): received goods (from a closed receipt) and sellable returns (VR6).
+-- unit_type decides the branch at BT1; qty is in that unit; pieces are counted at putaway for
+-- pallets and boxes. deadline_at: 24 hours after arrival.
+CREATE TABLE putaway_items (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  unit_type TEXT NOT NULL CHECK (unit_type IN ('pallet', 'box', 'piece')),
+  qty INTEGER NOT NULL CHECK (qty > 0),
+  done_qty INTEGER NOT NULL DEFAULT 0,      -- units (or pieces) stored so far
+  lot TEXT NOT NULL DEFAULT '',
+  expiry TEXT NOT NULL DEFAULT '',
+  serial TEXT NOT NULL DEFAULT '',
+  source_type TEXT NOT NULL CHECK (source_type IN ('receipt', 'return')),
+  source_id INTEGER NOT NULL,               -- receipt_lines.id or return_lines.id
+  received_on TEXT NOT NULL,
+  deadline_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'stored')),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX putaway_items_status ON putaway_items(status, deadline_at);
+
+-- ------------------------------------------------------------------ orders (MR), picking (KS), packing (CS)
+
+-- status: received (beérkezett) | shortage (készlethiány) | pickable (kiszedhető) | picking | picked
+--         | packing | packed | shipped (feladva) | cancelled
 CREATE TABLE orders (
   id INTEGER PRIMARY KEY,
-  number TEXT NOT NULL UNIQUE,
-  partner_id INTEGER NOT NULL REFERENCES partners(id),
-  source TEXT NOT NULL DEFAULT 'manual', -- manual | csv | api | shopify | woocommerce | shoprenter | unas
-  external_id TEXT NOT NULL DEFAULT '',  -- id in the partner's system
-  external_number TEXT NOT NULL DEFAULT '', -- order number the customer sees
-  status TEXT NOT NULL DEFAULT 'new',
-  priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('normal', 'express')),
+  number TEXT NOT NULL UNIQUE,              -- R-2026-000001
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  external_number TEXT NOT NULL DEFAULT '', -- the webshop's order number
+  source TEXT NOT NULL DEFAULT 'manual',    -- webshop platform or manual
   customer_name TEXT NOT NULL,
   company TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
@@ -311,34 +344,20 @@ CREATE TABLE orders (
   zip TEXT NOT NULL DEFAULT '',
   city TEXT NOT NULL DEFAULT '',
   address TEXT NOT NULL DEFAULT '',
-  pickup_point_id TEXT NOT NULL DEFAULT '', -- parcel locker or pickup point (Foxpost, GLS, MPL ...)
-  carrier_id INTEGER REFERENCES partners(id), -- partner of type carrier
-  carrier_service TEXT NOT NULL DEFAULT '',
-  cod_amount REAL NOT NULL DEFAULT 0,    -- cash on delivery, 0: none
-  currency TEXT NOT NULL DEFAULT 'HUF',
+  carrier TEXT NOT NULL DEFAULT '',         -- gls | dpd | foxpost | mpl | dhl
+  service TEXT NOT NULL DEFAULT '',
+  pickup_point TEXT NOT NULL DEFAULT '',
+  cod_amount REAL NOT NULL DEFAULT 0,
   note TEXT NOT NULL DEFAULT '',
-  wave_id INTEGER REFERENCES waves(id) ON DELETE SET NULL,
-  pickup_id INTEGER REFERENCES carrier_pickups(id) ON DELETE SET NULL,
-  package_count INTEGER NOT NULL DEFAULT 1,
-  weight_kg REAL,
-  tracking_number TEXT NOT NULL DEFAULT '',
-  label_document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
-  ordered_at TEXT,                       -- when the customer ordered (from the webshop)
+  status TEXT NOT NULL DEFAULT 'received',
+  ship_date TEXT NOT NULL,                  -- the working day it leaves on (14:00 cut-off)
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  packed_at TEXT,
   shipped_at TEXT,
-  shipped_date TEXT,                     -- Budapest date of shipping, used for billing
-  delivered_at TEXT,
-  cancelled_at TEXT,
-  fulfillment_synced_at TEXT             -- tracking sent back to the webshop
+  cancelled_at TEXT
 );
--- One order per webshop/API order id; manual orders have no external id.
-CREATE UNIQUE INDEX orders_external ON orders(partner_id, source, external_id) WHERE external_id <> '';
-CREATE INDEX orders_status ON orders(status, created_at);
-CREATE INDEX orders_partner ON orders(partner_id, created_at);
-CREATE INDEX orders_shipped ON orders(partner_id, shipped_date);
-CREATE INDEX orders_tracking ON orders(tracking_number);
+CREATE INDEX orders_status ON orders(status, ship_date);
+CREATE INDEX orders_client ON orders(client_id, created_at);
 
 CREATE TABLE order_lines (
   id INTEGER PRIMARY KEY,
@@ -346,6 +365,7 @@ CREATE TABLE order_lines (
   product_id INTEGER NOT NULL REFERENCES products(id),
   qty INTEGER NOT NULL CHECK (qty > 0),
   picked_qty INTEGER NOT NULL DEFAULT 0,
+  packed_qty INTEGER NOT NULL DEFAULT 0,
   external_line_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX order_lines_order ON order_lines(order_id);
@@ -355,282 +375,212 @@ CREATE TABLE order_events (
   id INTEGER PRIMARY KEY,
   order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
   at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  type TEXT NOT NULL,                    -- created | status | note | label | sync | return
-  text TEXT NOT NULL,
-  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  text TEXT NOT NULL
 );
 CREATE INDEX order_events_order ON order_events(order_id);
 
--- Returns (visszáru): one row per returned parcel, lines say what came back and where it went.
+-- A picking round: several orders, one tote each, locations in walking order (KS1).
+CREATE TABLE pick_tasks (
+  id INTEGER PRIMARY KEY,
+  number TEXT NOT NULL UNIQUE,              -- K-2026-00001
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'picking', 'done')),
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  started_at TEXT,
+  done_at TEXT
+);
+CREATE TABLE pick_task_orders (
+  task_id INTEGER NOT NULL REFERENCES pick_tasks(id) ON DELETE CASCADE,
+  order_id INTEGER NOT NULL REFERENCES orders(id),
+  tote_id INTEGER REFERENCES locations(id), -- the tote (rekesz) the order is picked into (KS5)
+  PRIMARY KEY (task_id, order_id)
+);
+CREATE TABLE pick_items (
+  id INTEGER PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES pick_tasks(id) ON DELETE CASCADE,
+  order_id INTEGER NOT NULL REFERENCES orders(id),
+  order_line_id INTEGER NOT NULL REFERENCES order_lines(id),
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  location_id INTEGER NOT NULL REFERENCES locations(id),
+  stock_id INTEGER REFERENCES stock(id),
+  qty INTEGER NOT NULL,
+  picked_qty INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'short')),
+  seq INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX pick_items_task ON pick_items(task_id, seq);
+
+-- A parcel of an order: packaging used, weight worked out, the courier label's id (CS6, VR2).
+CREATE TABLE packages (
+  id INTEGER PRIMARY KEY,
+  order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL DEFAULT 1,
+  packaging_id INTEGER REFERENCES packaging(id),
+  weight_g INTEGER NOT NULL DEFAULT 0,
+  carrier TEXT NOT NULL DEFAULT '',
+  tracking_number TEXT NOT NULL DEFAULT '',
+  return_tracking_number TEXT NOT NULL DEFAULT '',
+  label_id INTEGER REFERENCES documents(id),
+  handover_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX packages_order ON packages(order_id);
+CREATE INDEX packages_tracking ON packages(tracking_number);
+CREATE INDEX packages_return_tracking ON packages(return_tracking_number);
+CREATE TABLE package_items (
+  package_id INTEGER NOT NULL REFERENCES packages(id) ON DELETE CASCADE,
+  order_line_id INTEGER NOT NULL REFERENCES order_lines(id),
+  qty INTEGER NOT NULL,
+  PRIMARY KEY (package_id, order_line_id)
+);
+
+-- Handing parcels to a courier: per courier list (PDF) and signature (CS7).
+CREATE TABLE handovers (
+  id INTEGER PRIMARY KEY,
+  number TEXT NOT NULL UNIQUE,              -- FA-2026-00001
+  carrier TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+  signature_id INTEGER REFERENCES documents(id),
+  list_id INTEGER REFERENCES documents(id),
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  closed_at TEXT
+);
+
+-- ------------------------------------------------------------------ returns (VR)
+
+-- status: investigating (VR3, waits for the shift lead) | open | done | closed (no order found)
 CREATE TABLE returns (
   id INTEGER PRIMARY KEY,
-  number TEXT NOT NULL UNIQUE,
-  order_id INTEGER REFERENCES orders(id) ON DELETE SET NULL,
-  partner_id INTEGER NOT NULL REFERENCES partners(id),
-  received_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  received_date TEXT NOT NULL,
-  reason TEXT NOT NULL DEFAULT '',
-  note TEXT NOT NULL DEFAULT '',
-  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+  number TEXT NOT NULL UNIQUE,              -- VR-2026-00001
+  code TEXT NOT NULL,                       -- the courier label scanned (VR1)
+  order_id INTEGER REFERENCES orders(id),
+  client_id INTEGER REFERENCES clients(id),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('investigating', 'open', 'done', 'closed')),
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  done_at TEXT,
+  notified_at TEXT
 );
-CREATE INDEX returns_partner ON returns(partner_id, received_date);
-
 CREATE TABLE return_lines (
   id INTEGER PRIMARY KEY,
   return_id INTEGER NOT NULL REFERENCES returns(id) ON DELETE CASCADE,
   product_id INTEGER NOT NULL REFERENCES products(id),
   qty INTEGER NOT NULL CHECK (qty > 0),
-  condition TEXT NOT NULL DEFAULT 'sellable' CHECK (condition IN ('sellable', 'damaged')),
-  location_id INTEGER REFERENCES locations(id),
-  document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL -- photo of damaged goods
+  sellable INTEGER NOT NULL,                -- VR5
+  reason TEXT NOT NULL DEFAULT '',          -- sérült | hiányos | bontott
+  stock_id INTEGER REFERENCES stock(id),
+  decision TEXT,                            -- the client's choice (VR7)
+  decided_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  decided_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
--- ------------------------------------------------------------------ picking (Komissió)
+-- ------------------------------------------------------------------ transfers (ÁTT, SZ)
 
--- status: open | picking | picked | completed | cancelled
-CREATE TABLE waves (
+-- status: open | in_progress | done | short (hiánnyal lezárva)
+CREATE TABLE transfer_tasks (
   id INTEGER PRIMARY KEY,
-  number TEXT NOT NULL UNIQUE,
-  status TEXT NOT NULL DEFAULT 'open',
-  picker_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  note TEXT NOT NULL DEFAULT '',
-  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  number TEXT NOT NULL UNIQUE,              -- ÁT-feladat: A-2026-00001
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  from_location_id INTEGER REFERENCES locations(id),
+  to_location_id INTEGER NOT NULL REFERENCES locations(id),
+  qty INTEGER NOT NULL,
+  moved_qty INTEGER NOT NULL DEFAULT 0,
+  urgent INTEGER NOT NULL DEFAULT 0,
+  order_id INTEGER REFERENCES orders(id),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'done', 'short')),
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   started_at TEXT,
-  completed_at TEXT
+  done_at TEXT
 );
-CREATE INDEX waves_status ON waves(status);
+CREATE INDEX transfer_tasks_status ON transfer_tasks(status, urgent);
 
--- Planned and confirmed picks: which order line is picked from which location.
-CREATE TABLE picks (
+-- ------------------------------------------------------------------ to-dos, notifications
+
+-- audience: shift_lead (Teendők menü) | client (ügyfélportál). Every to-do closes with a decision.
+CREATE TABLE todos (
   id INTEGER PRIMARY KEY,
-  wave_id INTEGER NOT NULL REFERENCES waves(id) ON DELETE CASCADE,
-  order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-  order_line_id INTEGER NOT NULL REFERENCES order_lines(id) ON DELETE CASCADE,
-  product_id INTEGER NOT NULL REFERENCES products(id),
-  location_id INTEGER NOT NULL REFERENCES locations(id),
-  lot TEXT NOT NULL DEFAULT '',
-  expiry TEXT NOT NULL DEFAULT '',
-  qty INTEGER NOT NULL CHECK (qty > 0),
-  picked_qty INTEGER NOT NULL DEFAULT 0,
-  picked_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  picked_at TEXT
-);
-CREATE INDEX picks_wave ON picks(wave_id);
-CREATE INDEX picks_order ON picks(order_id);
-
--- ------------------------------------------------------------------ inventory counts (Leltár)
-
--- type: cycle | zone | full | product ; status: open | counting | counted | posted | cancelled
-CREATE TABLE counts (
-  id INTEGER PRIMARY KEY,
-  number TEXT NOT NULL UNIQUE,
-  type TEXT NOT NULL DEFAULT 'cycle',
-  scope TEXT NOT NULL DEFAULT '',        -- zone code, location codes or product ids as text, shown to users
-  blind INTEGER NOT NULL DEFAULT 1,      -- counters do not see the expected quantity
-  status TEXT NOT NULL DEFAULT 'open',
-  note TEXT NOT NULL DEFAULT '',
-  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  counted_at TEXT,
-  posted_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  posted_at TEXT
-);
-
-CREATE TABLE count_lines (
-  id INTEGER PRIMARY KEY,
-  count_id INTEGER NOT NULL REFERENCES counts(id) ON DELETE CASCADE,
-  location_id INTEGER NOT NULL REFERENCES locations(id),
-  product_id INTEGER REFERENCES products(id), -- NULL: location expected empty, found product recorded on count
-  lot TEXT NOT NULL DEFAULT '',
-  expiry TEXT NOT NULL DEFAULT '',
-  expected_qty INTEGER NOT NULL DEFAULT 0,
-  counted_qty INTEGER,                   -- NULL: not counted yet
-  counted_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  counted_at TEXT
-);
-CREATE INDEX count_lines_count ON count_lines(count_id);
-
--- ------------------------------------------------------------------ transport (Fuvarszervezés)
-
--- Daily carrier pickups: packed orders are attached, closing the manifest marks them shipped.
--- status: planned | arrived | closed | cancelled
-CREATE TABLE carrier_pickups (
-  id INTEGER PRIMARY KEY,
-  number TEXT NOT NULL UNIQUE,
-  carrier_id INTEGER NOT NULL REFERENCES partners(id),
-  date TEXT NOT NULL,
-  window_from TEXT NOT NULL DEFAULT '', -- HH:MM
-  window_to TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'planned',
-  manifest_number TEXT NOT NULL DEFAULT '',
-  manifest_document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
-  note TEXT NOT NULL DEFAULT '',
-  closed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  closed_at TEXT,
+  audience TEXT NOT NULL CHECK (audience IN ('shift_lead', 'client')),
+  client_id INTEGER REFERENCES clients(id),
+  kind TEXT NOT NULL,                       -- return_unmatched | location_short | weight_missing | order_shortage
+                                            -- | packing_mismatch | return_decision | pending_item | order_cancelled
+  title TEXT NOT NULL,
+  details TEXT NOT NULL DEFAULT '{}',       -- JSON
+  ref_type TEXT NOT NULL DEFAULT '',
+  ref_id INTEGER,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+  decision TEXT NOT NULL DEFAULT '',
+  decided_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  decided_at TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
-CREATE INDEX carrier_pickups_date ON carrier_pickups(date, carrier_id);
+CREATE INDEX todos_open ON todos(audience, status, created_at);
+CREATE INDEX todos_ref ON todos(ref_type, ref_id);
 
--- Pallet and truck transports (LTL, FTL), inbound or outbound.
--- status: requested | booked | in_transit | delivered | cancelled
-CREATE TABLE transports (
+-- E-mails to clients (ÁT9, VR8): sent when a sender is set up, else they wait here.
+CREATE TABLE emails (
   id INTEGER PRIMARY KEY,
-  number TEXT NOT NULL UNIQUE,
-  direction TEXT NOT NULL DEFAULT 'out' CHECK (direction IN ('in', 'out')),
-  partner_id INTEGER REFERENCES partners(id),   -- the client the transport is for
-  carrier_id INTEGER REFERENCES partners(id),
-  date TEXT NOT NULL,
-  time_from TEXT NOT NULL DEFAULT '',
-  time_to TEXT NOT NULL DEFAULT '',
-  origin TEXT NOT NULL DEFAULT '',
-  destination TEXT NOT NULL DEFAULT '',
-  pallets INTEGER NOT NULL DEFAULT 0,
-  weight_kg REAL,
-  vehicle TEXT NOT NULL DEFAULT '',     -- e.g. "12 t, ponyvás", license plate
-  price REAL,
-  carrier_ref TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'requested',
-  note TEXT NOT NULL DEFAULT '',
-  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  client_id INTEGER REFERENCES clients(id),
+  to_address TEXT NOT NULL DEFAULT '',
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,                       -- HTML
+  attachments TEXT NOT NULL DEFAULT '[]',   -- JSON: document ids
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'sent', 'failed', 'skipped')),
+  error TEXT NOT NULL DEFAULT '',
+  ref_type TEXT NOT NULL DEFAULT '',
+  ref_id INTEGER,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-);
-CREATE INDEX transports_date ON transports(date);
-
--- ------------------------------------------------------------------ tariffs and billing
-
--- Flat tariffs per partner. key: order_base | item_2 | item_3 | item_extra | packaging | inbound_unit |
--- return_unit | hourly_work | cod_fixed | cod_pct | discount_handling_pct | discount_storage_pct | vat_pct
-CREATE TABLE partner_tariffs (
-  partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
-  key TEXT NOT NULL,
-  value REAL NOT NULL DEFAULT 0,
-  PRIMARY KEY (partner_id, key)
+  sent_at TEXT
 );
 
--- Monthly price of one location of a size, per partner.
-CREATE TABLE partner_storage_prices (
-  partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
-  size_id INTEGER NOT NULL REFERENCES location_sizes(id) ON DELETE CASCADE,
-  price REAL NOT NULL DEFAULT 0,
-  PRIMARY KEY (partner_id, size_id)
-);
+-- ------------------------------------------------------------------ integrations (MR1, CS6)
 
--- Custom tariff items. kind: monthly (fixed fee every month) | per_unit (billed by recorded quantity)
-CREATE TABLE partner_custom_items (
-  id INTEGER PRIMARY KEY,
-  partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  unit TEXT NOT NULL DEFAULT 'db',
-  price REAL NOT NULL DEFAULT 0,
-  kind TEXT NOT NULL DEFAULT 'per_unit' CHECK (kind IN ('monthly', 'per_unit')),
-  active INTEGER NOT NULL DEFAULT 1
-);
-
--- Manually recorded billable work: hourly work or quantities of per_unit custom items.
-CREATE TABLE billing_entries (
-  id INTEGER PRIMARY KEY,
-  partner_id INTEGER NOT NULL REFERENCES partners(id),
-  date TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('hourly_work', 'custom')),
-  custom_item_id INTEGER REFERENCES partner_custom_items(id) ON DELETE SET NULL,
-  qty REAL NOT NULL,
-  note TEXT NOT NULL DEFAULT '',
-  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-);
-CREATE INDEX billing_entries_partner ON billing_entries(partner_id, date);
-
--- Monthly statement per client. status: draft | approved | invoiced | void
-CREATE TABLE statements (
-  id INTEGER PRIMARY KEY,
-  number TEXT NOT NULL UNIQUE,
-  partner_id INTEGER NOT NULL REFERENCES partners(id),
-  period TEXT NOT NULL,                  -- YYYY-MM
-  status TEXT NOT NULL DEFAULT 'draft',
-  lines TEXT NOT NULL DEFAULT '[]',      -- JSON: [{group, name, qty, unit, price, amount}]
-  net REAL NOT NULL DEFAULT 0,
-  vat_pct REAL NOT NULL DEFAULT 27,
-  vat REAL NOT NULL DEFAULT 0,
-  gross REAL NOT NULL DEFAULT 0,
-  generated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  approved_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  approved_at TEXT,
-  invoice_provider TEXT NOT NULL DEFAULT '', -- szamlazz | billingo
-  invoice_number TEXT NOT NULL DEFAULT '',
-  invoice_document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
-  invoiced_at TEXT,
-  invoice_error TEXT NOT NULL DEFAULT '',
-  UNIQUE (partner_id, period)
-);
-
--- Saved quotes from Ajánlatkészítő. data: the calculator state as JSON.
-CREATE TABLE quotes (
-  id INTEGER PRIMARY KEY,
-  number TEXT NOT NULL UNIQUE,
-  partner_id INTEGER REFERENCES partners(id) ON DELETE SET NULL,
-  client_name TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'sent', 'accepted', 'rejected')),
-  data TEXT NOT NULL DEFAULT '{}',
-  monthly_net REAL NOT NULL DEFAULT 0,
-  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-);
-
--- ------------------------------------------------------------------ integrations
-
--- Partner REST API keys. The key is shown once; only its SHA-256 hash is stored.
-CREATE TABLE api_keys (
-  id INTEGER PRIMARY KEY,
-  partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
-  name TEXT NOT NULL DEFAULT '',
-  prefix TEXT NOT NULL,                  -- first characters, shown in the list to tell keys apart
-  key_hash TEXT NOT NULL UNIQUE,
-  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  last_used_at TEXT,
-  revoked_at TEXT
-);
-CREATE INDEX api_keys_partner ON api_keys(partner_id);
-
--- Webshop connection of a client. platform: shopify | woocommerce | shoprenter | unas
--- credentials: AES-GCM encrypted JSON (worker/lib/crypto.js), never sent to the browser.
 CREATE TABLE webshop_connections (
   id INTEGER PRIMARY KEY,
-  partner_id INTEGER NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
   platform TEXT NOT NULL,
   shop_url TEXT NOT NULL,
-  credentials TEXT NOT NULL DEFAULT '',
-  settings TEXT NOT NULL DEFAULT '{}',   -- JSON: import status filter, auto import, default carrier, stock sync
+  credentials TEXT NOT NULL DEFAULT '',     -- encrypted
+  settings TEXT NOT NULL DEFAULT '{}',
   active INTEGER NOT NULL DEFAULT 1,
   last_sync_at TEXT,
   last_sync_cursor TEXT NOT NULL DEFAULT '',
   last_error TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
-CREATE INDEX webshop_connections_partner ON webshop_connections(partner_id);
 
--- Our own courier contracts (one per carrier code). credentials encrypted like above.
+CREATE TABLE webshop_orders (
+  order_id INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+  connection_id INTEGER NOT NULL REFERENCES webshop_connections(id) ON DELETE CASCADE,
+  remote_id TEXT NOT NULL,
+  remote_number TEXT NOT NULL DEFAULT '',
+  remote_cancelled_at TEXT,
+  fulfillment_attempts INTEGER NOT NULL DEFAULT 0,
+  fulfillment_error TEXT NOT NULL DEFAULT '',
+  fulfillment_next_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE (connection_id, remote_id)
+);
+
 CREATE TABLE courier_accounts (
   id INTEGER PRIMARY KEY,
-  carrier_code TEXT NOT NULL UNIQUE,     -- gls | dpd | foxpost | mpl | dhl
-  carrier_id INTEGER REFERENCES partners(id) ON DELETE SET NULL,
-  credentials TEXT NOT NULL DEFAULT '',
-  settings TEXT NOT NULL DEFAULT '{}',   -- JSON: sender address, default service, label format, test mode
+  carrier_code TEXT NOT NULL UNIQUE,        -- gls | dpd | foxpost | mpl | dhl
+  credentials TEXT NOT NULL DEFAULT '',     -- encrypted
+  settings TEXT NOT NULL DEFAULT '{}',
   active INTEGER NOT NULL DEFAULT 0,
   last_error TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
--- Log of calls to outside systems (webshops, couriers, invoicing) for troubleshooting.
 CREATE TABLE integration_log (
   id INTEGER PRIMARY KEY,
   at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  system TEXT NOT NULL,                  -- e.g. "shopify", "gls", "billingo", "api"
-  direction TEXT NOT NULL DEFAULT 'out', -- out: we called them | in: they called us
-  partner_id INTEGER REFERENCES partners(id) ON DELETE SET NULL,
+  system TEXT NOT NULL,
+  direction TEXT NOT NULL DEFAULT 'out',
+  client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
   action TEXT NOT NULL,
   ok INTEGER NOT NULL DEFAULT 1,
   status INTEGER,

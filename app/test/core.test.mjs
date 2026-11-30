@@ -20,8 +20,9 @@ test('first run: setup needs the token, then is closed', async () => {
   assert.equal(again.status, 409);
   const me = await c.get('/api/me');
   assert.equal(me.status, 200);
-  assert.equal(me.data.user.role.is_admin, true);
-  assert.ok(me.data.permissions.users.includes('edit'));
+  assert.equal(me.data.user.role.key, 'admin');
+  assert.equal(me.data.rules.cutoff, '14:00');
+  assert.equal(me.data.rules.putaway_hours, 24);
 });
 
 test('session: 401 without cookie, login, logout', async () => {
@@ -56,13 +57,13 @@ test('lockout after five wrong passwords', async () => {
   assert.match(r.data.error.message, /Túl sok sikertelen/);
 });
 
-test('meta lists modules and statuses', async () => {
+test('meta lists the statuses of the specification', async () => {
   const c = await srv.admin();
   const r = await c.get('/api/meta');
   assert.equal(r.status, 200);
-  assert.equal(r.data.modules.length, 12);
-  assert.equal(r.data.sizes.length, 4);
-  assert.equal(r.data.statuses.order.new.label, 'Új');
+  assert.deepEqual(Object.keys(r.data.statuses.order), ['received', 'shortage', 'pickable', 'picking', 'picked', 'packing', 'packed', 'shipped', 'cancelled']);
+  assert.equal(r.data.unitTypes.box, 'Doboz');
+  assert.equal(r.data.roles.shift_lead, 'Műszakvezető');
 });
 
 test('spa: unknown paths serve the app, unknown api paths 404 json', async () => {
@@ -75,44 +76,27 @@ test('spa: unknown paths serve the app, unknown api paths 404 json', async () =>
   assert.equal(api.data.error.code, 'not_found');
 });
 
-test('fixture data and a limited role', async () => {
-  const fx = await srv.seedBasics();
-  const admin = await srv.admin();
-  const partners = await admin.get('/api/lookup/partners?type=client');
-  assert.equal(partners.data.items.length, 2);
-  const products = await admin.get(`/api/lookup/products?partner_id=${fx.clients.kutya}&q=KB`);
-  assert.equal(products.data.items.length, 3);
-  // the picker: a longer list, and with stock=1 the stock of each product
-  const one = await admin.get(`/api/lookup/products?partner_id=${fx.clients.kutya}&q=KB&limit=1`);
-  assert.equal(one.data.items.length, 1);
-  const withStock = await admin.get(`/api/lookup/products?partner_id=${fx.clients.kutya}&q=KB&stock=1&limit=500`);
-  assert.equal(withStock.data.items.length, 3);
-  for (const p of withStock.data.items) assert.ok(typeof p.on_hand === 'number' && typeof p.available === 'number' && 'next_expiry' in p, JSON.stringify(p));
-  assert.ok(!('available' in products.data.items[0]), 'no stock unless asked');
-  const locs = await admin.get('/api/lookup/locations?q=A-01');
-  assert.equal(locs.data.items.length, 8);
-  const op = await srv.userWithRole('warehouse_operator');
-  const me = await op.get('/api/me');
-  assert.equal(me.data.user.role.key, 'warehouse_operator');
-  assert.deepEqual(me.data.permissions.counts, ['view', 'edit']);
-  assert.deepEqual(me.data.permissions.users, []);
-});
+test('roles: the operator works, the client sees only its own to-dos', async () => {
+  await srv.seedBasics();
+  const op = await srv.userWithRole('operator', 'raktaros@example.com');
+  assert.equal((await op.get('/api/stock')).status, 200);
+  assert.equal((await op.get('/api/products?client_id=101')).status, 200);
+  assert.equal((await op.get('/api/users')).status, 403, 'users are for the shift lead and the admin');
+  assert.equal((await op.post('/api/clients', { code: 'X', name: 'X' })).status, 403);
+  const home = await op.get('/api/home');
+  assert.ok('putaway' in home.data.counts);
 
-test('home screen counts: only the modules the user may open', async () => {
-  const fx = FIXTURE;
-  const admin = await srv.admin();
-  await srv.sql(`INSERT INTO inbounds (id, number, partner_id, status, expected_date) VALUES
-      (9101, 'BT-H-1', ${fx.clients.kutya}, 'expected', '2026-01-01'),
-      (9102, 'BT-H-2', ${fx.clients.kutya}, 'receiving', '2026-01-01'),
-      (9103, 'BT-H-3', ${fx.clients.kutya}, 'completed', '2026-01-01');
-    INSERT INTO counts (id, number, type, status) VALUES (9101, 'LT-H-1', 'location', 'counting');`);
-  const all = (await admin.get('/api/home')).data.counts;
-  assert.deepEqual(Object.keys(all).sort(), ['counts', 'inbound', 'orders', 'picking', 'transport']);
-  assert.ok(all.inbound.open >= 2 && all.inbound.active >= 1, JSON.stringify(all.inbound));
-  assert.ok(all.counts.open >= 1);
-  const sales = await srv.userWithRole('sales');
-  assert.deepEqual((await sales.get('/api/home')).data.counts, {}, 'sales sees none of the warehouse modules');
-  const service = await srv.userWithRole('customer_service');
-  assert.deepEqual(Object.keys((await service.get('/api/home')).data.counts).sort(), ['inbound', 'orders', 'picking', 'transport']);
-  assert.equal((await srv.client().get('/api/home')).status, 401);
+  await srv.sql(`INSERT INTO todos (audience, client_id, kind, title) VALUES ('client', 101, 'return_decision', 'Sérült visszáru'), ('client', 102, 'return_decision', 'Másik ügyfélé'),
+    ('shift_lead', NULL, 'weight_missing', 'Súly hiányzik: KB-1003')`);
+  const portal = await srv.userWithRole('client', 'ugyfel@kutyabarat.example', 'jelszo-12345', { client_id: 101 });
+  const mine = await portal.get('/api/todos');
+  assert.deepEqual(mine.data.items.map((t) => t.title), ['Sérült visszáru']);
+  assert.equal((await portal.get('/api/stock')).status, 403, 'the portal sees no warehouse stock');
+  assert.equal((await portal.get('/api/home')).data.counts.todos, 1);
+  const lead = await srv.userWithRole('shift_lead', 'vezeto@example.com');
+  assert.deepEqual((await lead.get('/api/todos')).data.items.map((t) => t.title), ['Súly hiányzik: KB-1003']);
+  const todo = (await lead.get('/api/todos')).data.items[0];
+  assert.equal((await op.post(`/api/todos/${todo.id}/close`, { decision: 'x' })).status, 403);
+  assert.equal((await lead.post(`/api/todos/${todo.id}/close`, { decision: 'Lemértük' })).status, 200);
+  assert.equal((await lead.get('/api/todos')).data.items.length, 0);
 });

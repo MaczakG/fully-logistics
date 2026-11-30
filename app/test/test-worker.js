@@ -8,16 +8,9 @@
 //   The first argument of functions that take ctx is filled in automatically.
 
 import app from '../worker/index.js';
-import * as stock from '../worker/lib/stock.js';
-import * as orders from '../worker/lib/orders.js';
-import * as orderCreate from '../worker/lib/order-create.js';
-import * as inboundCreate from '../worker/lib/inbound-create.js';
 import * as accounts from '../worker/lib/accounts.js';
 import * as crypto from '../worker/lib/crypto.js';
-import * as snapshot from '../worker/jobs/snapshot.js';
-import * as couriers from '../worker/integrations/couriers/index.js';
-import * as webshops from '../worker/integrations/webshops/index.js';
-import * as invoicing from '../worker/integrations/invoicing/index.js';
+import * as wms from '../worker/lib/wms.js';
 import { scheduled } from '../worker/cron.js';
 
 // Splits SQL text into statements at semicolons outside quotes and comments.
@@ -44,11 +37,11 @@ function splitSql(text) {
   return out;
 }
 
-const LIBS = { stock, orders, orderCreate, inboundCreate, accounts, crypto, snapshot, couriers, webshops, invoicing, cron: { scheduled } };
+const LIBS = { accounts, crypto, wms, cron: { scheduled } };
 // Functions whose first parameter is env rather than ctx.
-const TAKES_ENV = /^(accounts|crypto|snapshot|webshops)\.|^(couriers\.(isConfigured|testConnection|syncDeliveries)|invoicing\.testConnection|cron\.scheduled)$/;
+const TAKES_ENV = /^(accounts|crypto)\.|^cron\.scheduled$/;
 // Functions whose first parameter is the D1 database.
-const TAKES_DB = /^stock\.(availability|allocate|suggestLocation|location|locationByCode|occupant|assertCanStore)$/;
+const TAKES_DB = /^wms\.(productByCode|searchProducts|locationByCode|rules)$/;
 
 export default {
   async fetch(req, env, exec) {
@@ -75,10 +68,10 @@ export default {
       if (typeof f !== 'function') return Response.json({ ok: false, error: `unknown function ${fn}` }, { status: 404 });
       let user = null;
       if (as) {
-        const u = await env.DB.prepare('SELECT u.id, u.name, r.is_admin FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ?').bind(as).first();
-        user = u ? { id: u.id, name: u.name, is_admin: !!u.is_admin, permissions: new Set() } : null;
+        const u = await env.DB.prepare('SELECT u.id, u.name, u.client_id, r.key AS role_key FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ?').bind(as).first();
+        user = u ? { id: u.id, name: u.name, role_key: u.role_key, is_admin: u.role_key === 'admin', client_id: u.client_id } : null;
       }
-      const ctx = { env, user, apiPartner: null, waitUntil: (p) => exec.waitUntil(p), req, url };
+      const ctx = { env, user, device: 'teszt', waitUntil: (p) => exec.waitUntil(p), req, url };
       try {
         const out = TAKES_DB.test(fn) ? await f(env.DB, ...args) : TAKES_ENV.test(fn) ? await f(env, ...args) : await f(ctx, ...args);
         return Response.json({ ok: true, result: out ?? null });

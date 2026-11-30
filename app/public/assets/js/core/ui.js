@@ -1,7 +1,7 @@
 /* UI kit. Views build their markup with FL.html and these helpers, so every screen looks and
    behaves the same. Main pieces:
      FL.icon(name)                     inline icon from the sprite
-     FL.can(module, action)            permission of the signed-in user
+     FL.allowed(roles), FL.isLead()    the role of the signed-in user (core/app.js)
      FL.status(kind, key)              status chip (labels and colours from /api/meta)
      FL.ui.pageHead / facts / table / empty / tabs / pager
      FL.ui.field(...)                  labelled form field; FL.ui.formValues(form); FL.ui.showErrors(form, err)
@@ -20,10 +20,6 @@
 
   FL.icon = (name, cls = '') => raw(`<svg class="icon${cls ? ` ${cls}` : ''}" aria-hidden="true" focusable="false"><use href="#i-${name}"></use></svg>`);
 
-  FL.can = (module, action = 'view') => {
-    const p = FL.state && FL.state.permissions;
-    return !!(p && p[module] && p[module].includes(action));
-  };
 
   FL.status = (kind, key) => {
     const s = FL.state && FL.state.meta && FL.state.meta.statuses[kind] && FL.state.meta.statuses[kind][key];
@@ -93,17 +89,16 @@
   ui.notice = (text, tone = 'info', icon = tone === 'danger' || tone === 'warn' ? 'warning-circle' : 'info') =>
     html`<div class="notice" data-tone="${tone}">${FL.icon(icon)}<div>${text}</div></div>`;
 
-  /* table({ columns, rows, empty, rowHref, rowAttrs, footer, selectable, selected, caption, cls, cards })
-       columns: [{ key, label, align: 'r'|'c', cls, render(row) -> value|html, width, cardTitle }]
+  /* table({ columns, rows, empty, rowHref, rowAttrs, footer, selectable, selected, caption, cls })
+       columns: [{ key, label, align: 'r'|'c', cls, render(row) -> value|html, width }]
        rowHref(row): makes the row clickable (the first link is the keyboard target)
        selectable: adds checkboxes (data-action="select-row"/"select-all"), selected: Set of ids
-       cards: on the phone every row is a card, the first column (or the one with cardTitle) its
-       title and the others "label: value" lines (default); false keeps a table that scrolls sideways. */
-  ui.table = ({ columns, rows, empty, rowHref, rowAttrs, footer, selectable, selected, caption, cls = '', cards = true }) => {
+       Every row is one line (app.css); a wide table scrolls sideways in its wrapper. */
+  ui.table = ({ columns, rows, empty, rowHref, rowAttrs, footer, selectable, selected, caption, cls = '' }) => {
     if (!rows || !rows.length) return html`<div class="table-wrap">${ui.empty(empty)}</div>`;
     const allSel = selectable && rows.every((r) => selected && selected.has(r.id));
     const label = (c) => (typeof c.label === 'string' ? c.label : '');
-    return html`<div class="table-wrap"><table class="table ${cards ? 'table--cards' : ''} ${cls}">
+    return html`<div class="table-wrap"><table class="table ${cls}">
       ${caption ? html`<caption class="visually-hidden">${caption}</caption>` : ''}
       <thead><tr>
         ${selectable ? html`<th class="w-check"><input type="checkbox" aria-label="Összes kijelölése" data-action="select-all" ${allSel ? raw('checked') : ''}></th>` : ''}
@@ -426,127 +421,35 @@
     return { close };
   };
 
-  // Ready-made sources for the common pickers.
-  ui.sources = {
-    products: (partnerId) => async (q) => (await FL.api.get('/api/lookup/products', { q, partner_id: partnerId || '' })).items,
-    locations: async (q) => (await FL.api.get('/api/lookup/locations', { q })).items,
-  };
-  ui.productLabel = (p) => `${p.sku} ${p.name}`;
-
-  /* Line tables of forms (Betárolás, Megrendelés). productCell(...) renders a Cikkszám or Megnevezés
-     cell: the input and a magnifier button. productCells(row, opts) wires a row's two cells: typing
-     searches the client's products, the magnifier opens pickProduct, a choice fills both inputs.
-       opts: { partner: () => id, stock, picked: a product is set already, onSelect(p), onClear() } */
-  ui.productCell = ({ kind, value = '', id, readonly = false }) => {
-    const sku = kind === 'sku';
-    const label = sku ? 'Cikkszám' : 'Megnevezés';
-    return html`<div class="field"><label class="lines-table__label" for="${id}">${label}</label>
-      <div class="lines-table__combo">
-        <input class="input ${sku ? 'input--code' : ''}" id="${id}" ${raw(sku ? 'data-sku' : 'data-name')} value="${value}" placeholder="${sku ? 'Cikkszám vagy EAN' : 'Megnevezés'}" autocomplete="off" aria-describedby="${id}-err" ${readonly ? raw('readonly') : ''}>
-        ${readonly ? '' : html`<button class="btn btn--icon btn--sm" type="button" data-pick aria-label="${label}: keresés a cikkek között" title="Keresés a cikkek között">${FL.icon('magnifying-glass')}</button>`}
-      </div><p class="field__error" id="${id}-err" hidden></p></div>`;
-  };
-  ui.productCells = (row, { partner, stock = false, picked = false, onSelect, onClear }) => {
-    const sku = row.querySelector('[data-sku]');
-    const name = row.querySelector('[data-name]');
-    const buttons = [...row.querySelectorAll('[data-pick]')];
-    let has = picked;
-    const set = (p) => { sku.value = p.sku; name.value = p.name; has = true; onSelect(p); };
-    if (!sku.readOnly) {
-      for (const input of [sku, name]) {
-        input.addEventListener('input', () => { has = false; onClear(); });
-        ui.autocomplete(input, {
-          source: async (q) => (partner() ? (await FL.api.get('/api/lookup/products', { q, partner_id: partner(), stock: stock ? 1 : '' })).items : []),
-          label: ui.productLabel,
-          sub: (p) => [p.ean ? `EAN ${p.ean}` : '', stock ? `elérhető ${FL.fmt.int(p.available)} ${p.unit}` : ''].filter(Boolean).join(', ') || p.unit,
-          onSelect: set,
-        });
-      }
-      for (const btn of buttons) {
-        btn.addEventListener('click', async () => {
-          if (!partner()) { ui.toast('Előbb válassz ügyfelet.', 'error'); return; }
-          const p = await ui.pickProduct({ partnerId: partner(), q: has ? '' : btn.parentElement.querySelector('input').value.trim(), stock });
-          if (p) set(p);
-        });
-      }
+  /* printLabels([{ code, title, lines: [] }], { width, height }) prints one label per page for a
+     label printer (millimetres, default 100 x 50): the code as a Code 128 barcode (vendor/jsbarcode),
+     the code in big letters, a title and a few short lines (a dedicated pick face shows its
+     article's name, BT6; a unit its content, BT2). */
+  ui.printLabels = (labels, { width = 100, height = 50 } = {}) => {
+    const sheet = document.createElement('div');
+    sheet.className = 'label-sheet';
+    sheet.innerHTML = String(html`${labels.map((l) => html`<div class="label">
+      <svg class="label__bars" data-code="${l.code}"></svg>
+      <p class="label__code">${l.code}</p>
+      ${l.title ? html`<p class="label__title">${l.title}</p>` : ''}
+      ${(l.lines || []).map((x) => html`<p class="label__line">${x}</p>`)}
+    </div>`)}`);
+    for (const svg of sheet.querySelectorAll('svg[data-code]')) {
+      window.JsBarcode(svg, svg.dataset.code, { format: 'CODE128', displayValue: false, margin: 0, height: 60, width: 2 });
     }
-    return {
-      // no client chosen: the cells wait for one
-      enable(on) {
-        if (sku.readOnly) return;
-        for (const el of [sku, name, ...buttons]) el.disabled = !on;
-        sku.placeholder = on ? 'Cikkszám vagy EAN' : 'Előbb válassz ügyfelet';
-        name.placeholder = on ? 'Megnevezés' : '';
-      },
-      clear() { if (!sku.readOnly) { sku.value = ''; name.value = ''; has = false; } },
-    };
+    const page = document.createElement('style');
+    page.textContent = `@page { size: ${width}mm ${height}mm; margin: 3mm; }`;
+    document.head.append(page);
+    document.body.append(sheet);
+    document.body.classList.add('printing-labels');
+    const done = () => { sheet.remove(); page.remove(); document.body.classList.remove('printing-labels'); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    window.print();
+    setTimeout(done, 60000);
   };
 
-  /* pickProduct({ partnerId, q, stock }) -> Promise<product | undefined>
-     The client's products in a list with a search field (starting with q). A double click picks
-     one; so do Enter and Kiválasztás on the highlighted row (arrow keys move it). stock: true adds
-     the on hand and available quantities and the earliest expiry in stock. */
-  ui.pickProduct = ({ partnerId, q = '', stock = false }) => {
-    const LIMIT = 200;
-    let items = [];
-    let sel = -1;
-    const dlg = ui.dialog({
-      title: 'Cikk kiválasztása',
-      size: stock ? 'wide' : undefined,
-      submitLabel: 'Kiválasztás',
-      footNote: 'Dupla kattintással is kiválaszthatod.',
-      body: html`<div class="field"><label for="pp-q-${++uid}">Keresés</label>
-          <input class="input" id="pp-q-${uid}" type="search" data-pp-q value="${q}" placeholder="Cikkszám, név vagy EAN" autocomplete="off"></div>
-        <div class="table-wrap pp-list" data-pp-list>${ui.loading()}</div>`,
-      onSubmit: () => {
-        if (sel >= 0) return items[sel];
-        ui.toast('Válassz cikket a listából.', 'error');
-        return false;
-      },
-      onOpen: (api) => {
-        const input = api.form.querySelector('[data-pp-q]');
-        const box = api.form.querySelector('[data-pp-list]');
-        const mark = () => box.querySelectorAll('tbody tr').forEach((tr, i) => {
-          tr.setAttribute('aria-selected', String(i === sel));
-          if (i === sel) tr.scrollIntoView({ block: 'nearest' });
-        });
-        const paint = () => {
-          box.innerHTML = String(items.length ? html`<table class="table">
-            <thead><tr><th>Cikkszám</th><th>Megnevezés</th><th>EAN</th>
-              ${stock ? html`<th class="r">Készleten</th><th class="r">Elérhető</th><th>Legkorábbi lejárat</th>` : html`<th>Követés</th>`}</tr></thead>
-            <tbody>${items.map((p, i) => html`<tr data-i="${i}" aria-selected="${i === sel}">
-              <td class="mono nowrap">${p.sku}</td><td>${p.name}</td><td class="mono">${p.ean}</td>
-              ${stock
-                ? html`<td class="r num">${FL.fmt.int(p.on_hand)} ${p.unit}</td><td class="r num ${p.available <= 0 ? 'diff-neg' : ''}">${FL.fmt.int(p.available)} ${p.unit}</td><td>${p.next_expiry ? FL.fmt.date(p.next_expiry) : ''}</td>`
-                : html`<td class="small">${[p.track_lot ? 'sarzs' : '', p.track_expiry ? 'lejárat' : ''].filter(Boolean).join(', ')}</td>`}
-            </tr>`)}</tbody></table>
-            ${items.length === LIMIT ? html`<p class="muted small">Az első ${LIMIT} találat látszik, szűkítsd a keresést.</p>` : ''}`
-            : ui.empty(input.value.trim() ? 'Nincs a keresésnek megfelelő cikk.' : 'Ennek az ügyfélnek nincs aktív cikke.'));
-        };
-        const load = async () => {
-          try {
-            items = (await FL.api.get('/api/lookup/products', { partner_id: partnerId, q: input.value.trim(), limit: LIMIT, stock: stock ? 1 : '' })).items;
-          } catch (err) {
-            items = [];
-            ui.toast(err.message, 'error');
-          }
-          sel = items.length ? 0 : -1;
-          paint();
-        };
-        input.addEventListener('input', FL.debounce(load, 200));
-        input.addEventListener('keydown', (e) => {
-          if (!items.length || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
-          e.preventDefault();
-          sel = Math.max(0, Math.min(items.length - 1, sel + (e.key === 'ArrowDown' ? 1 : -1)));
-          mark();
-        });
-        box.addEventListener('click', (e) => { const tr = e.target.closest('tr[data-i]'); if (tr) { sel = Number(tr.dataset.i); mark(); } });
-        box.addEventListener('dblclick', (e) => { const tr = e.target.closest('tr[data-i]'); if (tr) api.close(items[Number(tr.dataset.i)]); });
-        load();
-      },
-    });
-    return dlg.done.then((r) => (r && r !== true ? r : undefined));
-  };
+  // Client <select> options: clientOptions() -> [{ value, label }]
+  ui.clientOptions = async () => (await FL.api.get('/api/lookup/clients')).items.map((c) => ({ value: c.id, label: `${c.name} (${c.code})` }));
 
   /* ------------------------------------------------------------ barcode scanning
      scan({ id, label, placeholder }) renders the input; bindScan(root, id, onScan) handles Enter.
@@ -708,9 +611,6 @@
     };
   };
 
-  // Partner <select> options from the lookup: partnerOptions('client') -> [{ value, label }]
-  ui.partnerOptions = async (type) => (await FL.api.get('/api/lookup/partners', { type })).items.map((p) => ({ value: p.id, label: `${p.name} (${p.code})` }));
 
   // Disabled-looking button that explains why, for actions the user may not perform.
-  ui.denyAttr = (module, action) => (FL.can(module, action) ? '' : raw('disabled title="Ehhez nincs jogosultságod"'));
 })();

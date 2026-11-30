@@ -3,7 +3,7 @@
 // the Worker, everything else from dist/. The scheduled jobs come from EventBridge rules:
 //   { "cron": "*/10 * * * *" }   the Worker's scheduled() with that cron
 //   { "job": "backup" }          database backup to S3 (backups/db/)
-//   { "task": "demo-seed" | "demo-remove" | "migrate" | "net" }   by hand (deploy.mjs task <name>)
+//   { "task": "migrate" | "net" }   by hand (deploy.mjs task <name>)
 //
 // Settings (environment):
 //   DB_PATH                 the SQLite file on the EFS mount, e.g. /mnt/data/app.sqlite
@@ -117,20 +117,6 @@ async function job(event) {
   if (event.task === 'net') { // can the app reach the outside: one IPv4-only and one AWS host
     const probe = async (url) => { try { return `${(await fetch(url, { method: 'HEAD' })).status}`; } catch (err) { return `${err.message}`; } };
     return { ok: true, 'webapi.foxpost.hu': await probe('https://webapi.foxpost.hu/'), 'nominatim.openstreetmap.org': await probe('https://nominatim.openstreetmap.org/status'), s3: await probe(`https://${E.S3_BUCKET}.s3.${region}.amazonaws.com/`) };
-  }
-  if (event.task === 'demo-seed' || event.task === 'demo-remove') {
-    const { seedDemo, removeDemo } = await import('./demo-seed.mjs');
-    const lines = [];
-    const log = (...a) => lines.push(a.join(' '));
-    if (event.task === 'demo-remove') await removeDemo({ env, log });
-    else {
-      // the first active administrator, as demo-seed.mjs picks it
-      const admin = await env.DB.prepare(`SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
-        WHERE r.is_admin = 1 AND u.active = 1 ORDER BY u.must_change_password, u.id LIMIT 1`).first();
-      if (!admin) return { ok: false, error: 'Nincs aktív adminisztrátor: előbb hozd létre az elsőt a telepítési kóddal.' };
-      await seedDemo({ worker, env, adminId: admin.id, log });
-    }
-    return { ok: true, log: lines };
   }
   return { ok: false, error: `Ismeretlen feladat: ${JSON.stringify(event)}` };
 }

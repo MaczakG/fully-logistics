@@ -2,7 +2,7 @@
 // backups in S3. Nothing runs, and almost nothing is billed, while nobody uses it. See README.md.
 //
 //   node deploy/aws-lambda/deploy.mjs              create what is missing, upload this version
-//   node deploy/aws-lambda/deploy.mjs task <name>  demo-seed | demo-remove | migrate | backup | net
+//   node deploy/aws-lambda/deploy.mjs task <name>  migrate | backup | net
 //
 // Needs the AWS CLI and a key in the environment (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY). Every
 // resource is named fully-wms*; the ids land in config.json next to this file (no secrets in it).

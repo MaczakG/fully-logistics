@@ -1,25 +1,23 @@
-// Fully Logistics WMS Worker (app.fully.hu).
+// Fully Logistics WMS (docs/specifikacio.md).
 //
-//   /api/v1/*   partner REST API, authenticated with an API key (Authorization: Bearer flk_...)
-//   /api/*      the admin app's own API, authenticated with the session cookie
+//   /api/*      the app's API, authenticated with the session cookie
 //   anything else: the single page app from dist/ (static assets binding)
 //
 // Every /api handler gets a ctx object:
 //   ctx.req, ctx.env (DB, FILES, ASSETS, secrets), ctx.url, ctx.query (URLSearchParams),
-//   ctx.params (route parameters), ctx.user (session user or null), ctx.apiPartner (API partner),
-//   ctx.body() (parsed JSON body, cached), ctx.waitUntil(promise)
+//   ctx.params (route parameters), ctx.user (session user or null), ctx.device (the client's device
+//   name from the x-device header, for the scan log), ctx.body() (parsed JSON body, cached),
+//   ctx.waitUntil(promise)
+// A route lists the roles that may call it ({ roles: [...] }, lib/perm.js); without it, staff only.
 
 import { Router } from './lib/router.js';
 import { HttpError, errorResponse, forbidden, json, notFound, readJson, unauthorized } from './lib/http.js';
 import { loadSession } from './lib/auth.js';
-import { need } from './lib/perm.js';
-import { partnerFromApiKey } from './lib/apikeys.js';
+import { STAFF, need } from './lib/perm.js';
 import { registerAll } from './routes/index.js';
-import { registerApi } from './api/v1.js';
 import { scheduled } from './cron.js';
 
 const app = registerAll(new Router());
-const partnerApi = registerApi(new Router());
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -32,7 +30,7 @@ function makeCtx(req, env, exec, url) {
     query: url.searchParams,
     params: {},
     user: null,
-    apiPartner: null,
+    device: (req.headers.get('x-device') || '').slice(0, 80),
     waitUntil: (p) => exec.waitUntil(p),
     body: () => (bodyPromise ||= readJson(req)),
   };
@@ -44,7 +42,7 @@ async function run(router, ctx, method, path) {
   if (hit.allowed) throw new HttpError(405, 'Ez a metódus itt nem használható.', 'method_not_allowed');
   ctx.params = hit.params;
   const { opts, handler } = hit.route;
-  if (opts.perm) need(ctx, opts.perm[0], opts.perm[1]);
+  if (!opts.public) need(ctx, opts.roles || STAFF);
   const out = await handler(ctx);
   return out instanceof Response ? out : json(out ?? { ok: true });
 }
@@ -53,16 +51,6 @@ async function handleApi(req, env, exec, url) {
   const ctx = makeCtx(req, env, exec, url);
   const method = req.method;
   try {
-    if (url.pathname.startsWith('/api/v1/')) {
-      // Every partner API route needs a key, except the public documentation.
-      const hit = partnerApi.match(method, url.pathname);
-      if (!(hit && hit.route && hit.route.opts.public)) {
-        ctx.apiPartner = await partnerFromApiKey(env, req);
-        if (!ctx.apiPartner) throw unauthorized('Hiányzó vagy érvénytelen API kulcs.');
-      }
-      return await run(partnerApi, ctx, method, url.pathname);
-    }
-
     // CSRF: state-changing requests must come from our own pages. Cross-site forms cannot set
     // custom headers, and the session cookie is SameSite=Strict on top of this.
     if (!SAFE_METHODS.has(method)) {

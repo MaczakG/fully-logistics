@@ -1,129 +1,109 @@
-// Status labels and other fixed lists. Served to the browser by GET /api/meta, so the labels and
-// chip colours are defined once. tone: neutral | info | accent | ok | warn | danger
+// Status labels and fixed lists of the WMS (docs/specifikacio.md, 10. Állapotok). Served to the
+// browser by GET /api/meta, so the labels and chip colours are defined once.
+// tone: neutral | info | accent | ok | warn | danger
 
 export const STATUSES = {
-  inbound: {
-    expected: { label: 'Várható', tone: 'info' },
-    arrived: { label: 'Megérkezett', tone: 'accent' },
-    receiving: { label: 'Átvétel alatt', tone: 'warn' },
-    completed: { label: 'Betárolva', tone: 'ok' },
-    cancelled: { label: 'Sztornózva', tone: 'neutral' },
+  receipt: {
+    open: { label: 'Megnyitva', tone: 'info' },
+    receiving: { label: 'Átvétel alatt', tone: 'accent' },
+    closed: { label: 'Lezárva', tone: 'ok' },
+  },
+  receipt_line: {
+    pending: { label: 'Függőben', tone: 'warn' },
+    received: { label: 'Betárolásra vár', tone: 'info' },
+    stored: { label: 'Betárolva', tone: 'ok' },
+  },
+  protocol: {
+    none: { label: 'Nincs', tone: 'neutral' },
+    signed: { label: 'Aláírva', tone: 'ok' },
+    refused: { label: 'Sofőr megtagadta', tone: 'warn' },
+  },
+  putaway: {
+    waiting: { label: 'Betárolásra vár', tone: 'info' },
+    stored: { label: 'Betárolva', tone: 'ok' },
+  },
+  stock: {
+    available: { label: 'Elérhető', tone: 'ok' },
+    to_quarantine: { label: 'Karanténba áthelyezendő', tone: 'warn' },
+    quarantine: { label: 'Karantén', tone: 'danger' },
   },
   order: {
-    new: { label: 'Új', tone: 'info' },
-    hold: { label: 'Felfüggesztve', tone: 'warn' },
-    picking: { label: 'Komissió alatt', tone: 'accent' },
-    packed: { label: 'Feladásra kész', tone: 'ok' },
+    received: { label: 'Beérkezett', tone: 'info' },
+    shortage: { label: 'Készlethiány', tone: 'danger' },
+    pickable: { label: 'Kiszedhető', tone: 'info' },
+    picking: { label: 'Kiszedés alatt', tone: 'accent' },
+    picked: { label: 'Kiszedve', tone: 'accent' },
+    packing: { label: 'Csomagolás alatt', tone: 'accent' },
+    packed: { label: 'Csomagolva', tone: 'ok' },
     shipped: { label: 'Feladva', tone: 'neutral' },
-    delivered: { label: 'Kézbesítve', tone: 'ok' },
-    returned: { label: 'Visszáru', tone: 'warn' },
-    cancelled: { label: 'Sztornózva', tone: 'danger' },
+    cancelled: { label: 'Törölve', tone: 'neutral' },
   },
-  wave: {
+  pick_task: {
     open: { label: 'Nyitott', tone: 'info' },
     picking: { label: 'Kiszedés alatt', tone: 'accent' },
-    picked: { label: 'Kiszedve, csomagolásra vár', tone: 'warn' },
-    completed: { label: 'Lezárva', tone: 'ok' },
-    cancelled: { label: 'Megszakítva', tone: 'neutral' },
+    done: { label: 'Kész', tone: 'ok' },
   },
-  count: {
+  handover: {
     open: { label: 'Nyitott', tone: 'info' },
-    counting: { label: 'Számlálás alatt', tone: 'accent' },
-    counted: { label: 'Számlálva, könyvelésre vár', tone: 'warn' },
-    posted: { label: 'Könyvelve', tone: 'ok' },
-    cancelled: { label: 'Törölve', tone: 'neutral' },
+    closed: { label: 'Átadva', tone: 'ok' },
   },
-  pickup: {
-    planned: { label: 'Tervezett', tone: 'info' },
-    arrived: { label: 'Futár a rámpán', tone: 'accent' },
-    closed: { label: 'Elszállítva', tone: 'ok' },
-    cancelled: { label: 'Törölve', tone: 'neutral' },
+  return: {
+    investigating: { label: 'Kivizsgálás alatt', tone: 'warn' },
+    open: { label: 'Feldolgozás alatt', tone: 'info' },
+    done: { label: 'Kész', tone: 'ok' },
+    closed: { label: 'Lezárva rendelés nélkül', tone: 'neutral' },
   },
-  transport: {
-    requested: { label: 'Ajánlatkérés', tone: 'info' },
-    booked: { label: 'Lefoglalva', tone: 'accent' },
-    in_transit: { label: 'Úton', tone: 'warn' },
-    delivered: { label: 'Leszállítva', tone: 'ok' },
-    cancelled: { label: 'Törölve', tone: 'neutral' },
+  transfer: {
+    open: { label: 'Nyitott', tone: 'info' },
+    in_progress: { label: 'Folyamatban', tone: 'accent' },
+    done: { label: 'Kész', tone: 'ok' },
+    short: { label: 'Hiánnyal lezárva', tone: 'warn' },
   },
-  statement: {
-    draft: { label: 'Piszkozat', tone: 'info' },
-    approved: { label: 'Jóváhagyva', tone: 'accent' },
-    invoiced: { label: 'Számlázva', tone: 'ok' },
-    void: { label: 'Érvénytelenítve', tone: 'neutral' },
+  todo: {
+    open: { label: 'Nyitott', tone: 'warn' },
+    closed: { label: 'Lezárva', tone: 'ok' },
   },
-  quote: {
-    draft: { label: 'Piszkozat', tone: 'info' },
-    sent: { label: 'Elküldve', tone: 'accent' },
-    accepted: { label: 'Elfogadva', tone: 'ok' },
-    rejected: { label: 'Elutasítva', tone: 'neutral' },
+  email: {
+    queued: { label: 'Küldésre vár', tone: 'info' },
+    sent: { label: 'Elküldve', tone: 'ok' },
+    failed: { label: 'Hiba', tone: 'danger' },
+    skipped: { label: 'Nincs címzett', tone: 'neutral' },
   },
-  contract: {
-    draft: { label: 'Előkészítés', tone: 'info' },
-    active: { label: 'Hatályos', tone: 'ok' },
-    terminated: { label: 'Felmondva', tone: 'warn' },
-    expired: { label: 'Lejárt', tone: 'neutral' },
-  },
-  partner: {
-    active: { label: 'Aktív', tone: 'ok' },
-    inactive: { label: 'Inaktív', tone: 'neutral' },
-  },
-};
-
-export const PARTNER_TYPES = {
-  client: 'Ügyfél',
-  carrier: 'Fuvarozó',
-  supplier: 'Beszállító',
-};
-
-export const CARRIERS = {
-  gls: 'GLS',
-  dpd: 'DPD',
-  foxpost: 'Foxpost',
-  mpl: 'MPL (Magyar Posta)',
-  dhl: 'DHL',
-  other: 'Egyéb',
-};
-
-export const WEBSHOP_PLATFORMS = {
-  shopify: 'Shopify',
-  woocommerce: 'WooCommerce',
-  shoprenter: 'Shoprenter',
-  unas: 'UNAS',
-};
-
-export const MOVEMENT_TYPES = {
-  inbound: 'Betárolás',
-  pick: 'Kiszedés',
-  return: 'Visszáru',
-  adjust: 'Korrekció',
-  transfer_out: 'Áttárolás (ki)',
-  transfer_in: 'Áttárolás (be)',
-  cancel_pick: 'Kiszedés visszavonása',
 };
 
 export const LOCATION_KINDS = {
-  storage: 'Tárolóhely',
-  receiving: 'Áruátvételi zóna',
+  pallet: 'Raklaphely',
+  shelf: 'Polc',
+  pickface: 'Kispolc',
+  quarantine: 'Karantén',
+  putaway: 'Betárolásra váró zóna',
   packing: 'Csomagolóhely',
-  returns: 'Visszáru zóna',
-  quarantine: 'Karantén (zárolt)',
+  dispatch: 'Kiadóhely',
+  packaging: 'Csomagolóanyag',
+  tote: 'Rekesz',
 };
 
-// Flat tariff keys with label and unit, in the order the Tarifák tab and the calculator show them.
-// Storage prices per location size are separate (partner_storage_prices).
-export const TARIFFS = [
-  { key: 'order_base', label: 'Alap rendeléskezelés', unit: 'Ft / rendelés', group: 'handling' },
-  { key: 'item_2', label: '2. termék', unit: 'Ft', group: 'handling' },
-  { key: 'item_3', label: '3. termék', unit: 'Ft', group: 'handling' },
-  { key: 'item_extra', label: '4. és további termék', unit: 'Ft / db', group: 'handling' },
-  { key: 'packaging', label: 'Csomagolóanyag', unit: 'Ft / rendelés', group: 'handling' },
-  { key: 'inbound_unit', label: 'Betárolás', unit: 'Ft / db', group: 'inbound' },
-  { key: 'return_unit', label: 'Visszáru kezelése', unit: 'Ft / csomag', group: 'inbound' },
-  { key: 'hourly_work', label: 'Óradíjas munka (szettképzés, átcímkézés)', unit: 'Ft / óra', group: 'extra' },
-  { key: 'cod_fixed', label: 'Utánvétkezelés, fix', unit: 'Ft / utánvétes rendelés', group: 'extra' },
-  { key: 'cod_pct', label: 'Utánvétkezelés, arányos', unit: '% az utánvét összegéből', group: 'extra' },
-  { key: 'discount_handling_pct', label: 'Kedvezmény a rendeléskezelésből', unit: '%', group: 'discount' },
-  { key: 'discount_storage_pct', label: 'Kedvezmény a tárolásból', unit: '%', group: 'discount' },
-  { key: 'vat_pct', label: 'ÁFA', unit: '%', group: 'vat' },
-];
+export const UNIT_TYPES = { pallet: 'Raklap', box: 'Doboz', piece: 'Darab' };
+export const STORAGE_MODES = { pallet: 'Raklap', box: 'Doboz', piece: 'Darabos' };
+export const BARCODE_TYPES = ['EAN-13', 'EAN-8', 'ITF-14', 'egyéb'];
+export const ISSUE_TYPES = { shortage: 'Hiány', surplus: 'Többlet', damaged: 'Sérült', wrong_item: 'Rossz cikk', other: 'Egyéb' };
+export const PACKAGING_KINDS = { box: 'Doboz', envelope: 'Boríték', filler: 'Töltőanyag' };
+
+export const CARRIERS = { gls: 'GLS', dpd: 'DPD', foxpost: 'Foxpost', mpl: 'MPL (Magyar Posta)', dhl: 'DHL' };
+export const WEBSHOP_PLATFORMS = { shopify: 'Shopify', woocommerce: 'WooCommerce', shoprenter: 'Shoprenter', unas: 'UNAS' };
+
+export const MOVEMENT_REASONS = {
+  receipt: 'Átvétel', putaway: 'Betárolás', pick: 'Kiszedés', ship: 'Feladás', transfer: 'Áttárolás',
+  replenish: 'Utántöltés', return: 'Visszáru', quarantine: 'Karantén', adjust: 'Korrekció',
+};
+
+export const TODO_KINDS = {
+  return_unmatched: 'Kivizsgálandó visszáru',
+  location_short: 'Hiányos hely',
+  weight_missing: 'Súly hiányzik',
+  order_shortage: 'Készlethiányos rendelés',
+  packing_mismatch: 'Csomagolási eltérés',
+  pending_item: 'Függőben lévő átvételi tétel',
+  order_cancelled: 'Kiszedés után törölt rendelés',
+  return_decision: 'Döntés nem értékesíthető visszáruról',
+};

@@ -9,6 +9,19 @@
   'use strict';
   const FL = window.FL;
 
+  // The device name in the scan log (0. Naplózás): set once per browser, e.g. "Kézi 3"; until then
+  // the browser and system.
+  FL.device = () => {
+    try {
+      const d = localStorage.getItem('fl-device');
+      if (d) return d;
+    } catch { /* private window */ }
+    const ua = navigator.userAgent;
+    const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'Mac' : 'Linux';
+    return `Web (${os})`;
+  };
+  FL.setDevice = (name) => { try { localStorage.setItem('fl-device', name); } catch { /* not kept */ } };
+
   class ApiError extends Error {
     constructor(status, code, message, fields) {
       super(message);
@@ -20,7 +33,7 @@
   FL.ApiError = ApiError;
 
   async function request(method, path, { body, query, form } = {}) {
-    const headers = { accept: 'application/json', 'x-requested-with': 'fl-app' };
+    const headers = { accept: 'application/json', 'x-requested-with': 'fl-app', 'x-device': FL.device() };
     let payload;
     if (form) payload = form;
     else if (body !== undefined) {

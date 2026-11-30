@@ -1,0 +1,88 @@
+// Shared warehouse helpers: the scan log, stock movements, finding a product by code or a location
+// by its label, to-dos (Teendők) and e-mails. Every step of docs/specifikacio.md uses these.
+
+import { all, first, getSetting, run, stmt } from './db.js';
+import { badRequest } from './http.js';
+import { budapestDate, nowIso } from './time.js';
+
+/* ------------------------------------------------------------ scans (0. Naplózás) */
+// Records a scan: who, when, which device, the code, where, accepted or not.
+export function logScan(ctx, { step, code, locationId = null, ok = true, message = '' }) {
+  return run(ctx.env.DB, 'INSERT INTO scans (user_id, device, step, code, location_id, ok, message) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ctx.user ? ctx.user.id : null, ctx.device || '', step, String(code).slice(0, 200), locationId, ok ? 1 : 0, message);
+}
+
+// A wrong scan: logged, then a 400 with the message for the handheld screen.
+export async function scanError(ctx, { step, code, locationId = null, message }) {
+  await logScan(ctx, { step, code, locationId, ok: false, message });
+  return badRequest(message, { code: message });
+}
+
+/* ------------------------------------------------------------ movements */
+// One row of the movement log (a statement, for batches).
+export function movementStmt(ctx, m) {
+  return stmt(ctx.env.DB, `INSERT INTO movements (user_id, device, client_id, product_id, unit_id, qty, from_location_id, to_location_id, lot, expiry, reason, ref_type, ref_id, note)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ctx.user ? ctx.user.id : null, ctx.device || '', m.clientId ?? null, m.productId ?? null, m.unitId ?? null, m.qty,
+  m.from ?? null, m.to ?? null, m.lot || '', m.expiry || '', m.reason, m.refType || '', m.refId ?? null, m.note || '');
+}
+
+/* ------------------------------------------------------------ codes */
+export const normCode = (code) => String(code || '').trim();
+
+// The product with this code at this client (client + code is unique), or null.
+export function productByCode(db, clientId, code) {
+  return first(db, `SELECT p.*, b.code AS scanned_code, b.type AS code_type FROM barcodes b JOIN products p ON p.id = b.product_id
+    WHERE b.client_id = ? AND b.code = ?`, clientId, normCode(code));
+}
+
+// Products of a client by name or article number, for items without a code (photo in the list).
+export function searchProducts(db, clientId, q, limit = 20) {
+  const like = `%${String(q || '').trim()}%`;
+  return all(db, `SELECT p.id, p.sku, p.name, p.photo_id, p.storage_mode, p.weight_g,
+      (SELECT GROUP_CONCAT(code, ' ') FROM barcodes WHERE product_id = p.id) AS codes
+    FROM products p WHERE p.client_id = ? AND p.active = 1 AND (p.sku LIKE ? OR p.name LIKE ?
+      OR EXISTS (SELECT 1 FROM barcodes b WHERE b.product_id = p.id AND b.code LIKE ?))
+    ORDER BY p.name LIMIT ?`, clientId, like, like, like, limit);
+}
+
+export const hasBarcode = async (db, productId) => !!(await first(db, 'SELECT id FROM barcodes WHERE product_id = ? LIMIT 1', productId));
+
+export function locationByCode(db, code) {
+  return first(db, 'SELECT * FROM locations WHERE code = ? AND active = 1', normCode(code));
+}
+
+/* ------------------------------------------------------------ to-dos */
+// Opens a to-do unless the same one (kind + record) is already open. Returns its id.
+export async function openTodo(ctx, { audience = 'shift_lead', clientId = null, kind, title, details = {}, refType = '', refId = null }) {
+  const db = ctx.env.DB;
+  if (refType && refId != null) {
+    const open = await first(db, "SELECT id FROM todos WHERE kind = ? AND ref_type = ? AND ref_id = ? AND audience = ? AND status = 'open'", kind, refType, refId, audience);
+    if (open) return open.id;
+  }
+  const res = await run(db, 'INSERT INTO todos (audience, client_id, kind, title, details, ref_type, ref_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    audience, clientId, kind, title, JSON.stringify(details), refType, refId);
+  return res.meta.last_row_id;
+}
+
+export function closeTodosStmt(ctx, { kind, refType, refId, decision }) {
+  return stmt(ctx.env.DB, `UPDATE todos SET status = 'closed', decision = ?, decided_by = ?, decided_at = ?
+    WHERE kind = ? AND ref_type = ? AND ref_id = ? AND status = 'open'`, decision, ctx.user ? ctx.user.id : null, nowIso(), kind, refType, refId);
+}
+
+/* ------------------------------------------------------------ e-mails (ÁT9, VR8) */
+// Queues an e-mail to the client's notification address; the sender job sends it when set up.
+export async function queueEmail(ctx, { clientId, subject, body, attachments = [], refType = '', refId = null }) {
+  const client = await first(ctx.env.DB, 'SELECT email FROM clients WHERE id = ?', clientId);
+  const to = client ? client.email : '';
+  await run(ctx.env.DB, `INSERT INTO emails (client_id, to_address, subject, body, attachments, status, ref_type, ref_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, clientId, to, subject, body, JSON.stringify(attachments), to ? 'queued' : 'skipped', refType, refId);
+}
+
+/* ------------------------------------------------------------ rules */
+export async function rules(db) {
+  const r = await getSetting(db, 'rules', {});
+  return { cutoff: r.cutoff || '14:00', putaway_hours: Number(r.putaway_hours) || 24, return_choices: r.return_choices || ['Selejtezés', 'Visszakérem'] };
+}
+
+export const today = () => budapestDate();
