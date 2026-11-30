@@ -48,7 +48,64 @@
 
     photo: (id, alt = '') => (id ? html`<img class="hh-photo" src="/api/documents/${id}?inline=1" alt="${alt}" loading="lazy">`
       : html`<span class="hh-photo" aria-hidden="true"></span>`),
+
+    // Taking photos: the camera on a phone, a file chooser elsewhere. uploadPhotos() shrinks each
+    // to a JPEG of at most 1600 px and uploads it; returns the document ids.
+    photoField: ({ name = 'photos', label = 'Fotó', required = false, hint = '' } = {}) => html`<div class="field">
+      <label for="hh-${name}">${label}${required ? '' : html` <span class="field__opt">(nem kötelező)</span>`}</label>
+      <input class="input" id="hh-${name}" name="${name}" type="file" accept="image/*" capture="environment" multiple>
+      ${hint ? html`<span class="field__hint">${hint}</span>` : ''}<p class="field__error" hidden></p></div>`,
+    async uploadPhotos(input, clientId) {
+      const ids = [];
+      for (const file of input ? input.files : []) {
+        const jpeg = await toJpeg(file);
+        ids.push((await api.upload('/api/photos', jpeg, { client_id: clientId || '' })).id);
+      }
+      return ids;
+    },
+
+    // A signature pad: draw with a finger. pad.empty, pad.clear(), pad.jpeg() -> data URL.
+    signature(canvas) {
+      const g = canvas.getContext('2d');
+      let drawing = false;
+      let empty = true;
+      const fit = () => {
+        const r = canvas.getBoundingClientRect();
+        canvas.width = Math.round(r.width * 2);
+        canvas.height = Math.round(r.height * 2);
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, canvas.width, canvas.height);
+        g.lineWidth = 5;
+        g.lineCap = 'round';
+        g.lineJoin = 'round';
+        g.strokeStyle = '#000';
+        empty = true;
+      };
+      const at = (e) => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * 2, (e.clientY - r.top) * 2]; };
+      canvas.addEventListener('pointerdown', (e) => { drawing = true; canvas.setPointerCapture(e.pointerId); g.beginPath(); g.moveTo(...at(e)); e.preventDefault(); });
+      canvas.addEventListener('pointermove', (e) => { if (!drawing) return; g.lineTo(...at(e)); g.stroke(); empty = false; e.preventDefault(); });
+      const end = () => { drawing = false; };
+      canvas.addEventListener('pointerup', end);
+      canvas.addEventListener('pointercancel', end);
+      fit();
+      return { get empty() { return empty; }, clear: fit, jpeg: () => canvas.toDataURL('image/jpeg', 0.8) };
+    },
   };
+
+  async function toJpeg(file) {
+    try {
+      const img = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+      return new File([blob], 'foto.jpg', { type: 'image/jpeg' });
+    } catch {
+      throw new Error('A fotót nem sikerült beolvasni. Próbáld újra, vagy válassz másik képet.');
+    }
+  }
 
   async function home(root) {
     const me = FL.state.me;

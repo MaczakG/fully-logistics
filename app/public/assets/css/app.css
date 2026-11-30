@@ -129,6 +129,9 @@ img, svg { max-width: 100%; }
 .panel--flush { gap: 0.5rem; }
 .grid-2 { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); align-items: start; }
 .grid-3 { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); align-items: start; }
+/* photo thumbnails in a single-line table row */
+.thumbs { display: inline-flex; gap: 0.25rem; vertical-align: middle; }
+.thumbs img { display: block; width: 1.75rem; height: 1.75rem; object-fit: cover; border: 1px solid var(--line); border-radius: 0.125rem; }
 .dl { display: grid; grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr); gap: 0.25rem 1rem; }
 .dl dd { min-width: 0; overflow-wrap: anywhere; }
 .notice { display: flex; gap: 0.5rem; align-items: flex-start; }
@@ -489,7 +492,7 @@ dialog.dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
   .dialog__foot .form-actions .muted { display: none; }
   .dialog__foot .form-actions .btn { white-space: normal; }
 
-  .toasts { right: 0.5rem; bottom: 0.5rem; left: 0.5rem; width: auto; }
+  .toasts { right: 0.5rem; bottom: 0.5rem; left: 0.5rem; width: auto; transform: none; }
 }
 
 /* Camera reading (FL.ui.cameraScan): full screen video with a frame */

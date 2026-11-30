@@ -300,6 +300,7 @@ CREATE TABLE receipt_issues (
   type TEXT NOT NULL CHECK (type IN ('shortage', 'surplus', 'damaged', 'wrong_item', 'other')),
   qty INTEGER NOT NULL DEFAULT 0,
   description TEXT NOT NULL DEFAULT '',
+  stock_id INTEGER REFERENCES stock(id),    -- damaged goods: the stock row on its quarantine location
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );

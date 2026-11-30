@@ -26,10 +26,11 @@ export function register(r) {
     if (status !== 'all') { where.push('t.status = ?'); args.push(status); }
     const kind = ctx.query.get('kind');
     if (kind) { where.push('t.kind = ?'); args.push(kind); }
-    const rows = await all(ctx.env.DB, `SELECT t.*, c.name AS client_name, u.name AS decided_by_name FROM todos t
+    const rows = await all(ctx.env.DB, `SELECT t.*, c.name AS client_name, u.name AS decided_by_name,
+        CASE t.ref_type WHEN 'receipt_line' THEN (SELECT receipt_id FROM receipt_lines WHERE id = t.ref_id) END AS receipt_id FROM todos t
       LEFT JOIN clients c ON c.id = t.client_id LEFT JOIN users u ON u.id = t.decided_by
       WHERE ${where.join(' AND ')} ORDER BY t.status, t.created_at DESC LIMIT 500`, ...args);
-    return { items: rows.map((t) => ({ ...t, details: JSON.parse(t.details || '{}') })) };
+    return { items: rows.map(({ receipt_id: receiptId, ...t }) => ({ ...t, details: JSON.parse(t.details || '{}'), link: receiptId ? `#/atvetelek/${receiptId}` : '' })) };
   }, { roles: EVERYONE });
 
   r.post('/api/todos/:id/close', async (ctx) => {

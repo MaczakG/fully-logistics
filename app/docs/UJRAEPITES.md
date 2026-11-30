@@ -58,8 +58,16 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   (asztali, kézi eszköz, ügyfélportál), egysoros táblázatok, törzsadatok (ügyfelek, cikkek és
   vonalkódok, helyek, csomagolóanyagok, felhasználók), Teendők, napló.
   A webshop és futár integrációk kódja még a régi modellhez szól: a 3. és 5. szakaszban kötöm be.
-- [ ] **1. Átvétel (ÁT1–ÁT9):** kézi eszközön; eltérés, karantén, jegyzőkönyv PDF, aláírás,
-  átvételi értesítő.
+- [x] **1. Átvétel (ÁT1–ÁT9):** kézi eszközön (Kézi eszköz > Átvétel): ügyfél, kötelező
+  szállítólevél / CMR szám (nélküle ÁT3 „Nem vesszük át”), szkennelés ügyfél + kód alapján, keresés
+  név / cikkszám alapján fotós listával, Raklap / Doboz / Darab gomb (nincs előre kijelölve), kézzel
+  beírt mennyiség, LOT / lejárat / sorozatszám az ügyfél beállítása szerint, ismeretlen kód (ÁT5, csak
+  műszakvezető), függőben lévő tétel fotóval (Teendő a műszakvezetőnek), tételenkénti eltérés fotóval,
+  sérült áru a legkevésbé telt karantén helyre (a hely szkennelésével igazolva), lezárás: jegyzőkönyv
+  PDF (`JK-2026-0001`) fotókkal és két aláírással vagy „A sofőr az aláírást megtagadta”, betárolási
+  tételek 24 órás határidővel, átvételi értesítő e-mail a kimenő levelek közé. Asztali nézet és
+  ügyfélportál: Folyamatok > Átvételek (lista, részletek, fotók, jegyzőkönyv); a műszakvezető itt
+  rendeli a függő tételhez az új cikket.
 - [ ] **2. Betárolás (BT1–BT9):** súlymérés, egységcímke, helyjavaslat, dedikált kispolc, 24 órás
   határidő.
 - [ ] **3. Rendelések (MR1–MR4):** webshop import, elérhető készlet, készlethiány, foglalás

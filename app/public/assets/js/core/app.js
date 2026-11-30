@@ -21,6 +21,7 @@
   const MODULES = [
     { key: 'handheld', route: 'kezi', label: 'Kézi eszköz', roles: STAFF },
     { key: 'todos', route: 'teendok', label: 'Teendők', roles: ['admin', 'shift_lead', 'client'] },
+    { key: 'receipts', route: 'atvetelek', label: 'Átvételek', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'stock', route: 'keszlet', label: 'Készlet', roles: STAFF },
     { key: 'masterdata', route: 'torzsadatok', label: 'Törzsadatok', roles: LEADS },
     { key: 'settings', route: 'beallitasok', label: 'Beállítások', roles: LEADS },
@@ -30,6 +31,9 @@
   const MENU = [
     { title: 'Teendők', items: [
       { key: 'todos', path: 'teendok', label: 'Teendők' },
+    ] },
+    { title: 'Folyamatok', items: [
+      { key: 'receipts', path: 'atvetelek', label: 'Átvételek' },
     ] },
     { title: 'Készlet', items: [
       { key: 'stock', path: 'keszlet', label: 'Készlet' },
