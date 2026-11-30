@@ -3,7 +3,8 @@
 // shortage (MR3), re-checking shortages when stock becomes available (BT9), cancelling.
 //
 // Available (MR2) = stock "Elérhető" on a storage location (pallet place, shelf, pick face) minus what
-// is reserved; quarantine and goods waiting for putaway do not count. An order is reserved in full or
+// is reserved; quarantine and goods waiting for putaway do not count, nor a location found short at
+// picking (KS4) until the shift lead has checked it (its to-do closed). An order is reserved in full or
 // not at all: with any line short it waits as "Készlethiány".
 
 import { all, batch, first, nextNumber, run, stmt } from './db.js';
@@ -108,6 +109,7 @@ export async function freeStock(db, productId, fefo) {
       s.qty - COALESCE((SELECT SUM(r.qty) FROM reservations r WHERE r.stock_id = s.id), 0) AS free
     FROM stock s JOIN locations l ON l.id = s.location_id
     WHERE s.product_id = ? AND s.status = 'available' AND l.active = 1 AND l.kind IN ('pallet', 'shelf', 'pickface')
+      AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.kind = 'location_short' AND t.status = 'open' AND t.ref_type = 'location' AND t.ref_id = s.location_id)
     ORDER BY ${fefo ? "s.expiry = '', s.expiry," : ''} s.received_on, l.kind <> 'pickface', l.seq, l.code, s.id`, productId);
   return rows.filter((r) => r.free > 0);
 }

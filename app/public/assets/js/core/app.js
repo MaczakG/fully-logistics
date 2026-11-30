@@ -24,6 +24,7 @@
     { key: 'receipts', route: 'atvetelek', label: 'Átvételek', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'putaway', route: 'betarolas', label: 'Betárolás', roles: LEADS },
     { key: 'orders', route: 'rendelesek', label: 'Rendelések', roles: LEADS },
+    { key: 'picking', route: 'kiszedes', label: 'Kiszedés', roles: LEADS },
     { key: 'stock', route: 'keszlet', label: 'Készlet', roles: STAFF },
     { key: 'masterdata', route: 'torzsadatok', label: 'Törzsadatok', roles: LEADS },
     { key: 'settings', route: 'beallitasok', label: 'Beállítások', roles: LEADS },
@@ -38,6 +39,7 @@
       { key: 'receipts', path: 'atvetelek', label: 'Átvételek' },
       { key: 'putaway', path: 'betarolas', label: 'Betárolás' },
       { key: 'orders', path: 'rendelesek', label: 'Rendelések' },
+      { key: 'picking', path: 'kiszedes', label: 'Kiszedés' },
     ] },
     { title: 'Készlet', items: [
       { key: 'stock', path: 'keszlet', label: 'Készlet' },

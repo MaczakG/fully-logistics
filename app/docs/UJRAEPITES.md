@@ -92,7 +92,15 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   betárolás után (BT9) újra ellenőrzi. Feladás napja: 14:00-ig beérkezett rendelés aznap
   (munkanapon), később érkezett a következő munkanapon. Webshopban törölt rendelés: kiszedés előtt
   a foglalás felszabadul, utána teendő a visszatárolásra. Asztali nézet: Folyamatok > Rendelések.
-- [ ] **4. Kiszedés (KS1–KS5):** kiszedési kör, rekeszek, hiány és másik hely.
+- [x] **4. Kiszedés (KS1–KS5):** kézi eszközön (Kézi eszköz > Kiszedés). A raktáros új kört kér:
+  legfeljebb 8 kiszedhető rendelés, a legkorábbi feladási nap elöl (14:00-as zárás), a tételek a
+  helyek bejárási sorrendjében. Minden rendelés külön üres rekeszt kap (szkenneléssel). Tételenként:
+  hely szkennelése, termék EAN vagy egységcímke (EAN nélküli cikknél a dedikált hely azonosít),
+  mennyiség beírása, a rendelés rekeszének szkennelése; rossz szkennelésnél hibaüzenet, nem lehet
+  továbblépni. Ha kevesebb van a helyen: hiány, a maradék másik helyről (ha van), a hely a
+  műszakvezető Teendői közé kerül, és amíg ellenőrzi, onnan a rendszer nem foglal. A végén a
+  csomagolóhely szkennelése: a rendelések „Kiszedve”. A kiszedett áru a rekeszen (mint helyen) van.
+  Asztali nézet: Folyamatok > Kiszedés (a körök).
 - [ ] **5. Csomagolás és kiadás (CS1–CS8):** ellenőrző szkennelés, csomagolóanyag, számolt súly,
   futárcímke, átadás, feladás a webshopnak.
 - [ ] **6. Visszáru (VR1–VR8) és karantén:** futárcímke alapján, ügyfélportál döntés.
