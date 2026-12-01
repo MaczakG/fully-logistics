@@ -102,13 +102,23 @@ export class D1Statement {
   }
 }
 
+// The journal mode from SQLITE_JOURNAL_MODE: WAL (default), DELETE or TRUNCATE.
+export function journalMode(env = process.env) {
+  const m = String(env.SQLITE_JOURNAL_MODE || 'WAL').toUpperCase();
+  if (!['WAL', 'DELETE', 'TRUNCATE'].includes(m)) throw new Error(`SQLITE_JOURNAL_MODE: WAL, DELETE or TRUNCATE, not ${m}`);
+  return m;
+}
+
 export class D1Database {
   constructor(path, { busyTimeoutMs = 5000 } = {}) {
     this.sqlite = new DatabaseSync(path);
     this.path = path;
     this.sqlite.exec(`PRAGMA busy_timeout = ${Number(busyTimeoutMs) | 0}`);
-    if (path !== ':memory:') this.sqlite.exec('PRAGMA journal_mode = WAL');
-    this.sqlite.exec('PRAGMA synchronous = NORMAL');
+    // WAL needs shared memory, which a network disk (EFS on AWS Lambda) cannot give: there
+    // SQLITE_JOURNAL_MODE=DELETE, and every commit is synced.
+    const mode = journalMode();
+    if (path !== ':memory:') this.sqlite.exec(`PRAGMA journal_mode = ${mode}`);
+    this.sqlite.exec(`PRAGMA synchronous = ${mode === 'WAL' ? 'NORMAL' : 'FULL'}`);
     // D1 enforces foreign keys.
     this.sqlite.exec('PRAGMA foreign_keys = ON');
     this.totalStmt = this.sqlite.prepare('SELECT total_changes() AS n');

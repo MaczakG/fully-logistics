@@ -8,6 +8,7 @@ import { mkdir, readdir, readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { journalMode } from './d1.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const MIGRATIONS_DIR = resolve(HERE, '../migrations');
@@ -17,7 +18,7 @@ export async function migrate(dbPath, { dir = MIGRATIONS_DIR, log = console.log 
   const db = new DatabaseSync(dbPath);
   try {
     db.exec('PRAGMA busy_timeout = 10000');
-    if (dbPath !== ':memory:') db.exec('PRAGMA journal_mode = WAL');
+    if (dbPath !== ':memory:') db.exec(`PRAGMA journal_mode = ${journalMode()}`);
     db.exec(`CREATE TABLE IF NOT EXISTS d1_migrations (
       id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)`);
     const done = new Set(db.prepare('SELECT name FROM d1_migrations').all().map((r) => r.name));
