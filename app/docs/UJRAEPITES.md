@@ -146,4 +146,8 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   nélküli cikk csak saját vagy üres kispolcra, karantén csak karanténba, kiszedés alatt álló
   készlet nem mozdul). Mozgatáskor a még nem kiszedés alatt álló rendelések foglalása követi az
   árut. Asztali nézet: Folyamatok > Áttárolás.
-- [ ] **8. Mintaadatok, telepítés a teszt környezetbe (AWS).**
+- [x] **8. Mintaadatok, telepítés a teszt környezetbe (AWS):** `tools/sample-data.mjs` egy új,
+  üres példányt tölt fel az API-n át (három ügyfél, cikkek, helyek, csomagolóanyagok, felhasználók,
+  minden folyamat egy lefutása, néhány lépés nyitva hagyva a kipróbáláshoz). Az AWS teszt környezet
+  (2026. december 1.) új adatbázissal (`/mnt/data/wms.sqlite`) és mintaadatokkal fut; a régi
+  verzió adatbázisa érintetlenül megmaradt. Az irodai szerverre (app.fully.hu) még nem került ki.
