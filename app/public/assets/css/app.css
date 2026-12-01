@@ -261,7 +261,10 @@ img, svg { max-width: 100%; }
 .nt-table th:nth-child(1) { width: 2.5rem; }
 .nt-table th:nth-child(3) { width: 10.5rem; }
 .nt-table th:nth-child(4), .nt-table th:nth-child(5), .nt-table th:nth-child(6) { width: 6.75rem; }
-.nt-table th:nth-child(7) { width: 13.5rem; }
+.nt-table th:nth-child(7) { width: 7.5rem; }
+.recip-list { display: grid; gap: 0.5rem; }
+.recip-row { display: flex; gap: 0.25rem; align-items: center; }
+.recip-row .input { flex: 1; }
 .nt-table th:nth-child(8) { width: 8.75rem; }
 .nt-table td.nt-field { padding-block: 0.25rem; }
 .nt-table .select, .nt-table .input { width: 100%; min-height: 1.75rem; }
@@ -427,6 +430,7 @@ dialog.dialog.is-closing::backdrop { animation: backdrop-out 0.18s ease-in forwa
 .list-page > .page-head, .list-page > form.toolbar[data-filters] { margin-inline: 0; }
 .list-page > .tabs { padding-inline: var(--pad); }
 .list-page > .notice { margin: 0.75rem var(--pad) 0; }
+.list-page > .list-note { padding: 0.5rem var(--pad); }
 .content > .list-page > form.toolbar[data-filters] { margin-top: 0; }
 .list-page .table thead th { border-top: 0; }
 .list-page .table tr > :first-child { padding-left: var(--pad); }

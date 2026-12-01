@@ -23,7 +23,7 @@ import { budapestDate, isDate, monthRange, nowIso } from '../lib/time.js';
 import { maskCredentials } from '../lib/crypto.js';
 import { registerJob } from '../cron.js';
 import {
-  BILLING_DEFAULTS, billingSettings, computeStatement, feeItem, issueInvoice, marginOf, monthOver, pricesOf, priceOn, saveBillingSettings,
+  BILLING_DEFAULTS, billingSettings, computeStatement, feeItem, feeItemsWithTypes, issueInvoice, locationTypes, marginOf, monthOver, pricesOf, priceOn, saveBillingSettings,
   statementRow, storageSnapshot, testBilling,
 } from '../lib/billing.js';
 
@@ -69,7 +69,7 @@ export function register(r) {
     const prices = await pricesOf(db, c.id);
     const today = budapestDate();
     return {
-      items: FEE_ITEMS.map((f) => ({
+      items: (await feeItemsWithTypes(db)).map((f) => ({
         ...f,
         current: f.listPrice ? null : priceOn(prices, f.key, today),
         next: f.listPrice ? null : prices.filter((p) => p.item === f.key && p.valid_from > today).sort((a, b) => a.valid_from.localeCompare(b.valid_from))[0] || null,
@@ -81,8 +81,9 @@ export function register(r) {
   r.post('/api/clients/:id/prices', async (ctx) => {
     const db = ctx.env.DB;
     const c = await clientOf(db, ctx.params.id);
+    const items = (await feeItemsWithTypes(db)).filter((f) => !f.listPrice).map((f) => f.key);
     const d = validate(await ctx.body(), {
-      item: { type: 'enum', values: FEE_ITEMS.filter((f) => !f.listPrice).map((f) => f.key), required: true },
+      item: { type: 'enum', values: items, required: true },
       price: { type: 'num', min: 0, max: 100000000, required: true },
       currency: { type: 'enum', values: CURRENCIES, default: 'HUF' },
       valid_from: { type: 'str', required: true, max: 10 },
@@ -93,7 +94,7 @@ export function register(r) {
     await run(db, `INSERT INTO client_prices (client_id, item, price, currency, valid_from, created_by) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT (client_id, item, valid_from) DO UPDATE SET price = excluded.price, currency = excluded.currency, created_by = excluded.created_by, created_at = excluded.created_at`,
     c.id, d.item, d.price, d.currency || 'HUF', d.valid_from, ctx.user.id);
-    await audit(ctx, { module: 'billing', action: 'price', entity: 'client', entityId: c.id, summary: `Ár: ${c.name}, ${feeItem(d.item).label} ${d.price} ${d.currency || 'HUF'} ${d.valid_from}-tól` });
+    await audit(ctx, { module: 'billing', action: 'price', entity: 'client', entityId: c.id, summary: `Ár: ${c.name}, ${feeItem(d.item, await locationTypes(db)).label} ${d.price} ${d.currency || 'HUF'} ${d.valid_from}-tól` });
     return { ok: true };
   }, { roles: ADMIN });
 
@@ -103,7 +104,7 @@ export function register(r) {
     if (!p) throw notFound('Az ár nem található.');
     if (await first(db, 'SELECT id FROM statements WHERE client_id = ? AND period >= ? LIMIT 1', p.client_id, p.valid_from.slice(0, 7))) throw conflict('Lezárt hónapban használt ár nem törölhető.');
     await run(db, 'DELETE FROM client_prices WHERE id = ?', p.id);
-    await audit(ctx, { module: 'billing', action: 'price_delete', entity: 'client', entityId: p.client_id, summary: `Ár törölve: ${feeItem(p.item).label} ${p.valid_from}` });
+    await audit(ctx, { module: 'billing', action: 'price_delete', entity: 'client', entityId: p.client_id, summary: `Ár törölve: ${feeItem(p.item, await locationTypes(db)).label} ${p.valid_from}` });
     return { ok: true };
   }, { roles: ADMIN });
 
@@ -261,7 +262,7 @@ export function register(r) {
     const m = await monthOf(db, c, periodOf(ctx.query.get('period') || currentPeriod()));
     return {
       period: m.period, status: m.status, lines: m.lines, net: m.net, currency: m.currency, missing: m.missing,
-      entries: m.entries.map((e) => ({ day: e.day, item: e.item, qty: e.qty, ref_number: e.ref_number, note: e.item === CORRECTION.key || e.item === 'packaging' || e.manual ? e.note : '', amount: e.amount, currency: e.currency })),
+      entries: m.entries.map((e) => ({ day: e.day, item: e.item, label: e.label, qty: e.qty, ref_number: e.ref_number, note: e.item === CORRECTION.key || e.item === 'packaging' || e.manual ? e.note : '', amount: e.amount, currency: e.currency })),
     };
   }, { roles: ['client'] });
 }

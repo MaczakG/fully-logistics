@@ -66,6 +66,7 @@
       { key: 'masterdata', path: 'torzsadatok/ugyfelek', label: 'Ügyfelek' },
       { key: 'masterdata', path: 'torzsadatok/cikkek', label: 'Cikkek' },
       { key: 'masterdata', path: 'torzsadatok/helyek', label: 'Helyek' },
+      { key: 'masterdata', path: 'torzsadatok/helytipusok', label: 'Helytípusok' },
       { key: 'masterdata', path: 'torzsadatok/csomagoloanyagok', label: 'Csomagolóanyagok' },
     ] },
     { title: 'Beállítások', items: [

@@ -14,7 +14,29 @@ import { conflict, HttpError, notFound } from './http.js';
 import { integrationLog } from './audit.js';
 import * as billingo from '../integrations/invoicing/billingo.js';
 
-export const feeItem = (key) => (key === CORRECTION.key ? CORRECTION : FEE_ITEMS.find((f) => f.key === key));
+// A storage fee of a location type (Helytípusok): 'storage_type:<id>', priced like the others.
+export const TYPE_PREFIX = 'storage_type:';
+const typeItem = (key, type) => ({ key, label: `Tárolás, ${type ? type.name : 'helytípus'}`, unit: 'hely/nap', step: 'Éjjeli pillanatkép', type: true });
+export const feeItem = (key, types) => {
+  if (key === CORRECTION.key) return CORRECTION;
+  if (String(key).startsWith(TYPE_PREFIX)) return typeItem(key, types && types.get(Number(key.slice(TYPE_PREFIX.length))));
+  return FEE_ITEMS.find((f) => f.key === key);
+};
+export async function locationTypes(db) {
+  return new Map((await all(db, 'SELECT * FROM location_types ORDER BY kind, name')).map((t) => [t.id, t]));
+}
+// The fee items of the price table: the specification's, the location types' after the storage ones.
+export async function feeItemsWithTypes(db) {
+  const types = [...(await locationTypes(db)).values()];
+  const out = [];
+  for (const f of FEE_ITEMS) {
+    out.push(f);
+    if (f.key === 'storage_pickface') {
+      for (const t of types) out.push({ ...typeItem(`${TYPE_PREFIX}${t.id}`, t), note: `Helytípus: ${t.code}${t.size ? `, ${t.size}` : ''}${t.active ? '' : ' (inaktív)'}.`, kind: t.kind });
+    }
+  }
+  return out;
+}
 
 // Rounds to whole forints the way an invoice does (half away from zero).
 export function roundHuf(x) {
@@ -76,16 +98,17 @@ const STORAGE_ITEM = { pallet: 'storage_pallet', quarantine: 'storage_pallet', s
 export async function storageSnapshot(env, day = budapestDate()) {
   const db = env.DB;
   if (await first(db, 'SELECT day FROM snapshot_runs WHERE day = ?', day)) return null;
-  const rows = await all(db, `SELECT DISTINCT s.location_id, s.client_id, l.kind FROM stock s JOIN locations l ON l.id = s.location_id
+  const rows = await all(db, `SELECT DISTINCT s.location_id, s.client_id, l.kind, l.type_id FROM stock s JOIN locations l ON l.id = s.location_id
     WHERE s.qty > 0 AND l.kind IN ('pallet', 'shelf', 'pickface', 'quarantine')`);
   const counts = new Map();
   for (const r of rows) {
-    const k = `${r.client_id}|${STORAGE_ITEM[r.kind]}`;
+    // a location with a type is priced by its type, one without by its kind
+    const k = `${r.client_id}|${r.type_id ? `${TYPE_PREFIX}${r.type_id}` : STORAGE_ITEM[r.kind]}`;
     counts.set(k, (counts.get(k) || 0) + 1);
   }
   const ctx = { env, user: null };
   await batch(db, [
-    ...rows.map((r) => stmt(db, 'INSERT OR IGNORE INTO storage_snapshots (day, location_id, client_id, kind) VALUES (?, ?, ?, ?)', day, r.location_id, r.client_id, r.kind)),
+    ...rows.map((r) => stmt(db, 'INSERT OR IGNORE INTO storage_snapshots (day, location_id, client_id, kind, type_id) VALUES (?, ?, ?, ?, ?)', day, r.location_id, r.client_id, r.kind, r.type_id)),
     ...[...counts].map(([k, n]) => {
       const [clientId, item] = k.split('|');
       return entryStmt(ctx, { clientId: Number(clientId), item, qty: n, day, refType: 'snapshot', key: `storage:${day}:${clientId}:${item}` });
@@ -114,10 +137,12 @@ export async function computeStatement(db, clientId, period) {
   const entries = await all(db, `SELECT e.*, u.name AS created_by_name FROM billing_entries e LEFT JOIN users u ON u.id = e.created_by
     WHERE e.client_id = ? AND e.day >= ? AND e.day <= ? ORDER BY e.day, e.id`, clientId, from, to);
   const prices = await pricesOf(db, clientId);
+  const types = await locationTypes(db);
   const groups = new Map();
   const missing = new Set();
   for (const e of entries) {
-    const f = feeItem(e.item) || { label: e.item, unit: '' };
+    const f = feeItem(e.item, types) || { label: e.item, unit: '' };
+    e.label = f.label;
     let price = null;
     let currency = 'HUF';
     if (e.unit_price != null) price = e.unit_price;
@@ -130,7 +155,8 @@ export async function computeStatement(db, clientId, period) {
     e.amount = price == null ? null : round2(e.qty * price);
     const name = e.item === 'packaging' ? `${f.label}: ${e.note}` : e.item === CORRECTION.key ? `${f.label}: ${e.note}` : f.label;
     const key = e.item === CORRECTION.key ? `c${e.id}` : `${e.item}|${name}|${price}|${currency}`;
-    const g = groups.get(key) || { item: e.item, name, unit: f.unit, qty: 0, price, currency: e.currency, amount: 0, order: FEE_ITEMS.findIndex((x) => x.key === e.item) };
+    const order = f.type ? FEE_ITEMS.findIndex((x) => x.key === 'storage_pickface') + 0.5 : FEE_ITEMS.findIndex((x) => x.key === e.item);
+    const g = groups.get(key) || { item: e.item, name, unit: f.unit, qty: 0, price, currency: e.currency, amount: 0, order };
     g.qty = round2(g.qty + e.qty);
     if (price != null) g.amount = round2(g.amount + e.qty * price);
     groups.set(key, g);

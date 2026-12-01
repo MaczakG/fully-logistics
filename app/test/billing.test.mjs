@@ -150,3 +150,34 @@ test('the client portal sees its own month item by item; nobody else\'s', async 
   assert.equal((await portal.get('/api/billing/101/2026-10')).status, 403);
   assert.equal((await admin.get('/api/costs')).status, 403);
 });
+
+test('location types: priced per type; a location without a type keeps the price of its kind', async () => {
+  const polcM = ok(await lead.post('/api/location-types', { code: 'polc-m', name: 'Polc M', kind: 'shelf', size: '60x40x40' }));
+  const kisS = ok(await lead.post('/api/location-types', { code: 'KIS-S', name: 'Kispolc S', kind: 'pickface' }));
+  assert.equal(polcM.code, 'POLC-M');
+  assert.equal((await lead.post('/api/location-types', { code: 'POLC-M', name: 'Más', kind: 'shelf' })).status, 409);
+  // put the type on the client's pick faces (A-01-...) holding its goods; a shelf type does not fit a pick face
+  const faces = await srv.query("SELECT DISTINCT l.id FROM locations l JOIN stock s ON s.location_id = l.id WHERE l.kind = 'pickface' AND s.client_id = 101 AND s.qty > 0");
+  assert.ok(faces.length >= 1);
+  assert.equal((await lead.patch(`/api/locations/${faces[0].id}`, { type_id: polcM.id })).status, 400, 'a shelf type on a pick face');
+  ok(await lead.patch(`/api/locations/${faces[0].id}`, { type_id: kisS.id }));
+  assert.equal(ok(await lead.get(`/api/locations?type_id=${kisS.id}`)).items[0].type_name, 'Kispolc S');
+  assert.equal((await lead.del(`/api/location-types/${kisS.id}`)).status, 409, 'in use');
+
+  // the price table lists the types after the storage items; a price per type
+  const table = ok(await lead.get('/api/clients/101/prices')).items;
+  const keys = table.map((i) => i.key);
+  assert.ok(keys.indexOf(`storage_type:${kisS.id}`) === keys.indexOf('storage_pickface') + 1 || keys.indexOf(`storage_type:${polcM.id}`) === keys.indexOf('storage_pickface') + 1);
+  ok(await price(`storage_type:${kisS.id}`, 70, '2026-11-01')); // October is closed
+  assert.equal((await price('storage_type:99999', 70, '2026-01-01')).status, 400);
+
+  const r = (await srv.call('billing.storageSnapshot', ['2026-12-02'])).result;
+  assert.ok(r.entries > 0);
+  const rows = await srv.query("SELECT item, qty FROM billing_entries WHERE client_id = 101 AND day = '2026-12-02' ORDER BY item");
+  assert.equal(rows.find((x) => x.item === `storage_type:${kisS.id}`).qty, 1, 'the typed pick face by its type');
+  assert.equal(rows.find((x) => x.item === 'storage_pickface').qty, faces.length - 1, 'the others by their kind');
+  const m = ok(await lead.get('/api/billing/101/2026-12'));
+  const line = m.lines.find((l) => l.item === `storage_type:${kisS.id}`);
+  assert.deepEqual([line.name, line.price, line.amount], ['Tárolás, Kispolc S', 70, 70]);
+  assert.equal(m.entries.find((e) => e.item === `storage_type:${kisS.id}`).label, 'Tárolás, Kispolc S');
+});

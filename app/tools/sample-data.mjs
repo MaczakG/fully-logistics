@@ -122,9 +122,14 @@ for (const c of ['CSOMAGOLO-1', 'CSOMAGOLO-2']) await one(c, 'packing', { zone: 
 for (const [code, carrier] of [['KIADO-GLS', 'gls'], ['KIADO-FOXPOST', 'foxpost'], ['KIADO-MPL', 'mpl'], ['KIADO-DPD', 'dpd']]) await one(code, 'dispatch', { zone: 'K', carrier });
 const material = [];
 for (let i = 1; i <= 5; i++) material.push(await one(`ANYAG-0${i}`, 'packaging', { zone: 'C' }));
-await admin.post('/api/locations/bulk', { prefix: 'P', rack_from: 1, rack_to: 3, level_from: 1, level_to: 3, kind: 'pallet', zone: 'P', seq_start: 100 });
-await admin.post('/api/locations/bulk', { prefix: 'B', rack_from: 1, rack_to: 2, level_from: 1, level_to: 4, kind: 'shelf', zone: 'B', seq_start: 200 });
-await admin.post('/api/locations/bulk', { prefix: 'A', rack_from: 1, rack_to: 3, level_from: 1, level_to: 6, kind: 'pickface', zone: 'A', seq_start: 300 });
+// location types: storage is priced per type (Díjtábla)
+const types = {};
+for (const t of [{ code: 'EUR', name: 'EUR raklaphely', kind: 'pallet', size: '120x80x180' }, { code: 'POLC-M', name: 'Polc M', kind: 'shelf', size: '60x40x40' },
+  { code: 'POLC-L', name: 'Polc L', kind: 'shelf', size: '120x60x60' }, { code: 'KIS-S', name: 'Kispolc S', kind: 'pickface', size: '30x40x30' }]) types[t.code] = (await admin.post('/api/location-types', t)).id;
+await admin.post('/api/locations/bulk', { prefix: 'P', rack_from: 1, rack_to: 3, level_from: 1, level_to: 3, kind: 'pallet', zone: 'P', seq_start: 100, type_id: types.EUR });
+await admin.post('/api/locations/bulk', { prefix: 'B', rack_from: 1, rack_to: 1, level_from: 1, level_to: 4, kind: 'shelf', zone: 'B', seq_start: 200, type_id: types['POLC-M'] });
+await admin.post('/api/locations/bulk', { prefix: 'B', rack_from: 2, rack_to: 2, level_from: 1, level_to: 4, kind: 'shelf', zone: 'B', seq_start: 204, type_id: types['POLC-L'] });
+await admin.post('/api/locations/bulk', { prefix: 'A', rack_from: 1, rack_to: 3, level_from: 1, level_to: 6, kind: 'pickface', zone: 'A', seq_start: 300, type_id: types['KIS-S'] });
 for (let i = 1; i <= 20; i++) await one(`T-${String(i).padStart(3, '0')}`, 'tote', { zone: 'T' });
 
 step('Csomagolóanyagok');
@@ -142,8 +147,10 @@ step('Díjtábla, számlázás');
 // the price table of the specification (12.), the same for the three sample clients from 1 January
 const PRICES = { storage_pallet: 150, storage_shelf: 90, storage_pickface: 45, inbound_pallet: 1800, inbound_box: 350, inbound_piece: 30, order_base: 690,
   extra_piece: 80, return_package: 450, return_line: 120, return_decision: 900, inventory: 400, custom_work: 6500, minimum_monthly: 60000 };
+const TYPE_PRICES = { EUR: 160, 'POLC-M': 80, 'POLC-L': 120, 'KIS-S': 40 };
 for (const id of Object.values(clientId)) {
   for (const [item, price] of Object.entries(PRICES)) await admin.post(`/api/clients/${id}/prices`, { item, price, currency: 'HUF', valid_from: `${new Date().getFullYear()}-01-01` });
+  for (const [code, price] of Object.entries(TYPE_PRICES)) await admin.post(`/api/clients/${id}/prices`, { item: `storage_type:${types[code]}`, price, currency: 'HUF', valid_from: `${new Date().getFullYear()}-01-01` });
 }
 await admin.put('/api/billing-settings', { vat_pct: 27, due_days: 8, courier_costs: { gls: 1150, dpd: 1250, foxpost: 890, mpl: 1100 } });
 

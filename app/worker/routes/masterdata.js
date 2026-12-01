@@ -124,8 +124,25 @@ const LOCATION = {
   product_id: { type: 'id', nullable: true },
   carrier: { type: 'str', max: 20, default: '' },
   seq: { type: 'int', min: 0, max: 1000000, default: 0 },
+  type_id: { type: 'id', nullable: true },
   active: { type: 'bool', default: true },
 };
+const TYPE_KINDS = ['pallet', 'shelf', 'pickface', 'quarantine'];
+const LOCATION_TYPE = {
+  code: { type: 'str', required: true, max: 20 },
+  name: { type: 'str', required: true, max: 120 },
+  kind: { type: 'enum', values: TYPE_KINDS, required: true },
+  size: { type: 'str', max: 60, default: '' },
+  notes: { type: 'text', max: 500, default: '' },
+  active: { type: 'bool', default: true },
+};
+// A location's type must be of the location's kind.
+async function checkType(db, kind, typeId) {
+  if (!typeId) return;
+  const t = await first(db, 'SELECT * FROM location_types WHERE id = ?', typeId);
+  if (!t) throw badRequest('Ismeretlen helytípus.', { type_id: 'Ismeretlen.' });
+  if (t.kind !== kind) throw badRequest(`A(z) ${t.name} típus ${LOCATION_KINDS[t.kind].toLowerCase()} típus, ez a hely ${LOCATION_KINDS[kind].toLowerCase()}.`, { type_id: 'Más helyfajta.' });
+}
 async function checkDedicated(db, kind, productId) {
   if (!productId) return;
   if (kind !== 'pickface') throw badRequest('Cikkhez csak kispolc rendelhető.', { product_id: 'Csak kispolcnál.' });
@@ -273,6 +290,48 @@ export function register(r) {
   }, { roles: LEADS });
 
   /* ---------------- locations */
+  /* ---------------- location types (Helytípusok): priced per type for storage */
+  r.get('/api/location-types', async (ctx) => {
+    const rows = await all(ctx.env.DB, `SELECT t.*, (SELECT COUNT(*) FROM locations WHERE type_id = t.id) AS locations,
+        (SELECT COUNT(*) FROM locations l WHERE l.type_id = t.id AND EXISTS (SELECT 1 FROM stock s WHERE s.location_id = l.id AND s.qty > 0)) AS occupied
+      FROM location_types t ORDER BY t.active DESC, t.kind, t.name`);
+    return { items: rows.map((t) => bools(t, ['active'])) };
+  });
+  r.post('/api/location-types', async (ctx) => {
+    const db = ctx.env.DB;
+    const d = validate(await ctx.body(), LOCATION_TYPE);
+    d.code = d.code.toUpperCase();
+    if (await first(db, 'SELECT id FROM location_types WHERE code = ?', d.code)) throw conflict('Ez a típuskód már foglalt.', { code: 'Foglalt kód.' });
+    const res = await run(db, 'INSERT INTO location_types (code, name, kind, size, notes, active) VALUES (?, ?, ?, ?, ?, ?)', d.code, d.name, d.kind, d.size, d.notes, d.active ? 1 : 0);
+    await audit(ctx, { module: 'locations', action: 'type_create', entity: 'location_type', entityId: res.meta.last_row_id, summary: `Új helytípus: ${d.name}` });
+    return bools(await first(db, 'SELECT * FROM location_types WHERE id = ?', res.meta.last_row_id), ['active']);
+  }, { roles: LEADS });
+  r.patch('/api/location-types/:id', async (ctx) => {
+    const db = ctx.env.DB;
+    const id = idOf(ctx, 'A helytípus');
+    const t = await first(db, 'SELECT * FROM location_types WHERE id = ?', id);
+    if (!t) throw notFound('A helytípus nem található.');
+    const d = validate(await ctx.body(), LOCATION_TYPE, { partial: true });
+    if (d.code) d.code = d.code.toUpperCase();
+    if (d.code && await first(db, 'SELECT id FROM location_types WHERE code = ? AND id <> ?', d.code, id)) throw conflict('Ez a típuskód már foglalt.', { code: 'Foglalt kód.' });
+    if (d.kind && d.kind !== t.kind && await first(db, 'SELECT id FROM locations WHERE type_id = ? LIMIT 1', id)) throw conflict('A helyfajta nem változtatható, amíg helyek tartoznak a típushoz.', { kind: 'Helyek tartoznak hozzá.' });
+    await update(db, 'location_types', id, d);
+    await audit(ctx, { module: 'locations', action: 'type_edit', entity: 'location_type', entityId: id, summary: `Helytípus módosítva: ${t.name}`, details: d });
+    return bools(await first(db, 'SELECT * FROM location_types WHERE id = ?', id), ['active']);
+  }, { roles: LEADS });
+  r.delete('/api/location-types/:id', async (ctx) => {
+    const db = ctx.env.DB;
+    const id = idOf(ctx, 'A helytípus');
+    const t = await first(db, 'SELECT * FROM location_types WHERE id = ?', id);
+    if (!t) throw notFound('A helytípus nem található.');
+    const used = await first(db, `SELECT (SELECT COUNT(*) FROM locations WHERE type_id = ?) + (SELECT COUNT(*) FROM client_prices WHERE item = ?)
+      + (SELECT COUNT(*) FROM billing_entries WHERE item = ?) AS n`, id, `storage_type:${id}`, `storage_type:${id}`);
+    if (used.n) throw conflict('A típushoz helyek, árak vagy díjtételek tartoznak: állítsd inaktívra.');
+    await run(db, 'DELETE FROM location_types WHERE id = ?', id);
+    await audit(ctx, { module: 'locations', action: 'type_delete', entity: 'location_type', entityId: id, summary: `Helytípus törölve: ${t.name}` });
+    return { ok: true };
+  }, { roles: LEADS });
+
   r.get('/api/locations', async (ctx) => {
     const where = ['1 = 1'];
     const args = [];
@@ -282,10 +341,13 @@ export function register(r) {
     if (kind && LOCATION_KINDS[kind]) { where.push('l.kind = ?'); args.push(kind); }
     const active = ctx.query.get('active');
     if (active === '1' || active === '0') { where.push('l.active = ?'); args.push(Number(active)); }
-    const rows = await all(ctx.env.DB, `SELECT l.*, p.sku AS product_sku, p.name AS product_name,
+    const type = Number(ctx.query.get('type_id'));
+    if (type > 0) { where.push('l.type_id = ?'); args.push(type); }
+    const rows = await all(ctx.env.DB, `SELECT l.*, p.sku AS product_sku, p.name AS product_name, t.name AS type_name, t.code AS type_code,
         (SELECT COALESCE(SUM(qty), 0) FROM stock WHERE location_id = l.id) AS pieces,
         (SELECT COUNT(DISTINCT product_id) FROM stock WHERE location_id = l.id AND qty > 0) AS products
-      FROM locations l LEFT JOIN products p ON p.id = l.product_id WHERE ${where.join(' AND ')} ORDER BY l.seq, l.code LIMIT 5000`, ...args);
+      FROM locations l LEFT JOIN products p ON p.id = l.product_id LEFT JOIN location_types t ON t.id = l.type_id
+      WHERE ${where.join(' AND ')} ORDER BY l.seq, l.code LIMIT 5000`, ...args);
     return { items: rows.map((l) => ({ ...l, active: !!l.active })) };
   });
   r.post('/api/locations', async (ctx) => {
@@ -293,9 +355,10 @@ export function register(r) {
     const d = validate(await ctx.body(), LOCATION);
     d.code = d.code.toUpperCase();
     await checkDedicated(db, d.kind, d.product_id);
+    await checkType(db, d.kind, d.type_id);
     if (await first(db, 'SELECT id FROM locations WHERE code = ?', d.code)) throw conflict('Ez a helykód már foglalt.', { code: 'Foglalt kód.' });
-    const res = await run(db, 'INSERT INTO locations (code, zone, kind, product_id, carrier, seq, active) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      d.code, d.zone, d.kind, d.product_id, d.carrier, d.seq, d.active ? 1 : 0);
+    const res = await run(db, 'INSERT INTO locations (code, zone, kind, product_id, carrier, seq, type_id, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      d.code, d.zone, d.kind, d.product_id, d.carrier, d.seq, d.type_id ?? null, d.active ? 1 : 0);
     await audit(ctx, { module: 'locations', action: 'create', entity: 'location', entityId: res.meta.last_row_id, summary: `Új hely: ${d.code}` });
     return first(db, 'SELECT * FROM locations WHERE id = ?', res.meta.last_row_id);
   }, { roles: LEADS });
@@ -311,8 +374,10 @@ export function register(r) {
       kind: { type: 'enum', values: Object.keys(LOCATION_KINDS), required: true },
       zone: { type: 'str', max: 20, default: '' },
       seq_start: { type: 'int', min: 0, max: 1000000, default: 0 },
+      type_id: { type: 'id', nullable: true },
       preview: { type: 'bool', default: false },
     });
+    await checkType(db, d.kind, d.type_id);
     if (d.rack_to < d.rack_from || d.level_to < d.level_from) throw badRequest('A tartomány vége nem lehet kisebb az elejénél.');
     const codes = [];
     for (let rk = d.rack_from; rk <= d.rack_to; rk++) for (let lv = d.level_from; lv <= d.level_to; lv++) codes.push(`${d.prefix.toUpperCase()}-${String(rk).padStart(2, '0')}-${String(lv).padStart(2, '0')}`);
@@ -321,7 +386,7 @@ export function register(r) {
     const fresh = codes.filter((c) => !existing.has(c));
     if (d.preview) return { codes: fresh, skipped: [...existing] };
     let seq = d.seq_start;
-    for (const code of fresh) await run(db, 'INSERT INTO locations (code, zone, kind, seq) VALUES (?, ?, ?, ?)', code, d.zone || d.prefix.toUpperCase(), d.kind, seq++);
+    for (const code of fresh) await run(db, 'INSERT INTO locations (code, zone, kind, seq, type_id) VALUES (?, ?, ?, ?, ?)', code, d.zone || d.prefix.toUpperCase(), d.kind, seq++, d.type_id ?? null);
     await audit(ctx, { module: 'locations', action: 'create', entity: 'location', summary: `${fresh.length} új hely (${d.prefix}-...)` });
     return { created: fresh.length, skipped: [...existing] };
   }, { roles: LEADS });
@@ -333,6 +398,7 @@ export function register(r) {
     const d = validate(await ctx.body(), LOCATION, { partial: true });
     if (d.code) d.code = d.code.toUpperCase();
     await checkDedicated(db, d.kind || l.kind, d.product_id !== undefined ? d.product_id : l.product_id);
+    if (d.type_id !== undefined || d.kind) await checkType(db, d.kind || l.kind, d.type_id !== undefined ? d.type_id : l.type_id);
     if (d.code && await first(db, 'SELECT id FROM locations WHERE code = ? AND id <> ?', d.code, id)) throw conflict('Ez a helykód már foglalt.', { code: 'Foglalt kód.' });
     if (d.kind && d.kind !== l.kind && await first(db, 'SELECT id FROM stock WHERE location_id = ? AND qty > 0 LIMIT 1', id)) throw conflict('Készlettel teli hely típusa nem változtatható.');
     await update(db, 'locations', id, d);

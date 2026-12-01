@@ -71,7 +71,7 @@
     const orderFees = m.lines.filter((l) => l.item === 'order_base').reduce((a, l) => a + (l.amount || 0), 0);
     const entryCols = [
       { key: 'day', label: 'Nap', render: (e) => fmt.date(e.day) },
-      { key: 'item', label: 'Díjtétel', render: (e) => itemLabel(e.item) },
+      { key: 'item', label: 'Díjtétel', render: (e) => e.label || itemLabel(e.item) },
       { key: 'qty', label: 'Mennyiség', align: 'num', render: (e) => qtyText(e.qty) },
       { key: 'price', label: 'Egységár', align: 'num', render: (e) => (e.price == null ? '' : money(e.price, e.currency)) },
       { key: 'amount', label: 'Összeg', align: 'num', render: (e) => money(e.amount, e.currency) },
@@ -236,7 +236,7 @@
       const d = await api.get('/api/costs', { period });
       const entryCols = [
         { key: 'day', label: 'Nap', render: (e) => fmt.date(e.day) },
-        { key: 'item', label: 'Díjtétel', render: (e) => itemLabel(e.item) },
+        { key: 'item', label: 'Díjtétel', render: (e) => e.label || itemLabel(e.item) },
         { key: 'qty', label: 'Mennyiség', align: 'num', render: (e) => qtyText(e.qty) },
         { key: 'ref_number', label: 'Hivatkozás', render: (e) => e.ref_number },
         { key: 'note', label: 'Megjegyzés' },
