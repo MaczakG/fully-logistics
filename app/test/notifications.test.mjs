@@ -125,12 +125,12 @@ test('send now; an event e-mail switched off is not queued', async () => {
   ok(await admin.put('/api/clients/101/notifications', { items: [{ kind: 'receipt_notice', enabled: false }] }));
   await srv.sql('DELETE FROM emails');
   const rc = ok(await op.post('/api/receipts', { client_id: 101, delivery_note: 'SZL-ERT' }));
-  ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1003, unit_type: 'piece', qty: 5, lot: 'X', expiry: '2028-01-31' }));
+  ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1003, unit_type: 'piece', qty: 5, note_qty: 5, lot: 'X', expiry: '2028-01-31' }));
   ok(await op.post(`/api/receipts/${rc.id}/close`, {}));
   assert.deepEqual(await emails("subject LIKE 'Átvételi értesítő%'"), []);
   ok(await admin.put('/api/clients/101/notifications', { items: [{ kind: 'receipt_notice', enabled: true, recipients: 'beszerzes@kutyabarat.example' }] }));
   const rc2 = ok(await op.post('/api/receipts', { client_id: 101, delivery_note: 'SZL-ERT2' }));
-  ok(await op.post(`/api/receipts/${rc2.id}/lines`, { product_id: 1003, unit_type: 'piece', qty: 5, lot: 'Y', expiry: '2028-01-31' }));
+  ok(await op.post(`/api/receipts/${rc2.id}/lines`, { product_id: 1003, unit_type: 'piece', qty: 5, note_qty: 5, lot: 'Y', expiry: '2028-01-31' }));
   ok(await op.post(`/api/receipts/${rc2.id}/close`, {}));
   assert.deepEqual((await emails("subject LIKE 'Átvételi értesítő%'")).map((m) => m.to_address), ['beszerzes@kutyabarat.example']);
 });

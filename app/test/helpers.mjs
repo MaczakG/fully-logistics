@@ -179,13 +179,13 @@ INSERT INTO locations (id, code, zone, kind, carrier, seq) VALUES
  (20, 'B-01-01', 'B', 'shelf', '', 20), (21, 'B-01-02', 'B', 'shelf', '', 21),
  (30, 'A-01-01', 'A', 'pickface', '', 30), (31, 'A-01-02', 'A', 'pickface', '', 31), (32, 'A-01-03', 'A', 'pickface', '', 32), (33, 'A-01-04', 'A', 'pickface', '', 33),
  (40, 'T-001', 'T', 'tote', '', 0), (41, 'T-002', 'T', 'tote', '', 0), (42, 'T-003', 'T', 'tote', '', 0);
-INSERT INTO products (id, client_id, sku, name, storage_mode, weight_g, pallet_qty, pickface_min, pickface_refill) VALUES
- (1001, 101, 'KB-1001', 'Prémium kutyatáp 12 kg', 'pallet', 12100, 48, 4, 12),
- (1002, 101, 'KB-1002', 'Macskaalom 10 l', 'box', 6000, 60, 5, 20),
- (1003, 101, 'KB-1003', 'Rágócsont, 3 db', 'piece', NULL, NULL, 20, 100),
- (1101, 102, 'KG-2001', 'Konyhai robotgép KR-500', 'box', 7500, 24, 2, 6),
- (1102, 102, 'KG-2002', 'Botmixer BM-200', 'piece', 1200, NULL, 5, 30),
- (1103, 102, 'KG-2003', 'Kézzel kötött edényfogó', 'piece', 80, NULL, NULL, NULL);
+INSERT INTO products (id, client_id, sku, name, storage_mode, weight_g, pallet_qty, box_qty, pickface_min, pickface_refill) VALUES
+ (1001, 101, 'KB-1001', 'Prémium kutyatáp 12 kg', 'pallet', 12100, 48, NULL, 4, 12),
+ (1002, 101, 'KB-1002', 'Macskaalom 10 l', 'box', 6000, 60, 6, 5, 20),
+ (1003, 101, 'KB-1003', 'Rágócsont, 3 db', 'piece', NULL, NULL, NULL, 20, 100),
+ (1101, 102, 'KG-2001', 'Konyhai robotgép KR-500', 'box', 7500, 24, 4, 2, 6),
+ (1102, 102, 'KG-2002', 'Botmixer BM-200', 'piece', 1200, NULL, NULL, 5, 30),
+ (1103, 102, 'KG-2003', 'Kézzel kötött edényfogó', 'piece', 80, NULL, NULL, NULL, NULL);
 INSERT INTO barcodes (client_id, product_id, code, type) VALUES
  (101, 1001, '5990000010015', 'EAN-13'), (101, 1002, '5990000010022', 'EAN-13'), (101, 1003, '5990000010039', 'EAN-13'),
  (102, 1101, '5990000020014', 'EAN-13'), (102, 1102, '5990000020021', 'EAN-13'), (102, 1102, '15990000020028', 'ITF-14');

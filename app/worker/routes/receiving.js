@@ -5,17 +5,22 @@
 //   POST /api/receipts                              ÁT1-ÁT2: start; the delivery note / CMR number is required
 //   POST /api/receipts/:id/scan       { code }      ÁT4: the article of this client with this code, or unknown (ÁT5)
 //   POST /api/receipts/:id/codes      { product_id, code, type }   ÁT5: new code for an article (shift lead)
-//   POST /api/receipts/:id/lines      { product_id | pending_text, unit_type, qty, lot, expiry, serial, photo_ids }
+//   POST /api/receipts/:id/lines      { product_id | pending_text, unit_type, qty, note_qty, unit_size, lot, expiry, serial, photo_ids }
+//                                                   ÁT4: qty units, note_qty the delivery note's pieces of the article;
+//                                                   unit_size: the pieces of a full pallet / box when the article has none
 //   DELETE /api/receipts/:id/lines/:lineId          a line recorded by mistake (before closing)
+//   POST /api/receipts/:id/lines/:lineId/broken { no }   ÁT6: the broken unit is this line's no-th one (confirmed)
 //   POST /api/receipts/:id/issues     { line_id, type, qty, description, photo_ids }   ÁT7
 //   POST /api/receipts/:id/close      { warehouse_signature, driver_signature | driver_refused }   ÁT8-ÁT9
 //   POST /api/receipt-lines/:id/resolve { product_id }   a pending line gets its new article (shift lead)
 //   POST /api/photos (multipart: file, entity, entity_id)  a photo (JPEG) for a line, a discrepancy, a return ...
 //   POST /api/stock/:id/quarantine   { code }        the goods are on the assigned quarantine location (Karantén)
 //
-// A line is what was received, in the unit chosen at receiving (pallet, box or piece) and as many
-// of them as typed in; the system counts nothing. Damaged goods are a discrepancy with a quantity in
-// pieces: they get a quarantine location, the operator takes them there and scans it.
+// A line is what was received, in the unit chosen at receiving (pallet, box or piece), as many of
+// them as typed in, with the delivery note's pieces of the article; nothing is filled in in advance.
+// ÁT6 checks every article (lib/receiptcheck.js): full units, one broken unit the operator points
+// out, or a mismatch to be recorded as a discrepancy. Damaged goods are a discrepancy with a quantity
+// in pieces: they get a quarantine location, the operator takes them there and scans it.
 
 import { all, batch, first, nextNumber, run, stmt } from '../lib/db.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
@@ -28,6 +33,7 @@ import { logScan, movementStmt, normCode, openTodo, productByCode, queueEmail, r
 import { addBarcode } from './masterdata.js';
 import { budapestDate, nowIso } from '../lib/time.js';
 import { inboundStmt } from '../lib/billing.js';
+import { articleChecks, closeProblems, unitSize } from '../lib/receiptcheck.js';
 
 const idOf = (v, what) => {
   const n = Number(v);
@@ -56,7 +62,7 @@ async function photosOf(db, entity, ids) {
 async function detail(ctx, id) {
   const db = ctx.env.DB;
   const r = await loadReceipt(ctx, id);
-  const lines = await all(db, `SELECT l.*, p.sku, p.name, p.photo_id AS product_photo_id, u.name AS created_by_name FROM receipt_lines l
+  const lines = await all(db, `SELECT l.*, p.sku, p.name, p.photo_id AS product_photo_id, p.pallet_qty, p.box_qty, u.name AS created_by_name FROM receipt_lines l
     LEFT JOIN products p ON p.id = l.product_id LEFT JOIN users u ON u.id = l.created_by WHERE l.receipt_id = ? ORDER BY l.id`, id);
   const issues = await all(db, `SELECT i.*, p.sku, p.name, l2.code AS quarantine_location, s.status AS quarantine_status FROM receipt_issues i
     LEFT JOIN receipt_lines l ON l.id = i.line_id LEFT JOIN products p ON p.id = l.product_id
@@ -67,6 +73,7 @@ async function detail(ctx, id) {
     ...r, track_lot: !!r.track_lot, track_expiry: !!r.track_expiry, track_serial: !!r.track_serial,
     lines: lines.map((l) => ({ ...l, photos: lp.get(l.id) || [] })),
     issues: issues.map((i) => ({ ...i, photos: ip.get(i.id) || [] })),
+    checks: articleChecks(lines, issues),
   };
 }
 
@@ -162,7 +169,7 @@ export function register(r) {
       return { unknown: true, code: normCode(code) };
     }
     await logScan(ctx, { step: 'ÁT4', code });
-    return { product: { id: p.id, sku: p.sku, name: p.name, photo_id: p.photo_id, storage_mode: p.storage_mode } };
+    return { product: { id: p.id, sku: p.sku, name: p.name, photo_id: p.photo_id, storage_mode: p.storage_mode, pallet_qty: p.pallet_qty, box_qty: p.box_qty } };
   });
 
   /* ---------------- ÁT5: a new code for an article (shift lead only) */
@@ -170,7 +177,7 @@ export function register(r) {
     const db = ctx.env.DB;
     const rc = await loadReceipt(ctx, idOf(ctx.params.id, 'Az átvétel'));
     const d = validate(await ctx.body(), { product_id: { type: 'id', required: true }, code: { type: 'str', required: true, max: 60 }, type: { type: 'str', required: true, max: 10 } });
-    const p = await first(db, 'SELECT id, client_id, sku, name, photo_id, storage_mode FROM products WHERE id = ?', d.product_id);
+    const p = await first(db, 'SELECT id, client_id, sku, name, photo_id, storage_mode, pallet_qty, box_qty FROM products WHERE id = ?', d.product_id);
     if (!p || p.client_id !== rc.client_id) throw badRequest('Ennek az ügyfélnek a cikkét válaszd.', { product_id: 'Másik ügyfél cikke.' });
     await addBarcode(ctx, p, d.code, d.type);
     await logScan(ctx, { step: 'ÁT5', code: d.code, message: `Új kód: ${p.sku}` });
@@ -188,15 +195,25 @@ export function register(r) {
       pending_text: { type: 'str', max: 300, default: '' },
       unit_type: { type: 'enum', values: Object.keys(UNIT_TYPES), required: true },
       qty: { type: 'int', min: 1, max: 1000000, required: true },
+      note_qty: { type: 'int', min: 0, max: 100000000, nullable: true },
+      unit_size: { type: 'int', min: 1, max: 1000000, nullable: true },
       lot: { type: 'str', max: 60, default: '' },
       expiry: { type: 'date', nullable: true },
       serial: { type: 'str', max: 120, default: '' },
     });
     if (!d.unit_type) throw badRequest('Válaszd ki az egységet: Raklap, Doboz vagy Darab.', { unit_type: 'Kötelező.' });
     let status = 'received';
+    let sizeStmt = null;
     if (d.product_id) {
-      const p = await first(db, 'SELECT client_id FROM products WHERE id = ?', d.product_id);
+      const p = await first(db, 'SELECT client_id, pallet_qty, box_qty FROM products WHERE id = ?', d.product_id);
       if (!p || p.client_id !== rc.client_id) throw badRequest('Ennek az ügyfélnek a cikkét válaszd.', { product_id: 'Másik ügyfél cikke.' });
+      if (d.note_qty == null) throw badRequest('Írd be a szállítólevél szerinti darabszámot.', { note_qty: 'Kötelező.' });
+      // ÁT6 needs the pieces of a full unit: asked once, saved to the article
+      if (d.unit_type !== 'piece' && !unitSize(d.unit_type, p)) {
+        const what = d.unit_type === 'pallet' ? 'raklapon' : 'dobozban';
+        if (!d.unit_size) throw badRequest(`A cikknél nincs megadva, hány darab van egy teli ${what}. Írd be, a cikktörzsbe mentjük.`, { unit_size: 'Kötelező.' });
+        sizeStmt = stmt(db, `UPDATE products SET ${d.unit_type === 'pallet' ? 'pallet_qty' : 'box_qty'} = ?, updated_at = ? WHERE id = ?`, d.unit_size, nowIso(), d.product_id);
+      }
       const missing = {};
       if (rc.track_lot && !d.lot) missing.lot = 'Ennél az ügyfélnél kötelező a LOT.';
       if (rc.track_expiry && !d.expiry) missing.expiry = 'Ennél az ügyfélnél kötelező a lejárat.';
@@ -208,9 +225,15 @@ export function register(r) {
       if (!Array.isArray(body.photo_ids) || !body.photo_ids.length) throw badRequest('Fényképezd le a tételt.', { photo_ids: 'Fotó kötelező.' });
       status = 'pending';
     }
-    const res = await run(db, `INSERT INTO receipt_lines (receipt_id, product_id, pending_text, unit_type, qty, lot, expiry, serial, status, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, rc.id, d.product_id || null, d.pending_text, d.unit_type, d.qty, d.lot, d.expiry || '', d.serial, status, ctx.user.id);
+    if (sizeStmt) await batch(db, [sizeStmt]);
+    const res = await run(db, `INSERT INTO receipt_lines (receipt_id, product_id, pending_text, unit_type, qty, note_qty, lot, expiry, serial, status, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, rc.id, d.product_id || null, d.pending_text, d.unit_type, d.qty, d.note_qty ?? null, d.lot, d.expiry || '', d.serial, status, ctx.user.id);
     const lineId = res.meta.last_row_id;
+    // the delivery note's number is the article's: the same on its every line; the lines changed, so
+    // a broken unit chosen before is chosen again
+    if (d.product_id) {
+      await run(db, 'UPDATE receipt_lines SET note_qty = ?, broken_no = NULL, broken_qty = NULL WHERE receipt_id = ? AND product_id = ?', d.note_qty, rc.id, d.product_id);
+    }
     await attach(ctx, 'receipt_line', lineId, Array.isArray(body.photo_ids) ? body.photo_ids : []);
     if (status === 'pending') {
       await openTodo(ctx, {
@@ -235,7 +258,30 @@ export function register(r) {
       stmt(db, "DELETE FROM attachments WHERE entity = 'receipt_line' AND entity_id = ?", line.id),
       stmt(db, "UPDATE todos SET status = 'closed', decision = 'A tételt törölték az átvételből.', decided_at = ? WHERE ref_type = 'receipt_line' AND ref_id = ? AND status = 'open'", nowIso(), line.id),
       stmt(db, 'DELETE FROM receipt_lines WHERE id = ?', line.id),
+      stmt(db, 'UPDATE receipt_lines SET broken_no = NULL, broken_qty = NULL WHERE receipt_id = ? AND product_id = ?', rc.id, line.product_id),
     ]);
+    return detail(ctx, rc.id);
+  });
+
+  /* ---------------- ÁT6: the broken unit, chosen by the operator */
+  r.post('/api/receipts/:id/lines/:lineId/broken', async (ctx) => {
+    const db = ctx.env.DB;
+    const rc = await loadReceipt(ctx, idOf(ctx.params.id, 'Az átvétel'));
+    open(rc);
+    const lineId = idOf(ctx.params.lineId, 'A tétel');
+    const { no } = validate(await ctx.body(), { no: { type: 'int', min: 1, max: 1000000, required: true } });
+    const full = await detail(ctx, rc.id);
+    const line = full.lines.find((l) => l.id === lineId);
+    if (!line) throw notFound('A tétel nem található.');
+    const check = full.checks.find((c) => c.product_id === line.product_id);
+    const cand = check && check.broken && check.broken.candidates.find((x) => x.line_id === lineId);
+    if (!cand) throw conflict('Ennél a tételnél nincs bontott egység a szállítólevél szerint.');
+    if (no > line.qty) throw badRequest(`1 és ${line.qty} között válassz.`, { no: `Legfeljebb ${line.qty}.` });
+    await batch(db, [
+      stmt(db, 'UPDATE receipt_lines SET broken_no = NULL, broken_qty = NULL WHERE receipt_id = ? AND product_id = ?', rc.id, line.product_id),
+      stmt(db, 'UPDATE receipt_lines SET broken_no = ?, broken_qty = ? WHERE id = ?', no, cand.qty, lineId),
+    ]);
+    await logScan(ctx, { step: 'ÁT6', code: line.sku, message: `Bontott egység: ${no}. ${UNIT_TYPES[line.unit_type].toLowerCase()}, ${cand.qty} db` });
     return detail(ctx, rc.id);
   });
 
@@ -294,6 +340,8 @@ export function register(r) {
     const body = await ctx.body();
     const full = await detail(ctx, rc.id);
     if (!full.lines.length) throw conflict('Üres átvétel nem zárható le.');
+    const problems = closeProblems(full.checks);
+    if (problems.length) throw conflict(problems.join(' '));
     const waiting = full.issues.filter((i) => i.quarantine_status === 'to_quarantine');
     if (waiting.length) throw conflict(`A sérült árut előbb vidd a karantén helyre és szkenneld be: ${waiting.map((i) => i.quarantine_location).join(', ')}.`);
     const withProtocol = full.issues.length > 0;

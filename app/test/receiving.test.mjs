@@ -49,15 +49,16 @@ test('a receipt without discrepancies: lines in the chosen unit, putaway items, 
 
   // the unit has no default, LOT and expiry are required at KUTYA
   assert.equal((await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1001, qty: 3, lot: 'L1', expiry: '2027-05-31' })).status, 400);
-  const noLot = await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1001, unit_type: 'pallet', qty: 3 });
+  const noLot = await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1001, unit_type: 'pallet', qty: 3, note_qty: 144 });
   assert.equal(noLot.status, 400);
   assert.ok(noLot.data.error.fields.lot && noLot.data.error.fields.expiry);
   assert.equal((await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1101, unit_type: 'box', qty: 3 })).status, 400, 'another client\'s article');
 
-  // 3 boxes + 5 pieces of the same article: two lines, nothing counted
-  ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1002, unit_type: 'box', qty: 3, lot: 'M1', expiry: '2028-01-31' }));
-  const d = ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1002, unit_type: 'piece', qty: 5, lot: 'M1', expiry: '2028-01-31' }));
-  assert.deepEqual(d.lines.map((l) => [l.unit_type, l.qty, l.pieces]), [['box', 3, null], ['piece', 5, null]]);
+  // 3 boxes + 5 pieces of the same article: two lines, their sum against the delivery note (6 in a box)
+  ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1002, unit_type: 'box', qty: 3, note_qty: 23, lot: 'M1', expiry: '2028-01-31' }));
+  const d = ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1002, unit_type: 'piece', qty: 5, note_qty: 23, lot: 'M1', expiry: '2028-01-31' }));
+  assert.deepEqual(d.lines.map((l) => [l.unit_type, l.qty, l.note_qty]), [['box', 3, 23], ['piece', 5, 23]]);
+  assert.deepEqual(d.checks.map((c) => [c.sku, c.state, c.full_qty]), [['KB-1002', 'ok', 23]]);
 
   const closed = ok(await op.post(`/api/receipts/${rc.id}/close`, {}));
   assert.equal(closed.status, 'closed');
@@ -114,7 +115,7 @@ test('pending item: photo required, a to-do, resolved by the shift lead after cl
 
 test('ÁT7-ÁT9: damaged goods to quarantine, protocol with signatures, the notice with the PDF', async () => {
   const rc = ok(await op.post('/api/receipts', { client_id: 101, delivery_note: 'CMR-2001', carrier_name: 'Gyors Fuvar Bt.', plate: 'XYZ-987' }));
-  let d = ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1001, unit_type: 'pallet', qty: 2, lot: 'L7', expiry: '2027-08-31' }));
+  let d = ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1001, unit_type: 'pallet', qty: 2, note_qty: 96, lot: 'L7', expiry: '2027-08-31' }));
   const line = d.lines[0];
 
   assert.equal((await op.post(`/api/receipts/${rc.id}/issues`, { line_id: line.id, type: 'damaged', qty: 3, description: 'Szakadt zsák' })).status, 400, 'photo required');
@@ -160,7 +161,7 @@ test('ÁT7-ÁT9: damaged goods to quarantine, protocol with signatures, the noti
 
 test('driver signs: both signatures on the protocol', async () => {
   const rc = ok(await op.post('/api/receipts', { client_id: 102, delivery_note: 'CMR-3001' }));
-  const d = ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1102, unit_type: 'piece', qty: 10 }));
+  const d = ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1102, unit_type: 'piece', qty: 10, note_qty: 10 }));
   ok(await op.post(`/api/receipts/${rc.id}/issues`, { line_id: d.lines[0].id, type: 'surplus', qty: 2 }));
   const closed = ok(await op.post(`/api/receipts/${rc.id}/close`, { warehouse_signature: SIG, driver_signature: SIG }));
   assert.equal(closed.protocol_status, 'signed');
@@ -170,7 +171,63 @@ test('driver signs: both signatures on the protocol', async () => {
 
 test('a line recorded by mistake can be deleted before closing', async () => {
   const rc = ok(await op.post('/api/receipts', { client_id: 102, delivery_note: 'CMR-4001' }));
-  const d = ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1102, unit_type: 'piece', qty: 10 }));
+  const d = ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1102, unit_type: 'piece', qty: 10, note_qty: 10 }));
   assert.equal(ok(await op.del(`/api/receipts/${rc.id}/lines/${d.lines[0].id}`)).lines.length, 0);
   assert.equal((await op.post(`/api/receipts/${rc.id}/close`, {})).status, 409, 'empty');
+});
+
+test('ÁT6: the delivery note against the units: all full, one broken unit to point out, a mismatch to record', async () => {
+  const check = (d, productId) => d.checks.find((c) => c.product_id === productId);
+  const rc = ok(await op.post('/api/receipts', { client_id: 102, delivery_note: 'SZL-AT6' }));
+  // the delivery note's pieces are required
+  const noNote = await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1101, unit_type: 'box', qty: 3 });
+  assert.equal(noNote.status, 400);
+  assert.ok(noNote.data.error.fields.note_qty);
+  // KG-2001, 4 in a full box: 3 boxes, 12 on the note: every box full
+  let d = ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1101, unit_type: 'box', qty: 3, note_qty: 12 }));
+  assert.deepEqual([check(d, 1101).state, check(d, 1101).full_qty], ['ok', 12]);
+
+  // KG-2002 has no box quantity: asked once and saved to the article
+  const noSize = await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1102, unit_type: 'box', qty: 2, note_qty: 19 });
+  assert.equal(noSize.status, 400);
+  assert.ok(noSize.data.error.fields.unit_size);
+  d = ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1102, unit_type: 'box', qty: 2, note_qty: 19, unit_size: 10 }));
+  assert.equal((await srv.query('SELECT box_qty FROM products WHERE id = 1102'))[0].box_qty, 10);
+  let c = check(d, 1102);
+  assert.deepEqual([c.state, c.full_qty, c.broken.qty], ['broken', 20, 9], '20 - 10 < 19 < 20: one box of 19 - 1 x 10 = 9');
+  const line = d.lines.find((l) => l.product_id === 1102);
+
+  // KG-2003 in pieces: 5 counted, 6 on the note: a mismatch
+  d = ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1103, unit_type: 'piece', qty: 5, note_qty: 6 }));
+  assert.equal(check(d, 1103).state, 'mismatch');
+
+  // closing waits for the broken box and for the discrepancy
+  let blocked = await op.post(`/api/receipts/${rc.id}/close`, {});
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.data.error.message, /KG-2002: válaszd ki a bontott egységet \(9 db\)/);
+  assert.match(blocked.data.error.message, /KG-2003: a szállítólevél szerint 6 db, a beírt egységekből 5 db/);
+  assert.equal((await op.post(`/api/receipts/${rc.id}/lines/${line.id}/broken`, { no: 3 })).status, 400, 'there are 2 boxes');
+  d = ok(await op.post(`/api/receipts/${rc.id}/lines/${line.id}/broken`, { no: 2 }));
+  c = check(d, 1102);
+  assert.deepEqual([c.state, c.broken.no, c.broken.qty], ['broken_confirmed', 2, 9]);
+  const l3 = d.lines.find((l) => l.product_id === 1103);
+  assert.equal((await op.post(`/api/receipts/${rc.id}/lines/${l3.id}/broken`, { no: 1 })).status, 409, 'a mismatch has no broken unit');
+  ok(await op.post(`/api/receipts/${rc.id}/issues`, { line_id: l3.id, type: 'shortage', qty: 1, description: 'Eggyel kevesebb jött, mint a szállítólevélen.' }));
+  blocked = await op.post(`/api/receipts/${rc.id}/close`, {});
+  assert.equal(blocked.status, 400, 'now only the protocol signatures are missing');
+  const closed = ok(await op.post(`/api/receipts/${rc.id}/close`, { warehouse_signature: SIG, driver_refused: true }));
+  assert.ok(closed.protocol_number);
+
+  // more than the units can hold is a mismatch too
+  const rc2 = ok(await op.post('/api/receipts', { client_id: 102, delivery_note: 'SZL-AT6-2' }));
+  d = ok(await op.post(`/api/receipts/${rc2.id}/lines`, { product_id: 1101, unit_type: 'box', qty: 2, note_qty: 11 }));
+  assert.equal(check(d, 1101).state, 'mismatch', '2 boxes of 4 cannot hold 11');
+  // 3 boxes, 10 on the note: the 3rd box has 2; another line of the article and it is chosen again
+  ok(await op.del(`/api/receipts/${rc2.id}/lines/${d.lines[0].id}`));
+  d = ok(await op.post(`/api/receipts/${rc2.id}/lines`, { product_id: 1101, unit_type: 'box', qty: 3, note_qty: 10 }));
+  d = ok(await op.post(`/api/receipts/${rc2.id}/lines/${d.lines[0].id}/broken`, { no: 3 }));
+  assert.equal(check(d, 1101).state, 'broken_confirmed');
+  d = ok(await op.post(`/api/receipts/${rc2.id}/lines`, { product_id: 1101, unit_type: 'piece', qty: 2, note_qty: 12 }));
+  assert.deepEqual(d.lines.map((l) => l.note_qty), [12, 12], 'the delivery note number is the article\'s');
+  assert.deepEqual([check(d, 1101).state, check(d, 1101).full_qty, check(d, 1101).broken.qty], ['broken', 14, 2], 'the lines changed: chosen again');
 });

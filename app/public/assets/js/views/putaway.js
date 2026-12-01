@@ -1,8 +1,9 @@
 /* Betárolás (docs/specifikacio.md 2., BT1-BT9).
    Kézi eszköz (#/kezi/betarolas/...): the list (labelled units on the putaway zone, items to label
    or store, the 24-hour deadline first), "Mérd le a terméket" when the article has no weight, then
-   by the unit chosen at receiving: pallet or box → BT2 label (pieces typed in, more articles may
-   share a unit), BT3 scan the label, BT4 scan the suggested location; piece → BT5/BT7 the article
+   by the unit chosen at receiving: pallet or box → BT2 a label for every unit at once (the pieces
+   of a full one from the article, the broken one from receiving, Bontott for another; a mixed unit
+   one by one), BT3 scan the label, BT4 scan the suggested location; piece → BT5/BT7 the article
    (EAN or search) or BT6 its own pick face with a location label, BT8 scan the pick face.
    Asztali nézet (#/betarolas): one list for the shift lead (labelled units and items still to label
    or store, the deadline first), with a column showing which are labelled. */
@@ -23,7 +24,28 @@
   };
   const tracking = (x) => [x.lot && `LOT ${x.lot}`, x.expiry && `lejárat ${fmt.date(x.expiry)}`, x.serial && `s/n ${x.serial}`].filter(Boolean).join(' · ');
   const contentsText = (u) => u.contents.map((c) => `${c.sku} ${fmt.int(c.qty)} db`).join(', ');
-  const unitLabels = (u) => [{ code: u.code, title: u.client_name, lines: u.contents.map((c) => `${c.sku} ${c.name}: ${fmt.int(c.qty)} db${c.lot ? `, LOT ${c.lot}` : ''}`) }];
+  const piecesOf = (u) => u.contents.reduce((a, c) => a + c.qty, 0);
+  // a unit's label: its code, the client, BONTOTT with its count when broken, the contents, 3/20
+  const unitLabels = (u) => [{
+    code: u.code, title: u.client_name, flag: u.broken ? `BONTOTT - ${fmt.int(piecesOf(u))} db` : '',
+    lines: [...u.contents.map((c) => `${c.sku} ${c.name}: ${fmt.int(c.qty)} db${c.lot ? `, LOT ${c.lot}` : ''}`),
+      ...(u.seq && u.of_units ? [`${u.seq}/${u.of_units} ${u.type === 'pallet' ? 'raklap' : 'doboz'}`] : [])],
+  }];
+  const howMany = (type) => (type === 'pallet' ? 'Hány darab van ezen a raklapon?' : 'Hány darab van ebben a dobozban?');
+  // Bontott: the real count of a pallet or box, asked in a small dialog. -> the number or null
+  const askPieces = async (type, value) => {
+    const dlg = ui.dialog({
+      title: 'Bontott', size: 'narrow', submitLabel: 'Rendben',
+      body: ui.field({ name: 'qty', label: `${howMany(type)} (db)`, type: 'number', int: true, min: 1, required: true, value: value ?? '', attrs: 'inputmode="numeric"' }),
+      onSubmit: (form) => {
+        const qty = ui.formValues(form).qty;
+        if (!(qty > 0)) throw Object.assign(new Error('Írd be a darabszámot.'), { fields: { qty: 'Legalább 1.' } });
+        return qty;
+      },
+    });
+    const r = await dlg.done;
+    return typeof r === 'number' ? r : null;
+  };
 
   // Every pallet or box of an item as a row, labelled or not: #, label, pieces, state, location,
   // stored when and by whom. Shown on the BT sheet (Rendeléstörténet) and under the BT2 form.
@@ -37,7 +59,7 @@
       { key: 'n', label: '#', align: 'num' },
       { key: 'code', label: 'Egységcímke', render: (r) => (r.code ? html`<span class="mono">${r.code}</span>` : '') },
       { key: 'qty', label: 'Darab', align: 'num', render: (r) => (r.qty == null ? '' : fmt.int(r.qty)) },
-      { key: 'state', label: 'Állapot', render: (r) => html`<span class="chip" data-tone="${STATE[r.state][1]}">${STATE[r.state][0]}</span>` },
+      { key: 'state', label: 'Állapot', render: (r) => html`<span class="chip" data-tone="${STATE[r.state][1]}">${STATE[r.state][0]}</span>${r.broken ? html` <span class="chip" data-tone="warn">Bontott</span>` : ''}` },
       { key: 'location', label: 'Hely', render: (r) => (r.state === 'pending' ? '' : html`<span class="mono">${r.state === 'stored' ? r.location || r.stored_to : r.location}</span>`) },
       ...(compact ? [] : [
         { key: 'stored_at', label: 'Betárolva', render: (r) => (r.stored_at ? fmt.dateTime(r.stored_at) : '') },
@@ -85,13 +107,15 @@
   function hhUnit(root, unit) {
     const s = unit.suggestion;
     root.innerHTML = String(FL.hh.step({
-      code: 'BT4', title: `Egység ${unit.code}`, sub: `${unit.client_name} · ${unit.type === 'pallet' ? 'raklap' : 'doboz'}`,
-      body: html`<div class="hh-card">${unit.contents.map((c) => html`<div class="hh-row"><span>${c.sku} ${c.name}</span><b>${fmt.int(c.qty)} db</b></div>
+      code: 'BT4', title: `Egység ${unit.code}`, sub: `${unit.client_name} · ${unit.type === 'pallet' ? 'raklap' : 'doboz'}${unit.seq && unit.of_units ? ` · ${unit.seq}/${unit.of_units}` : ''}`,
+      body: html`<div class="hh-card">${unit.broken ? html`<span class="chip" data-tone="warn">BONTOTT - ${fmt.int(piecesOf(unit))} db</span>` : ''}
+          ${unit.contents.map((c) => html`<div class="hh-row"><span>${c.sku} ${c.name}</span><b>${fmt.int(c.qty)} db</b></div>
           ${tracking(c) ? html`<small class="muted">${tracking(c)}</small>` : ''}`)}</div>
         <div class="hh-card hh-card--target">${s ? html`<span class="muted">Javasolt hely</span><p class="hh-big">${s.code}</p><small class="muted">${s.reason}</small>`
           : html`<p><b>Nincs szabad hely a javaslathoz.</b> Válassz helyet, és szkenneld be.</p>`}</div>
         ${FL.hh.scan({ id: 'bt-loc', label: 'Hely', placeholder: 'Hely szkennelése' })}${FL.hh.msgBox()}
         <div class="hh-actions"><button class="btn" type="button" data-action="print">${FL.icon('printer')}Címke újranyomtatása</button>
+          ${unit.contents.length === 1 ? html`<button class="btn" type="button" data-action="broken">Bontott</button>` : ''}
           <a class="btn" href="${HH}">Vissza a listához</a></div>`,
     }));
     FL.hh.bindScan(root, 'bt-loc', async (code) => {
@@ -100,7 +124,21 @@
       ui.toast(`${r.unit} betárolva: ${r.location}. A készlet elérhető.`, 'ok');
       FL.go(HH);
     });
-    ui.bind(root, { print: () => ui.printLabels(unitLabels(unit)) });
+    ui.bind(root, {
+      print: () => ui.printLabels(unitLabels(unit)),
+      // fewer pieces in it than on the label: the count corrected, BONTOTT, a new label
+      broken: async (el) => {
+        const qty = await askPieces(unit.type, piecesOf(unit));
+        if (!qty) return;
+        await ui.run(el, async () => {
+          await api.post(`/api/units/${unit.id}/broken`, { qty });
+          const fresh = await api.post('/api/units/scan', { code: unit.code });
+          ui.printLabels(unitLabels(fresh));
+          ui.toast(`${unit.code}: bontott, ${fmt.int(qty)} db. Az új címkét ragaszd a régire.`, 'ok');
+          hhUnit(root, fresh);
+        });
+      },
+    });
   }
 
   /* ---------------------------------------------------------------- an item */
@@ -138,20 +176,85 @@
     return null;
   }
 
-  // BT2: one unit (pallet or box): the pieces in it typed in, more articles may share it.
+  // BT2: a label for every pallet or box of the item still to label, printed at once: the pieces of
+  // a full one from the article (asked once when it has none, saved to it), the broken one found at
+  // receiving with its count; Bontott marks another one. A mixed unit is made one by one (hhMixed).
   function hhLabel(root, it, head) {
+    const rows = it.plan.units.map((u) => ({ ...u }));
+    const size = it.plan.size;
+    const name = unitLabel(it.unit_type);
+    const draw = () => {
+      const columns = [
+        { key: 'no', label: '#', align: 'num', render: (r) => `${r.no}.` },
+        { key: 'qty', label: 'Darab', align: 'num', render: (r) => (r.qty ? fmt.int(r.qty) : 'teli') },
+        { key: 'broken', label: '', render: (r) => (r.broken ? html`<span class="chip" data-tone="warn">Bontott</span>` : '') },
+        { key: 'act', label: '', cls: 'w-actions', render: (r) => html`<button class="btn btn--sm" type="button" data-action="broken" data-no="${r.no}">${r.broken ? 'Javítás' : 'Bontott'}</button>` },
+      ];
+      root.innerHTML = String(FL.hh.step({
+        code: 'BT2', title: `Címkék: ${fmt.int(rows.length)} ${name}`,
+        sub: `Minden ${name}hoz egy címke, egyben nyomtatva. Ragaszd fel mindegyiket a saját ${name}ára.`,
+        body: html`${head}
+          ${size ? '' : html`<form class="hh-step" data-size novalidate>${ui.field({ name: 'unit_size', label: `${howMany(it.unit_type)} (teli, db)`, type: 'number', int: true, min: 1, required: true,
+    hint: 'A cikknél nincs megadva; a cikktörzsbe mentjük.', attrs: 'inputmode="numeric"' })}</form>`}
+          ${ui.table({ caption: 'Címkék', rows, columns, cls: 'unit-table' })}
+          <div class="hh-actions"><a class="btn" href="${HH}">Vissza</a>
+            <button class="btn btn--primary" type="button" data-action="print">${FL.icon('printer')}Címkék nyomtatása (${fmt.int(rows.length)})</button></div>
+          ${it.others.length ? html`<button class="btn hh-wide" type="button" data-action="mixed">${FL.icon('plus')}Vegyes egység: több cikk egy egységben</button>` : ''}
+          ${it.units.length ? FL.putawayUnits(it, it.units, { compact: true }) : ''}`,
+      }));
+      const sf = root.querySelector('[data-size]');
+      if (sf) sf.unit_size.focus();
+    };
+    ui.bind(root, {
+      broken: async (el) => {
+        const r = rows.find((x) => x.no === Number(el.dataset.no));
+        const qty = await askPieces(it.unit_type, r.broken ? r.qty : '');
+        if (!qty) return;
+        r.qty = qty;
+        r.broken = !size || qty < size;
+        if (!r.broken) r.qty = size;
+        draw();
+      },
+      print: (el) => ui.run(el, async () => {
+        const sf = root.querySelector('[data-size]');
+        const unitSize = sf ? Number(sf.unit_size.value) || null : null;
+        if (sf && !unitSize) { sf.unit_size.focus(); throw new Error(howMany(it.unit_type)); }
+        const r = await api.post(`/api/putaway/${it.id}/labels`, { unit_size: unitSize, units: rows.map((x) => ({ no: x.no, qty: x.broken ? x.qty : null, broken: x.broken })) });
+        ui.printLabels(r.units.flatMap(unitLabels));
+        hhPrinted(root, r.units);
+      }),
+      mixed: () => hhMixed(root, it, head),
+    });
+    draw();
+    return null;
+  }
+
+  // BT3: the labels are printed: stick each on its unit, then scan one to put it away.
+  function hhPrinted(root, units) {
+    root.innerHTML = String(FL.hh.step({
+      code: 'BT3', title: `${fmt.int(units.length)} címke kinyomtatva`, sub: 'Ragaszd fel mindegyiket a saját egységére, aztán szkenneld be, amelyiket viszed.',
+      body: html`${FL.hh.scan({ id: 'bt-stick', label: 'Egységcímke', placeholder: 'Egységcímke szkennelése' })}${FL.hh.msgBox()}
+        <div class="hh-list">${units.map((u) => html`<div class="hh-item hh-item--static">${FL.icon('cube')}<span><b>${u.code}</b>
+          <small>${u.seq && u.of_units ? `${u.seq}/${u.of_units} · ` : ''}${fmt.int(piecesOf(u))} db</small></span>${u.broken ? html`<span class="chip" data-tone="warn">Bontott</span>` : ''}</div>`)}</div>
+        <div class="hh-actions"><button class="btn" type="button" data-action="print">${FL.icon('printer')}Újranyomtatás</button><a class="btn" href="${HH}">Vissza a listához</a></div>`,
+    }));
+    FL.hh.bindScan(root, 'bt-stick', async (code) => hhUnit(root, await api.post('/api/units/scan', { code })));
+    ui.bind(root, { print: () => ui.printLabels(units.flatMap(unitLabels)) });
+  }
+
+  // BT2, mixed: one unit holding more articles of the same client (the pieces typed in).
+  function hhMixed(root, it, head) {
     const extra = [];
     const draw = () => {
       root.innerHTML = String(FL.hh.step({
-        code: 'BT2', title: `Egységcímke: ${unitLabel(it.unit_type)}`, sub: `Egy címke = egy ${unitLabel(it.unit_type)}. Még ${fmt.int(it.remaining)} címke kell ehhez a tételhez.`,
+        code: 'BT2', title: `Vegyes egység: ${unitLabel(it.unit_type)}`, sub: `Egy címke egy ${unitLabel(it.unit_type)}ra, benne több cikk. Még ${fmt.int(it.remaining)} címke kell ehhez a tételhez.`,
         body: html`${head}<form class="hh-step" data-unit novalidate>
-          ${ui.field({ name: 'qty', label: `Hány darab van ebben a(z) ${unitLabel(it.unit_type)}ban? (db)`, type: 'number', int: true, min: 1, required: true, attrs: 'inputmode="numeric"' })}
+          ${ui.field({ name: 'qty', label: `${howMany(it.unit_type)} Ebből a cikkből (db)`, type: 'number', int: true, min: 1, required: true, attrs: 'inputmode="numeric"' })}
           ${extra.map((x, i) => html`<div class="hh-card"><div class="hh-row"><span>${x.sku} ${x.name}</span>
             <button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="drop" data-i="${i}" aria-label="Kivétel">${FL.icon('x')}</button></div>
             ${ui.field({ name: `qty_${i}`, label: 'Darab ebben az egységben', type: 'number', int: true, min: 1, required: true, value: x.qty || '', attrs: 'inputmode="numeric"' })}</div>`)}
           ${it.others.length ? html`<button class="btn" type="button" data-action="add">${FL.icon('plus')}Másik cikk ugyanebbe az egységbe</button>` : ''}
-          <div class="hh-actions"><a class="btn" href="${HH}">Vissza</a><button class="btn btn--primary" type="submit">${FL.icon('printer')}Címke nyomtatása</button></div></form>
-          ${FL.putawayUnits(it, it.units, { compact: true })}`,
+          <div class="hh-actions"><a class="btn" href="${HH}/${it.id}">Vissza</a><button class="btn btn--primary" type="submit">${FL.icon('printer')}Címke nyomtatása</button></div></form>`,
       }));
       const form = root.querySelector('[data-unit]');
       form.qty.focus();

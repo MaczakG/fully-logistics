@@ -67,9 +67,24 @@ export async function moveRows(ctx, rows, qty, target, m) {
     }
     await movementStmt(ctx, { clientId: s.client_id, productId: s.product_id, unitId: m.keepUnit ? s.unit_id : null, qty: take, from: s.location_id, to: target.id,
       lot: s.lot, expiry: s.expiry, reason: m.reason, refType: m.refType, refId: m.refId, note: m.note }).run();
+    if (s.unit_id && !m.keepUnit && take < s.qty) await markBroken(db, [s.unit_id]);
     left -= take;
   }
   return qty - left;
+}
+
+/* ------------------------------------------------------------ BONTOTT */
+// A unit of one article whose pieces fell below a full one (picked from, part of it moved) is
+// marked broken (docs/specifikacio.md 2.: "a rendszer automatikusan bontottnak jelöli").
+export async function markBroken(db, unitIds) {
+  for (const id of new Set(unitIds.filter(Boolean))) {
+    const u = await first(db, `SELECT u.id, u.type, u.broken, COUNT(DISTINCT s.product_id) AS products, COALESCE(SUM(s.qty), 0) AS qty,
+        MAX(p.pallet_qty) AS pallet_qty, MAX(p.box_qty) AS box_qty
+      FROM units u LEFT JOIN stock s ON s.unit_id = u.id AND s.qty > 0 LEFT JOIN products p ON p.id = s.product_id WHERE u.id = ? GROUP BY u.id`, id);
+    if (!u || u.broken || u.products !== 1) continue;
+    const full = u.type === 'pallet' ? u.pallet_qty : u.box_qty;
+    if (full && u.qty < full) await run(db, 'UPDATE units SET broken = 1 WHERE id = ?', id);
+  }
 }
 
 /* ------------------------------------------------------------ ÁTT6 */

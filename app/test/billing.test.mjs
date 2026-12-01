@@ -60,8 +60,8 @@ test('the price table: from a day on, the latest valid one; set by the administr
 
 test('ÁT4: a closed receipt leaves a fee per unit chosen at receiving', async () => {
   const rc = ok(await op.post('/api/receipts', { client_id: 101, delivery_note: 'SZL-BILL' }));
-  ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1001, unit_type: 'pallet', qty: 2, lot: 'B1', expiry: '2028-01-31' }));
-  ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1003, unit_type: 'piece', qty: 30, lot: 'B2', expiry: '2028-01-31' }));
+  ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1001, unit_type: 'pallet', qty: 2, note_qty: 96, lot: 'B1', expiry: '2028-01-31' }));
+  ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1003, unit_type: 'piece', qty: 30, note_qty: 30, lot: 'B2', expiry: '2028-01-31' }));
   ok(await op.post(`/api/receipts/${rc.id}/close`, {}));
   const rows = await srv.query("SELECT item, qty, step, ref_number FROM billing_entries WHERE ref_type = 'receipt' ORDER BY id");
   assert.deepEqual(rows.map((r) => [r.item, r.qty, r.step]), [['inbound_pallet', 2, 'ÁT4'], ['inbound_piece', 30, 'ÁT4']]);
