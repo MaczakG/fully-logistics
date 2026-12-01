@@ -147,6 +147,8 @@ export function register(r) {
     carriers: C.CARRIERS,
     webshopPlatforms: C.WEBSHOP_PLATFORMS,
     movementReasons: C.MOVEMENT_REASONS,
+    tariffs: C.TARIFFS,
+    tariffItemKinds: C.TARIFF_ITEM_KINDS,
     todoKinds: C.TODO_KINDS,
     returnReasons: C.RETURN_REASONS,
   }), { roles: EVERYONE });

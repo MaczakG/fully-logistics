@@ -85,6 +85,30 @@ export const LOCATION_KINDS = {
 };
 
 export const UNIT_TYPES = { pallet: 'Raklap', box: 'Doboz', piece: 'Darab' };
+
+// The client's prices (Tarifák): the keys with label, unit and group, in the order the tab shows
+// them; pct: a percentage (0-100). Anything else agreed is a client_tariff_items row.
+export const TARIFFS = [
+  { key: 'order_base', label: 'Alap rendeléskezelés', unit: 'Ft / rendelés', group: 'Rendeléskezelés' },
+  { key: 'item_2', label: '2. termék', unit: 'Ft', group: 'Rendeléskezelés' },
+  { key: 'item_3', label: '3. termék', unit: 'Ft', group: 'Rendeléskezelés' },
+  { key: 'item_extra', label: '4. és további termék', unit: 'Ft / db', group: 'Rendeléskezelés' },
+  { key: 'packaging', label: 'Csomagolóanyag', unit: 'Ft / rendelés', group: 'Rendeléskezelés' },
+  { key: 'inbound_pallet', label: 'Átvétel és betárolás, raklap', unit: 'Ft / raklap', group: 'Beérkezés' },
+  { key: 'inbound_box', label: 'Átvétel és betárolás, doboz', unit: 'Ft / doboz', group: 'Beérkezés' },
+  { key: 'inbound_piece', label: 'Átvétel és betárolás, darab', unit: 'Ft / db', group: 'Beérkezés' },
+  { key: 'return_unit', label: 'Visszáru kezelése', unit: 'Ft / csomag', group: 'Beérkezés' },
+  { key: 'storage_pallet', label: 'Raklaphely', unit: 'Ft / hely / hó', group: 'Tárolás' },
+  { key: 'storage_shelf', label: 'Polc', unit: 'Ft / hely / hó', group: 'Tárolás' },
+  { key: 'storage_pickface', label: 'Kispolc', unit: 'Ft / hely / hó', group: 'Tárolás' },
+  { key: 'hourly_work', label: 'Óradíjas munka (szettképzés, átcímkézés)', unit: 'Ft / óra', group: 'Egyéb' },
+  { key: 'cod_fixed', label: 'Utánvétkezelés, fix', unit: 'Ft / utánvétes rendelés', group: 'Egyéb' },
+  { key: 'cod_pct', label: 'Utánvétkezelés, arányos', unit: '% az utánvét összegéből', group: 'Egyéb', pct: true },
+  { key: 'discount_handling_pct', label: 'Kedvezmény a rendeléskezelésből', unit: '%', group: 'Kedvezmény és ÁFA', pct: true },
+  { key: 'discount_storage_pct', label: 'Kedvezmény a tárolásból', unit: '%', group: 'Kedvezmény és ÁFA', pct: true },
+  { key: 'vat_pct', label: 'ÁFA', unit: '%', group: 'Kedvezmény és ÁFA', pct: true },
+];
+export const TARIFF_ITEM_KINDS = { per_unit: 'Egységár', monthly: 'Havi díj' };
 export const STORAGE_MODES = { pallet: 'Raklap', box: 'Doboz', piece: 'Darabos' };
 export const BARCODE_TYPES = ['EAN-13', 'EAN-8', 'ITF-14', 'egyéb'];
 export const ISSUE_TYPES = { shortage: 'Hiány', surplus: 'Többlet', damaged: 'Sérült', wrong_item: 'Rossz cikk', other: 'Egyéb' };

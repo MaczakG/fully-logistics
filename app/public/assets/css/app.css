@@ -248,9 +248,21 @@ img, svg { max-width: 100%; }
 .profile__body { display: grid; gap: 0.875rem; align-content: start; min-width: 0; }
 .profile__name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; }
 .profile__name h2 { font-size: 1.25rem; }
+.profile--compact { grid-template-columns: 4.5rem minmax(0, 1fr); align-items: center; }
+.profile--compact .profile__media { width: 4.5rem; height: 4.5rem; }
+.profile--compact .profile__media--mark { font-size: 0.875rem; }
+.profile--compact .profile__body { gap: 0.25rem; }
+.profile + .tabs { margin-top: calc(-0.5 * var(--gap)); }
+.tariff-table { max-width: 56rem; table-layout: fixed; }
+.tariff-table th:nth-child(2) { width: 10rem; }
+.tariff-table th:nth-child(3) { width: 16rem; }
+.table td.w-price { padding-block: 0.25rem; }
+.table td.w-price .input { width: 100%; min-height: 1.75rem; }
 @media (max-width: 640px) {
   .profile { grid-template-columns: minmax(0, 1fr); }
   .profile__media { width: 7rem; height: 7rem; }
+  .profile--compact { grid-template-columns: 4.5rem minmax(0, 1fr); }
+  .profile--compact .profile__media { width: 4.5rem; height: 4.5rem; }
 }
 
 /* a line of a manual order: article (search), quantity, delete */
