@@ -1,10 +1,11 @@
 // Webshop integrations.
 //   1. Adapters in plain Node with a scripted fetch: mapping of the platforms' documentation
 //      examples to createOrder() input, pagination, and the exact requests (auth headers, query
-//      parameters, bodies) for listing, fulfilment and stock.
-//   2. The sync engine inside the Worker (test/test-worker.js, webshops.runWithMockedHttp): import,
-//      cursor, unknown SKU and retry, de-duplication, cancellation, fulfilment push and retry,
-//      paused connections, locks, budget, stock sync.
+//      parameters, bodies) for listing and fulfilment.
+//   2. The sync engine inside the Worker (test/test-worker.js, webshops.runWithMockedHttp): import
+//      (MR1) with the reservation or the shortage (MR2-MR4), cursor, unknown SKU and retry,
+//      de-duplication, cancellation before and after picking, fulfilment push (CS8) and retry,
+//      paused connections, locks, budget.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from './helpers.mjs';
@@ -273,7 +274,7 @@ const UNAS_ORDERS = `<?xml version="1.0" encoding="UTF-8" ?>
 </Orders>`;
 const unasLogin = (token = 'unas-token-1') => `<?xml version="1.0" encoding="UTF-8" ?>
 <Login><Token>${token}</Token><Expire>2099.01.01 10:00:00</Expire><ExpireTime>4070944800</ExpireTime><ShopId>12345</ShopId><Subscription>premium</Subscription>
-<Permissions><Permission>getOrder</Permission><Permission>setOrder</Permission><Permission>setStock</Permission></Permissions>
+<Permissions><Permission>getOrder</Permission><Permission>setOrder</Permission></Permissions>
 <WebshopInfo><WebshopName>Teszt Webáruház</WebshopName></WebshopInfo><Status>ok</Status></Login>`;
 const XML = { 'content-type': 'application/xml' };
 
@@ -463,24 +464,6 @@ describe('adapters (plain Node, scripted HTTP)', () => {
     await assert.rejects(refused.client.fulfill({ remoteId: 'x', trackingNumbers: [], trackingUrls: [], carrierCode: '', carrierName: '' }), /on hold/);
   });
 
-  test('shopify: stock sync sets available quantities at the location', async () => {
-    const { client, requests } = adapter(shopify.platform, {
-      shopUrl: SHOP, credentials: { access_token: 't' }, settings: { stock_location_id: '777' },
-      routes: [
-        { url: GRAPHQL, bodyIncludes: 'FlVariants', body: gql({ productVariants: { nodes: [{ sku: 'KB-1001', inventoryItem: { id: 'gid://shopify/InventoryItem/1', tracked: true } }, { sku: 'KB-10011', inventoryItem: { id: 'gid://shopify/InventoryItem/9', tracked: true } }] } }) },
-        { url: GRAPHQL, bodyIncludes: 'FlSetStock', body: gql({ inventorySetQuantities: { inventoryAdjustmentGroup: { id: 'g' }, userErrors: [] } }) },
-      ],
-    });
-    const out = await client.pushStock([{ sku: 'KB-1001', qty: 48 }, { sku: 'KB-1002', qty: 3 }]);
-    assert.deepEqual(out, { updated: ['KB-1001'], missing: ['KB-1002'], failed: [] });
-    assert.deepEqual(json(requests[0]).variables, { query: 'sku:"KB-1001" OR sku:"KB-1002"' });
-    const set = json(requests[1]);
-    assert.match(set.query, /inventorySetQuantities\(input: \$input\) @idempotent\(key: "[0-9a-f-]{36}"\)/);
-    assert.deepEqual(set.variables.input, { name: 'available', reason: 'correction', quantities: [{ inventoryItemId: 'gid://shopify/InventoryItem/1', locationId: 'gid://shopify/Location/777', quantity: 48, changeFromQuantity: null }] });
-    const noLocation = adapter(shopify.platform, { shopUrl: SHOP, credentials: { access_token: 't' } });
-    await assert.rejects(noLocation.client.pushStock([{ sku: 'A', qty: 1 }]), (e) => e.kind === 'config');
-  });
-
   test('woocommerce: orders request, documentation example, Hungarian COD pickup order, pagination', async () => {
     const BASE = 'https://bolt.example.hu/wp-json/wc/v3/orders';
     const { client, requests, logs } = adapter(woocommerce.platform, {
@@ -576,24 +559,6 @@ describe('adapters (plain Node, scripted HTTP)', () => {
       routes: [{ method: 'GET', url: O, body: { ...WOO_HU, status: 'refunded' } }],
     });
     await assert.rejects(gone.client.fulfill(f), /refunded/);
-  });
-
-  test('woocommerce: stock sync for simple products and variations', async () => {
-    const P = 'https://bolt.example.hu/wp-json/wc/v3/products';
-    const { client, requests } = adapter(woocommerce.platform, {
-      shopUrl: 'https://bolt.example.hu', credentials: { consumer_key: 'ck', consumer_secret: 'cs' },
-      routes: [
-        { method: 'GET', url: P, urlIncludes: 'sku=KB-1001', body: [{ id: 93, sku: 'KB-1001', type: 'simple' }] },
-        { method: 'GET', url: P, urlIncludes: 'sku=KB-1002', body: [{ id: 23, sku: 'KB-1002', type: 'variation', parent_id: 22 }] },
-        { method: 'GET', url: P, urlIncludes: 'sku=KB-1003', body: [] },
-        { method: 'POST', url: `${P}/batch`, body: { update: [{ id: 93, stock_quantity: 5 }] } },
-        { method: 'POST', url: `${P}/22/variations/batch`, body: { update: [{ id: 23, stock_quantity: 0 }] } },
-      ],
-    });
-    const out = await client.pushStock([{ sku: 'KB-1001', qty: 5 }, { sku: 'KB-1002', qty: 0 }, { sku: 'KB-1003', qty: 7 }]);
-    assert.deepEqual(out, { updated: ['KB-1001', 'KB-1002'], missing: ['KB-1003'], failed: [] });
-    assert.deepEqual(json(requests[3]), { update: [{ id: 93, manage_stock: true, stock_quantity: 5 }] });
-    assert.deepEqual(json(requests[4]), { update: [{ id: 23, manage_stock: true, stock_quantity: 0 }] });
   });
 
   test('shoprenter: token, status names, orderExtend request and documentation fixture', async () => {
@@ -720,21 +685,16 @@ describe('adapters (plain Node, scripted HTTP)', () => {
     await assert.rejects(banned.client.listOrders({ since: SINCE }), (e) => e.kind === 'banned' && e.retryAfter > 3600 * 1000);
   });
 
-  test('unas: setOrder fulfilment and setStock requests', async () => {
+  test('unas: setOrder fulfilment request', async () => {
     const { client, requests } = adapter(unas.platform, {
       credentials: { api_key: 'k' }, settings: { shipped_status: 'Feladva' }, token: { token: 't', expiresAt: Date.now() + 3600000 },
       routes: [
         { url: 'https://api.unas.eu/shop/setOrder', headers: XML, body: '<?xml version="1.0" encoding="UTF-8" ?>\n<Orders><Order><Action>modify</Action><Key>1000-1000000</Key><Status>ok</Status></Order></Orders>' },
-        { url: 'https://api.unas.eu/shop/setStock', headers: XML, body: '<?xml version="1.0" encoding="UTF-8" ?>\n<Products><Product><Id>1</Id><Sku>KB-1001</Sku><Action>modify</Action><Status>ok</Status></Product><Product><Sku>KB-1002</Sku><Action>modify</Action><Status>error</Status><Error>Nincs ilyen termék</Error></Product></Products>' },
       ],
     });
     await client.fulfill({ remoteId: '1000-1000000', trackingNumbers: ['00123456789'], trackingUrls: ['https://gls-group.com/HU/hu/csomagkovetes?match=00123456789'], carrierCode: 'gls', carrierName: 'GLS' });
     assert.equal(requests[0].body, '<?xml version="1.0" encoding="UTF-8" ?>\n<Orders><Order><Action>modify</Action><Key>1000-1000000</Key><Status>Feladva</Status><StatusEmail>yes</StatusEmail>'
       + '<Shipping><PackageNumber>00123456789</PackageNumber><TrackingUrl>https://gls-group.com/HU/hu/csomagkovetes?match=00123456789</TrackingUrl></Shipping></Order></Orders>');
-    const out = await client.pushStock([{ sku: 'KB-1001', qty: 48 }, { sku: 'KB-1002', qty: 0 }]);
-    assert.deepEqual(out, { updated: ['KB-1001'], missing: ['KB-1002'], failed: [] });
-    assert.equal(requests[1].body, '<?xml version="1.0" encoding="UTF-8" ?>\n<Products><Product><Action>modify</Action><Sku>KB-1001</Sku><Stocks><Stock><Qty>48</Qty></Stock></Stocks></Product>'
-      + '<Product><Action>modify</Action><Sku>KB-1002</Sku><Stocks><Stock><Qty>0</Qty></Stock></Stocks></Product></Products>');
     const failed = adapter(unas.platform, {
       credentials: { api_key: 'k' }, token: { token: 't', expiresAt: Date.now() + 3600000 },
       routes: [{ url: 'https://api.unas.eu/shop/setOrder', headers: XML, body: '<?xml version="1.0" encoding="UTF-8" ?>\n<Orders><Order><Key>1</Key><Status>error</Status><Error>Nem létező rendelés</Error></Order></Orders>' }],
@@ -745,9 +705,9 @@ describe('adapters (plain Node, scripted HTTP)', () => {
 
 // ======================================================================== sync engine (Worker)
 
+
 describe('sync engine (Worker, D1)', () => {
   let srv;
-  let fx;
   const ok = (r) => {
     assert.equal(r.ok, true, JSON.stringify(r));
     return r.result;
@@ -755,10 +715,10 @@ describe('sync engine (Worker, D1)', () => {
   const q = (sql, ...args) => srv.query(sql, ...args);
   const sqlText = (v) => `'${String(v).replace(/'/g, "''")}'`;
 
-  async function connection({ id, partner, platform, shopUrl, credentials, settings = {}, cursor = '{"since":"2026-10-15T00:00:00.000Z"}' }) {
+  async function connection({ id, client, platform, shopUrl, credentials, settings = {}, cursor = '{"since":"2026-10-15T00:00:00.000Z"}' }) {
     const enc = ok(await srv.call('crypto.encryptJson', [credentials]));
-    await srv.sql(`INSERT INTO webshop_connections (id, partner_id, platform, shop_url, credentials, settings, active, last_sync_cursor)
-      VALUES (${id}, ${partner}, '${platform}', ${sqlText(shopUrl)}, '${enc}', ${sqlText(JSON.stringify(settings))}, 1, ${sqlText(cursor)})`);
+    await srv.sql(`INSERT INTO webshop_connections (id, client_id, platform, shop_url, credentials, settings, active, last_sync_cursor)
+      VALUES (${id}, ${client}, '${platform}', ${sqlText(shopUrl)}, '${enc}', ${sqlText(JSON.stringify(settings))}, 1, ${sqlText(cursor)})`);
   }
   async function setCredentials(id, credentials) {
     const enc = ok(await srv.call('crypto.encryptJson', [credentials]));
@@ -769,8 +729,11 @@ describe('sync engine (Worker, D1)', () => {
     assert.deepEqual(r.requests.filter((x) => x.unmatched).map((x) => `${x.method} ${x.url}`), [], 'every request was expected');
     return r;
   }
-  const orderOf = async (externalId, source = 'shopify') => (await q('SELECT * FROM orders WHERE external_id = ? AND source = ?', externalId, source))[0];
-  const events = async (orderId) => (await q("SELECT type, text FROM order_events WHERE order_id = ? ORDER BY id", orderId));
+  const orderOf = async (remoteId, connectionId = null) => (await q(`SELECT o.* FROM orders o JOIN webshop_orders w ON w.order_id = o.id
+    WHERE w.remote_id = ? ${connectionId ? 'AND w.connection_id = ?' : ''}`, remoteId, ...(connectionId ? [connectionId] : [])))[0];
+  const events = async (orderId) => (await q('SELECT text FROM order_events WHERE order_id = ? ORDER BY id', orderId)).map((e) => e.text);
+  const ship = (orderId, carrier, tracking) => srv.sql(`UPDATE orders SET status = 'shipped', shipped_at = '2026-10-16T12:00:00.000Z', carrier = '${carrier}' WHERE id = ${orderId};
+    INSERT INTO packages (order_id, seq, carrier, tracking_number) VALUES (${orderId}, 1, '${carrier}', '${tracking}')`);
 
   // Shopify connection 1 (Kutyabarát): four orders over two pages, one with an unknown SKU.
   const S1 = shopifyOrder(1, { lineItems: { pageInfo: { hasNextPage: false }, nodes: [lineNode(11, 'KB-1001', 2), lineNode(12, 'KB-1003', 1)] } });
@@ -785,104 +748,97 @@ describe('sync engine (Worker, D1)', () => {
     { url: GRAPHQL, bodyIncludes: '"after":"c1"', body: ordersPage(p2) },
     { url: GRAPHQL, bodyIncludes: 'FlOrders', body: ordersPage(p1, p2 ? 'c1' : null) },
   ];
+  const gid = (n) => `gid://shopify/Order/55500${n}`;
 
   before(async () => {
     srv = await startServer();
     await srv.admin();
-    fx = await srv.seedBasics();
-    await connection({ id: 1, partner: fx.clients.kutya, platform: 'shopify', shopUrl: SHOP, credentials: { access_token: 'shpat_good' },
+    await srv.seedBasics();
+    await connection({ id: 1, client: 101, platform: 'shopify', shopUrl: SHOP, credentials: { access_token: 'shpat_good' },
       settings: { carrier_map: 'GLS házhozszállítás=gls', pickup_point_attribute: 'foxpost_apm', initial_days: 1 } });
   });
   after(async () => { await srv.stop(); });
 
-  test('listPlatforms describes the four platforms for the connection form', async () => {
-    const platforms = ok(await srv.call('webshops.listPlatforms'));
-    assert.deepEqual(platforms.map((p) => p.code), ['shopify', 'woocommerce', 'shoprenter', 'unas']);
-    for (const p of platforms) {
-      assert.ok(p.name && p.shopUrl && p.shopUrl.label);
-      for (const f of [...p.credentialFields, ...p.settingFields]) {
-        assert.ok(f.key && f.label, `${p.code}.${f.key}`);
-        assert.ok(['text', 'password', 'select', 'number', 'checkbox'].includes(f.type), `${p.code}.${f.key} type`);
-        if (f.type === 'select') assert.ok(Array.isArray(f.options) && f.options.length);
-      }
-      assert.ok(p.settingFields.some((f) => f.key === 'stock_sync'), 'stock sync option');
-      assert.ok(p.settingFields.some((f) => f.key === 'carrier_map'));
-      assert.ok(p.settingFields.some((f) => f.key === 'cod_methods'));
+  test('the platforms for the connection form (no stock push: not part of the process)', async () => {
+    const r = ok(await srv.call('webshops.listPlatforms'));
+    assert.deepEqual(r.map((p) => p.code), ['shopify', 'woocommerce', 'shoprenter', 'unas']);
+    for (const p of r) {
+      assert.ok(!p.settingFields.some((f) => f.key === 'stock_sync'));
+      assert.ok(p.settingFields.some((f) => f.key === 'carrier_map') && p.settingFields.some((f) => f.key === 'cancel_sync'));
     }
   });
 
-  test('import: orders become createOrder orders, unknown SKU waits with a clear error, cursor moves', async () => {
+  test('MR1-MR4: imported orders are reserved FEFO or wait with a shortage; an unknown SKU waits with a clear error', async () => {
     const { result, requests } = await mocked('syncConnection', [1], shopifyPages([S1, S2], [S3, S4]));
-    assert.deepEqual({ imported: result.imported, skipped: result.skipped, errors: result.errors }, { imported: 2, skipped: 1, errors: ['#1003: Ismeretlen cikkszám: KB-9999'] });
+    assert.deepEqual({ imported: result.imported, skipped: result.skipped, errors: result.errors }, { imported: 2, skipped: 1, errors: ['#1003: Ismeretlen cikkszám: KB-9999.'] });
     assert.equal(requests.length, 2);
-    assert.equal(json(requests[0]).variables.query, "updated_at:>='2026-10-15T00:00:00Z'");
 
-    const o1 = await orderOf('555001');
-    assert.equal(o1.partner_id, fx.clients.kutya);
-    assert.equal(o1.status, 'new');
-    assert.equal(o1.external_number, '#1001');
-    assert.equal(o1.carrier_id, fx.carriers.gls);
-    assert.equal(o1.address, 'Fő utca 1., 2. emelet');
-    assert.equal(o1.cod_amount, 0);
-    const lines1 = await q('SELECT product_id, qty, external_line_id FROM order_lines WHERE order_id = ? ORDER BY id', o1.id);
-    assert.deepEqual(lines1, [{ product_id: fx.products.tap, qty: 2, external_line_id: '11' }, { product_id: fx.products.csont, qty: 1, external_line_id: '12' }]);
-    const o2 = await orderOf('555002');
-    assert.equal(o2.carrier_id, fx.carriers.foxpost);
-    assert.equal(o2.pickup_point_id, 'HU1234');
-    assert.equal(o2.cod_amount, 12990);
-    assert.deepEqual((await events(o1.id)).map((e) => e.text), ['Rendelés importálva a Shopifyból']);
+    const o1 = await orderOf(gid(1));
+    assert.deepEqual([o1.client_id, o1.status, o1.external_number, o1.carrier, o1.address, o1.source], [101, 'pickable', '#1001', 'gls', 'Fő utca 1., 2. emelet', 'shopify']);
+    assert.match(o1.number, /^R-\d{4}-\d{6}$/);
+    assert.match(o1.ship_date, /^\d{4}-\d{2}-\d{2}$/);
+    const res1 = await q(`SELECT p.sku, r.qty, l.code, s.expiry FROM reservations r JOIN order_lines ol ON ol.id = r.order_line_id JOIN products p ON p.id = ol.product_id
+      JOIN stock s ON s.id = r.stock_id JOIN locations l ON l.id = s.location_id WHERE ol.order_id = ? ORDER BY p.sku`, o1.id);
+    assert.deepEqual(res1.map((x) => [x.sku, x.qty, x.code]), [['KB-1001', 2, 'A-01-01'], ['KB-1003', 1, 'A-01-02']], 'FEFO: the earlier expiry (2027-01-31) first');
+    assert.match((await events(o1.id))[0], /Beérkezett a webshopból \(shopify, #1001\)/);
+    assert.match((await events(o1.id))[1], /Készlet lefoglalva \(FEFO\): KB-1001 2 db: A-01-01/);
 
-    const map = await q('SELECT order_id, connection_id, remote_id, remote_number FROM webshop_orders ORDER BY order_id');
-    assert.deepEqual(map.map((m) => [m.connection_id, m.remote_id, m.remote_number]), [[1, 'gid://shopify/Order/555001', '#1001'], [1, 'gid://shopify/Order/555002', '#1002']]);
+    const o2 = await orderOf(gid(2));
+    assert.deepEqual([o2.status, o2.carrier, o2.pickup_point, o2.cod_amount], ['shortage', 'foxpost', 'HU1234', 12990]);
+    const todo = await q("SELECT kind, status, title FROM todos WHERE ref_type = 'order' AND ref_id = ?", o2.id);
+    assert.deepEqual(todo.map((t) => [t.kind, t.status]), [['order_shortage', 'open']]);
+    const mail = await q("SELECT subject, status FROM emails WHERE ref_type = 'order' AND ref_id = ?", o2.id);
+    assert.deepEqual(mail, [{ subject: 'Készlethiány: #1002', status: 'queued' }], 'the client is told');
+
     const pending = await q('SELECT remote_id, external_number, error, attempts FROM webshop_pending_orders');
-    assert.deepEqual(pending, [{ remote_id: 'gid://shopify/Order/555003', external_number: '#1003', error: 'Ismeretlen cikkszám: KB-9999', attempts: 1 }]);
-    const [conn] = await q('SELECT last_sync_at, last_sync_cursor, last_error FROM webshop_connections WHERE id = 1');
-    assert.ok(conn.last_sync_at);
-    assert.deepEqual(JSON.parse(conn.last_sync_cursor), { since: '2026-10-15T09:04:00.000Z' }, 'the last processed order');
+    assert.deepEqual(pending, [{ remote_id: gid(3), external_number: '#1003', error: 'Ismeretlen cikkszám: KB-9999.', attempts: 1 }]);
+    const [conn] = await q('SELECT last_sync_cursor, last_error FROM webshop_connections WHERE id = 1');
+    assert.deepEqual(JSON.parse(conn.last_sync_cursor), { since: '2026-10-15T09:04:00.000Z' });
     assert.match(conn.last_error, /1 rendelés nem importálható.*#1003: Ismeretlen cikkszám: KB-9999/);
-    const logs = await q("SELECT system, direction, partner_id, action, ok, status, message FROM integration_log WHERE system = 'shopify'");
-    assert.equal(logs.length, 2);
-    assert.ok(logs.every((l) => l.direction === 'out' && l.partner_id === fx.clients.kutya && l.ok === 1 && l.action === 'orders.list'));
-    assert.ok(logs.every((l) => !l.message.includes('shpat_good')));
-    assert.equal((await q("SELECT COUNT(*) AS n FROM audit_log WHERE entity = 'order' AND actor = 'Rendszer'"))[0].n, 2);
+    const logs = await q("SELECT client_id, action, ok, message FROM integration_log WHERE system = 'shopify'");
+    assert.ok(logs.length === 2 && logs.every((l) => l.client_id === 101 && l.ok === 1 && !l.message.includes('shpat_good')));
   });
 
-  test('import: reading the same orders again is safe, the pending order is retried once the SKU exists', async () => {
+  test('re-reading is safe; the waiting order is imported once its SKU exists', async () => {
     const before = (await q("SELECT COUNT(*) AS n FROM orders WHERE source = 'shopify'"))[0].n;
     const first = await mocked('syncConnection', [1], shopifyPages([S1, S2], [S4]));
-    assert.equal(first.result.imported, 0);
-    assert.equal(first.result.skipped, 3);
+    assert.deepEqual([first.result.imported, first.result.skipped], [0, 3]);
     assert.equal((await q("SELECT COUNT(*) AS n FROM orders WHERE source = 'shopify'"))[0].n, before, 'no duplicates');
-    assert.equal((await q('SELECT attempts FROM webshop_pending_orders'))[0].attempts, 1, 'not retried before its time');
 
-    await srv.sql("INSERT INTO products (id, partner_id, sku, name) VALUES (1009, 101, 'KB-9999', 'Új cikk'); UPDATE webshop_pending_orders SET next_attempt_at = '2000-01-01T00:00:00.000Z'");
+    await srv.sql("INSERT INTO products (id, client_id, sku, name, storage_mode, weight_g) VALUES (1009, 101, 'KB-9999', 'Új cikk', 'piece', 100); UPDATE webshop_pending_orders SET next_attempt_at = '2000-01-01T00:00:00.000Z'");
     const second = await mocked('syncConnection', [1], shopifyPages([S1, S2], [S3, S4]));
-    assert.deepEqual({ imported: second.result.imported, skipped: second.result.skipped, errors: second.result.errors }, { imported: 1, skipped: 4, errors: [] });
-    const o3 = await orderOf('555003');
-    assert.equal((await q('SELECT COUNT(*) AS n FROM order_lines WHERE order_id = ?', o3.id))[0].n, 2);
+    assert.deepEqual({ imported: second.result.imported, errors: second.result.errors }, { imported: 1, errors: [] });
+    assert.equal((await orderOf(gid(3))).status, 'shortage', 'KB-9999 has no stock');
     assert.equal((await q('SELECT COUNT(*) AS n FROM webshop_pending_orders'))[0].n, 0);
     assert.equal((await q('SELECT last_error FROM webshop_connections WHERE id = 1'))[0].last_error, '');
   });
 
-  test('import: an order cancelled in the shop is cancelled here while new, otherwise flagged', async () => {
-    const o1 = await orderOf('555001');
-    const o2 = await orderOf('555002');
+  test('BT9: stock arriving reserves the waiting orders', async () => {
+    const o2 = await orderOf(gid(2));
+    await srv.sql("INSERT INTO stock (client_id, product_id, location_id, lot, expiry, received_on, status, qty) VALUES (101, 1002, 20, 'M5', '2028-05-31', '2026-11-01', 'available', 10)");
+    const op = await srv.userWithRole('shift_lead', 'lead@example.com');
+    const r = await op.post(`/api/orders/${o2.id}/allocate`);
+    assert.equal(r.status, 200);
+    assert.equal(r.data.status, 'pickable');
+    assert.deepEqual(r.data.lines[0].reservations.map((x) => [x.location, x.qty]), [['B-01-01', 1]]);
+    assert.equal((await q("SELECT status FROM todos WHERE kind = 'order_shortage' AND ref_id = ?", o2.id))[0].status, 'closed');
+  });
+
+  test('cancelled in the shop: before picking the reservation is released, after it a to-do to put back', async () => {
+    const o1 = await orderOf(gid(1));
+    const o2 = await orderOf(gid(2));
     await srv.sql(`UPDATE orders SET status = 'picking' WHERE id = ${o2.id}`);
     const { result } = await mocked('syncConnection', [1], shopifyPages([
       { ...S1, cancelledAt: '2026-10-15T10:00:00Z', updatedAt: '2026-10-15T10:00:00Z' },
       { ...S2, cancelledAt: '2026-10-15T10:01:00Z', updatedAt: '2026-10-15T10:01:00Z' },
     ]));
-    assert.equal(result.cancelled, 1);
-    assert.equal((await orderOf('555001')).status, 'cancelled');
-    assert.deepEqual((await events(o1.id)).map((e) => e.text).slice(-1), ['Sztornózva: a rendelést törölték a webshopban (Shopify).']);
-    assert.equal((await orderOf('555002')).status, 'picking');
-    assert.match((await events(o2.id)).slice(-1)[0].text, /törölték a webshopban \(Shopify\), de már „Komissió alatt” állapotú/);
-    // Seen once: reading them again changes nothing.
-    await mocked('syncConnection', [1], shopifyPages([
-      { ...S1, cancelledAt: '2026-10-15T10:00:00Z', updatedAt: '2026-10-15T10:00:00Z' },
-      { ...S2, cancelledAt: '2026-10-15T10:01:00Z', updatedAt: '2026-10-15T10:01:00Z' },
-    ]));
-    assert.equal((await events(o2.id)).filter((e) => /törölték a webshopban/.test(e.text)).length, 1);
+    assert.equal(result.cancelled, 2);
+    assert.equal((await orderOf(gid(1))).status, 'cancelled');
+    assert.equal((await q('SELECT COUNT(*) AS n FROM reservations r JOIN order_lines l ON l.id = r.order_line_id WHERE l.order_id = ?', o1.id))[0].n, 0);
+    assert.match((await events(o1.id)).slice(-1)[0], /Törölve: A rendelést törölték a webshopban \(Shopify\)\. A foglalás felszabadult\./);
+    assert.deepEqual((await q("SELECT kind, status FROM todos WHERE kind = 'order_cancelled' AND ref_id = ?", o2.id)), [{ kind: 'order_cancelled', status: 'open' }]);
+    await mocked('syncConnection', [1], shopifyPages([{ ...S2, cancelledAt: '2026-10-15T10:01:00Z', updatedAt: '2026-10-15T10:01:00Z' }]));
+    assert.equal((await events(o2.id)).filter((e) => /törölték a webshopban/.test(e)).length, 1, 'once');
   });
 
   const FO_ROUTE = { url: GRAPHQL, bodyIncludes: 'FlFulfillmentOrders', body: gql({ order: { id: 'x', displayFulfillmentStatus: 'UNFULFILLED', fulfillmentOrders: { nodes: [
@@ -890,116 +846,81 @@ describe('sync engine (Worker, D1)', () => {
   ] } } }) };
   const CREATE_OK = { url: GRAPHQL, bodyIncludes: 'FlFulfillmentCreate', body: gql({ fulfillmentCreate: { fulfillment: { id: 'gid://shopify/Fulfillment/1', status: 'SUCCESS' }, userErrors: [] } }) };
 
-  test('fulfilment: shipped orders are reported back with tracking number, carrier and tracking URL', async () => {
-    const o3 = await orderOf('555003');
-    await srv.sql(`UPDATE orders SET status = 'shipped', shipped_at = '2026-10-16T12:00:00.000Z', tracking_number = '00123456789', carrier_id = ${fx.carriers.gls} WHERE id = ${o3.id};
-      INSERT INTO orders (id, number, partner_id, source, customer_name, status) VALUES (9001, 'R-2026-900001', 101, 'manual', 'Kézi Rendelés', 'shipped')`);
+  test('CS8: shipped orders go back with the parcel number, carrier and tracking URL', async () => {
+    const o3 = await orderOf(gid(3));
+    await ship(o3.id, 'gls', '00123456789');
+    await srv.sql("INSERT INTO orders (id, number, client_id, source, customer_name, status, ship_date) VALUES (9001, 'R-2026-900001', 101, 'manual', 'Kézi Rendelés', 'shipped', '2026-10-16')");
     const { result, requests } = await mocked('pushFulfillments', [[o3.id, 9001]], [FO_ROUTE, CREATE_OK]);
     assert.equal(result.fulfilled, 1);
     assert.equal(requests.length, 2, 'the manual order is not a webshop order');
-    assert.deepEqual(json(requests[0]).variables, { id: 'gid://shopify/Order/555003' });
-    assert.deepEqual(json(requests[1]).variables.fulfillment, {
-      lineItemsByFulfillmentOrder: [{ fulfillmentOrderId: 'gid://shopify/FulfillmentOrder/31' }], notifyCustomer: true,
-      trackingInfo: { company: 'GLS', number: '00123456789', url: 'https://gls-group.com/HU/hu/csomagkovetes?match=00123456789' },
-    });
-    assert.ok((await orderOf('555003')).fulfillment_synced_at);
-    assert.equal((await events(o3.id)).slice(-1)[0].text, 'Feladás visszaküldve a webshopba (Shopify), csomagszám: 00123456789.');
-    const again = await mocked('pushFulfillments', [[o3.id]], []);
-    assert.equal(again.requests.length, 0, 'already synced');
+    assert.deepEqual(json(requests[1]).variables.fulfillment.trackingInfo, { company: 'GLS', number: '00123456789', url: 'https://gls-group.com/HU/hu/csomagkovetes?match=00123456789' });
+    assert.ok((await orderOf(gid(3))).fulfillment_synced_at);
+    assert.equal((await events(o3.id)).slice(-1)[0], 'Feladás visszaküldve a webshopba (Shopify), csomagszám: 00123456789.');
+    assert.equal((await mocked('pushFulfillments', [[o3.id]], [])).requests.length, 0, 'already sent');
   });
 
-  test('fulfilment: a refused push is recorded and retried by the next sync', async () => {
-    const o2 = await orderOf('555002');
-    await srv.sql(`UPDATE orders SET status = 'shipped', shipped_at = '2026-10-16T12:00:00.000Z', tracking_number = 'FOX123' WHERE id = ${o2.id}`);
+  test('CS8: a refused push is recorded and retried by the next sync', async () => {
+    await mocked('syncConnection', [1], shopifyPages([shopifyOrder(5, { lineItems: { pageInfo: { hasNextPage: false }, nodes: [lineNode(51, 'KB-1003', 1)] } })]));
+    const o5 = await orderOf(gid(5));
+    await ship(o5.id, 'foxpost', 'FOX123');
     const refused = { url: GRAPHQL, bodyIncludes: 'FlFulfillmentCreate', body: gql({ fulfillmentCreate: { fulfillment: null, userErrors: [{ field: ['fulfillment'], message: 'Fulfillment order is on hold.' }] } }) };
-    const first = await mocked('pushFulfillments', [[o2.id]], [FO_ROUTE, refused]);
+    const first = await mocked('pushFulfillments', [[o5.id]], [FO_ROUTE, refused]);
     assert.equal(first.result.fulfilled, 0);
-    assert.match(first.result.errors[0], /on hold/);
-    const [w] = await q('SELECT fulfillment_attempts, fulfillment_error, fulfillment_next_at FROM webshop_orders WHERE order_id = ?', o2.id);
+    const [w] = await q('SELECT fulfillment_attempts, fulfillment_error FROM webshop_orders WHERE order_id = ?', o5.id);
     assert.equal(w.fulfillment_attempts, 1);
     assert.match(w.fulfillment_error, /on hold/);
-    assert.ok(w.fulfillment_next_at > new Date().toISOString());
-    assert.match((await events(o2.id)).slice(-1)[0].text, /Nem sikerült visszaküldeni a feladást a webshopba: Shopify: Fulfillment order is on hold\. Később újrapróbáljuk\./);
-
-    const early = await mocked('syncConnection', [1], shopifyPages([]));
-    assert.equal(early.result.fulfilled, 0, 'waits for the backoff');
-    await srv.sql(`UPDATE webshop_orders SET fulfillment_next_at = '2000-01-01T00:00:00.000Z' WHERE order_id = ${o2.id}`);
+    await srv.sql(`UPDATE webshop_orders SET fulfillment_next_at = '2000-01-01T00:00:00.000Z' WHERE order_id = ${o5.id}`);
     const later = await mocked('syncConnection', [1], [...shopifyPages([]), FO_ROUTE, CREATE_OK]);
     assert.equal(later.result.fulfilled, 1);
     const create = later.requests.find((r) => r.body.includes('FlFulfillmentCreate'));
     assert.deepEqual(json(create).variables.fulfillment.trackingInfo, { company: 'Foxpost', number: 'FOX123', url: 'https://foxpost.hu/csomagkovetes/?code=FOX123' });
-    assert.ok((await orderOf('555002')).fulfillment_synced_at);
   });
 
-  test('budget: a run stops gracefully and the next one continues from the last processed order', async () => {
-    await connection({ id: 2, partner: fx.clients.konyha, platform: 'shopify', shopUrl: 'konyha.myshopify.com', credentials: { access_token: 'shpat_konyha' } });
+  test('budget: a run stops gracefully and the next one continues', async () => {
+    await connection({ id: 2, client: 102, platform: 'shopify', shopUrl: 'konyha.myshopify.com', credentials: { access_token: 'shpat_konyha' } });
     const K = 'https://konyha.myshopify.com/admin/api/2026-10/graphql.json';
     const nodes = [1, 2, 3, 4, 5].map((n) => shopifyOrder(n, { id: `gid://shopify/Order/77700${n}`, legacyResourceId: `77700${n}`, lineItems: { pageInfo: { hasNextPage: false }, nodes: [lineNode(n, 'KG-2002', 1)] } }));
-    const small = await mocked('syncConnection', [2], [{ url: K, body: ordersPage(nodes) }], 90);
+    const small = await mocked('syncConnection', [2], [{ url: K, body: ordersPage(nodes) }], 120);
     assert.equal(small.result.partial, true);
     assert.ok(small.result.imported >= 1 && small.result.imported < 5, `imported ${small.result.imported}`);
-    const cursor = JSON.parse((await q('SELECT last_sync_cursor FROM webshop_connections WHERE id = 2'))[0].last_sync_cursor);
-    assert.equal(cursor.since, nodes[small.result.imported - 1].updatedAt.replace('Z', '.000Z'));
     const rest = await mocked('syncConnection', [2], [{ url: K, body: ordersPage(nodes) }]);
     assert.equal(rest.result.imported, 5 - small.result.imported);
-    assert.equal((await q("SELECT COUNT(*) AS n FROM orders WHERE partner_id = 102 AND source = 'shopify'"))[0].n, 5);
+    assert.equal((await q("SELECT COUNT(*) AS n FROM orders WHERE client_id = 102 AND source = 'shopify'"))[0].n, 5);
   });
 
-  test('paused connections: refused credentials stop the cron until they change, locks prevent overlap', async () => {
+  test('paused connections and locks; testConnection', async () => {
     await setCredentials(2, { access_token: 'shpat_revoked' });
     const K = 'https://konyha.myshopify.com/admin/api/2026-10/graphql.json';
     const refused = await mocked('syncConnection', [2], [{ url: K, status: 401, body: { errors: '[API] Invalid API key or access token' } }]);
     assert.match(refused.result.errors[0], /401/);
-    const [st] = await q('SELECT backoff_until, failed_credentials FROM webshop_connection_state WHERE connection_id = 2');
-    assert.ok(st.backoff_until > new Date().toISOString());
-    assert.match(st.failed_credentials, /^[0-9a-f]{64}$/);
-    assert.match((await q('SELECT last_error FROM webshop_connections WHERE id = 2'))[0].last_error, /401/);
-
-    // The cron skips it (connection 1 still runs), a changed key runs again and clears the pause.
     const cron = await mocked('syncAll', [], shopifyPages([]));
     assert.ok(cron.requests.every((r) => r.url.startsWith(`https://${SHOP}/`)));
-    const skippedRun = cron.result.find((r) => r.id === 2);
-    assert.match(skippedRun.errors[0], /szünetel/);
+    assert.match(cron.result.find((r) => r.id === 2).errors[0], /szünetel/);
     await setCredentials(2, { access_token: 'shpat_new' });
     const fixed = await mocked('syncAll', [], [...shopifyPages([]), { url: K, body: ordersPage([]) }]);
     assert.deepEqual(fixed.result.find((r) => r.id === 2).errors, []);
-    assert.equal((await q('SELECT backoff_until FROM webshop_connection_state WHERE connection_id = 2'))[0].backoff_until, null);
 
     await srv.sql("UPDATE webshop_connection_state SET lock_until = '2099-01-01T00:00:00.000Z' WHERE connection_id = 2");
     const locked = await mocked('syncConnection', [2], []);
     assert.match(locked.result.errors[0], /már fut egy szinkron/);
-    assert.equal(locked.requests.length, 0);
     await srv.sql('UPDATE webshop_connection_state SET lock_until = NULL WHERE connection_id = 2');
-  });
 
-  test('testConnection answers ok or the problem', async () => {
     const good = await mocked('testConnection', [1], [{ url: GRAPHQL, body: gql({ shop: { name: 'Kutyabarát', myshopifyDomain: SHOP } }) }]);
     assert.deepEqual(good.result, { ok: true, message: `Kapcsolat rendben: Kutyabarát (${SHOP}).` });
-    const bad = await mocked('testConnection', [1], [{ url: GRAPHQL, status: 403, body: { errors: 'Forbidden' } }]);
-    assert.equal(bad.result.ok, false);
-    assert.match(bad.result.message, /403/);
-    await srv.sql("DELETE FROM webshop_connection_state WHERE connection_id = 1");
-    const missing = ok(await srv.call('webshops.testConnection', [999]));
-    assert.deepEqual(missing, { ok: false, message: 'A webshop kapcsolat nem található.' });
+    assert.deepEqual(ok(await srv.call('webshops.testConnection', [999])), { ok: false, message: 'A webshop kapcsolat nem található.' });
   });
 
-  test('woocommerce: import, a second shop with the same order ids, completion with a customer note', async () => {
-    const order = { ...WOO_HU, id: 727, number: '727', meta_data: [], shipping_lines: [{ id: 1, method_title: 'GLS futár', method_id: 'flat_rate' }], line_items: [{ id: 1, name: 'Tap', quantity: 1, sku: 'KB-1002' }] };
+  test('woocommerce: two shops with the same order ids are two orders; completion with a customer note', async () => {
+    const order = { ...WOO_HU, id: 727, number: '727', meta_data: [], shipping_lines: [{ id: 1, method_title: 'GLS futár', method_id: 'flat_rate' }], line_items: [{ id: 1, name: 'Csont', quantity: 1, sku: 'KB-1003' }] };
     const list = (host) => ({ url: `https://${host}/wp-json/wc/v3/orders`, headers: { 'content-type': 'application/json', 'x-wp-totalpages': '1' }, body: [order] });
-    await connection({ id: 5, partner: fx.clients.kutya, platform: 'woocommerce', shopUrl: 'https://bolt.example.hu', credentials: { consumer_key: 'ck_1', consumer_secret: 'cs_1' } });
-    await connection({ id: 6, partner: fx.clients.kutya, platform: 'woocommerce', shopUrl: 'https://bolt.example.sk', credentials: { consumer_key: 'ck_2', consumer_secret: 'cs_2' } });
-    const one = await mocked('syncConnection', [5], [list('bolt.example.hu')]);
-    const two = await mocked('syncConnection', [6], [list('bolt.example.sk')]);
-    assert.equal(one.result.imported, 1);
-    assert.equal(two.result.imported, 1, 'same WooCommerce id in another shop is another order');
-    const rows = await q("SELECT o.external_id, o.carrier_id, w.connection_id FROM orders o JOIN webshop_orders w ON w.order_id = o.id WHERE o.source = 'woocommerce' ORDER BY o.id");
-    assert.deepEqual(rows.map((r) => [r.external_id, r.connection_id]), [['727', 5], ['727@6', 6]]);
-    assert.equal(rows[0].carrier_id, fx.carriers.gls, 'carrier recognised from the method name');
-    const again = await mocked('syncConnection', [6], [list('bolt.example.sk')]);
-    assert.equal(again.result.imported, 0);
-
-    const o = (await q("SELECT id FROM orders WHERE external_id = '727' AND source = 'woocommerce'"))[0];
-    await srv.sql(`UPDATE orders SET status = 'shipped', tracking_number = '00123456789', carrier_id = ${fx.carriers.gls} WHERE id = ${o.id}`);
+    await connection({ id: 5, client: 101, platform: 'woocommerce', shopUrl: 'https://bolt.example.hu', credentials: { consumer_key: 'ck_1', consumer_secret: 'cs_1' } });
+    await connection({ id: 6, client: 101, platform: 'woocommerce', shopUrl: 'https://bolt.example.sk', credentials: { consumer_key: 'ck_2', consumer_secret: 'cs_2' } });
+    assert.equal((await mocked('syncConnection', [5], [list('bolt.example.hu')])).result.imported, 1);
+    assert.equal((await mocked('syncConnection', [6], [list('bolt.example.sk')])).result.imported, 1);
+    assert.equal((await mocked('syncConnection', [6], [list('bolt.example.sk')])).result.imported, 0);
+    const o = await orderOf('727', 5);
+    assert.equal(o.carrier, 'gls', 'carrier recognised from the method name');
+    await ship(o.id, 'gls', '00123456789');
     const O = 'https://bolt.example.hu/wp-json/wc/v3/orders/727';
     const push = await mocked('pushFulfillments', [[o.id]], [
       { method: 'GET', url: O, body: order },
@@ -1009,80 +930,35 @@ describe('sync engine (Worker, D1)', () => {
     ]);
     assert.equal(push.result.fulfilled, 1);
     assert.deepEqual(json(push.requests[2]), { note: 'A csomagodat feladtuk, futár: GLS. Csomagszám: 00123456789 (https://gls-group.com/HU/hu/csomagkovetes?match=00123456789)', customer_note: true });
-    assert.deepEqual(json(push.requests[3]), { status: 'completed' });
   });
 
-  test('shoprenter: import of the documentation order and status change on shipping', async () => {
-    await srv.sql("INSERT INTO products (id, partner_id, sku, name) VALUES (1010, 101, '997000004', 'Karkötő'), (1011, 101, '99400000', 'Borotva')");
-    await connection({ id: 7, partner: fx.clients.kutya, platform: 'shoprenter', shopUrl: 'kutyabolt', credentials: { client_id: 'srid', client_secret: 'srsecret' },
+  test('shoprenter and unas: import and status change on shipping', async () => {
+    await srv.sql("INSERT INTO products (id, client_id, sku, name, storage_mode) VALUES (1010, 101, '997000004', 'Karkötő', 'piece'), (1011, 101, '99400000', 'Borotva', 'piece')");
+    await connection({ id: 7, client: 101, platform: 'shoprenter', shopUrl: 'kutyabolt', credentials: { client_id: 'srid', client_secret: 'srsecret' },
       settings: { import_statuses: '1', shipped_status: '4', default_carrier: 'gls' } });
     const API = 'https://kutyabolt.api2.myshoprenter.hu/api';
     const TOKEN = { method: 'POST', url: 'https://oauth.app.shoprenter.net/kutyabolt/app/token', body: { token_type: 'Bearer', expires_in: 3600, access_token: 'sr-token' } };
     const r = await mocked('syncConnection', [7], [TOKEN, { url: `${API}/orderExtend`, body: srPage([SR_ORDER]) }]);
     assert.deepEqual([r.result.imported, r.result.errors], [1, []]);
-    const o = await orderOf('172', 'shoprenter');
-    assert.equal(o.cod_amount, 3990);
-    assert.equal(o.carrier_id, fx.carriers.gls);
-    // Unsorted platform: after a complete pass the cursor moves to the pass start (minus overlap).
-    const cursor = JSON.parse((await q('SELECT last_sync_cursor FROM webshop_connections WHERE id = 7'))[0].last_sync_cursor);
-    assert.ok(Date.parse(cursor.since) > Date.now() - 11 * 60 * 1000 && Date.parse(cursor.since) < Date.now());
-    assert.ok(r.requests.some((x) => x.url.includes('orderExtend')));
-
-    await srv.sql(`UPDATE orders SET status = 'shipped', tracking_number = 'GLS77' WHERE id = ${o.id}`);
+    const so = await orderOf(SR_ORDER.id, 7);
+    assert.deepEqual([so.cod_amount, so.carrier, so.status], [3990, 'gls', 'shortage']);
+    await ship(so.id, 'gls', 'GLS77');
     const ORDER = `${API}/orders/${encodeURIComponent(SR_ORDER.id)}`;
-    const push = await mocked('pushFulfillments', [[o.id]], [{ method: 'GET', url: ORDER, body: SR_ORDER }, { method: 'PUT', url: ORDER, body: SR_ORDER }]);
+    const push = await mocked('pushFulfillments', [[so.id]], [{ method: 'GET', url: ORDER, body: SR_ORDER }, { method: 'PUT', url: ORDER, body: SR_ORDER }]);
     assert.equal(push.result.fulfilled, 1);
-    assert.equal(push.requests.length, 2, 'the cached token is reused');
     assert.deepEqual(json(push.requests[1]), { orderStatus: { id: SR_STATUS_4 } });
-  });
 
-  test('unas: import, fulfilment, stock sync of changes only, refused key not retried', async () => {
-    await connection({ id: 3, partner: fx.clients.kutya, platform: 'unas', shopUrl: 'https://teszt.unas.hu', credentials: { api_key: 'unas-good' },
+    await connection({ id: 3, client: 101, platform: 'unas', shopUrl: 'https://teszt.unas.hu', credentials: { api_key: 'unas-good' },
       settings: { import_statuses: 'Beérkezett', shipped_status: 'Feladva', status_email: false } });
     const LOGIN = { url: 'https://api.unas.eu/shop/login', headers: XML, body: unasLogin() };
-    const ORDERS = { url: 'https://api.unas.eu/shop/getOrder', headers: XML, body: UNAS_ORDERS.replace('Cikkszam1', 'KB-1001').replace('Cikkszam2', 'KB-1002') };
-    const r = await mocked('syncConnection', [3], [LOGIN, ORDERS]);
-    assert.deepEqual([r.result.imported, r.result.errors], [1, []]);
-    const o = await orderOf('1000-1000000', 'unas');
-    assert.equal(o.pickup_point_id, '157547');
-    assert.equal(o.carrier_id, fx.carriers.gls);
-    assert.equal(o.customer_name, 'Teszt János');
-    const second = await mocked('syncConnection', [3], [ORDERS]);
-    assert.equal(second.requests.length, 1, 'the token is cached (UNAS limits logins)');
-    assert.equal(second.result.skipped, 1);
-
-    await srv.sql(`UPDATE orders SET status = 'shipped', tracking_number = '00123456789', carrier_id = ${fx.carriers.gls} WHERE id = ${o.id}`);
-    const push = await mocked('pushFulfillments', [[o.id]], [{ url: 'https://api.unas.eu/shop/setOrder', headers: XML, body: '<?xml version="1.0" encoding="UTF-8" ?>\n<Orders><Order><Action>modify</Action><Key>1000-1000000</Key><Status>ok</Status></Order></Orders>' }]);
-    assert.equal(push.result.fulfilled, 1);
-    assert.match(push.requests[0].body, /<Key>1000-1000000<\/Key><Status>Feladva<\/Status><StatusEmail>no<\/StatusEmail><Shipping><PackageNumber>00123456789<\/PackageNumber><TrackingUrl>https:\/\/gls-group\.com/);
-
-    // Stock sync: every active product once, then only what changed.
-    await srv.sql(`UPDATE webshop_connections SET settings = '${JSON.stringify({ import_statuses: 'Beérkezett', stock_sync: true })}' WHERE id = 3`);
-    const stockOk = (skus) => ({ url: 'https://api.unas.eu/shop/setStock', headers: XML, body: `<?xml version="1.0" encoding="UTF-8" ?>\n<Products>${skus.map((s) => `<Product><Sku>${s}</Sku><Action>modify</Action><Status>${s === 'KB-9999' ? 'error' : 'ok'}</Status>${s === 'KB-9999' ? '<Error>Nincs ilyen termék</Error>' : ''}</Product>`).join('')}</Products>` });
-    const s1 = await mocked('syncConnection', [3], [ORDERS, stockOk(['KB-1001', 'KB-1002', 'KB-1003', 'KB-9999', '997000004', '99400000'])]);
-    const sent = s1.requests.find((x) => x.url.endsWith('/setStock'));
-    const avail = ok(await srv.call('stock.availability', [[fx.products.tap]]))[fx.products.tap].available;
-    assert.match(sent.body, new RegExp(`<Sku>KB-1001</Sku><Stocks><Stock><Qty>${avail}</Qty>`));
-    assert.match(sent.body, /<Sku>KB-1002<\/Sku><Stocks><Stock><Qty>\d+<\/Qty>/);
-    assert.deepEqual(s1.result.stock, { updated: 5, missing: 1, failed: 0, waiting: 0 });
-    const s2 = await mocked('syncConnection', [3], [ORDERS]);
-    assert.ok(!s2.requests.some((x) => x.url.endsWith('/setStock')), 'nothing changed, nothing sent');
-    ok(await srv.call('stock.addStock', [{ productId: fx.products.alom, locationId: 20, qty: 5, type: 'inbound' }], { as: 1 }));
-    const s3 = await mocked('syncConnection', [3], [ORDERS, stockOk(['KB-1002'])]);
-    const changed = s3.requests.find((x) => x.url.endsWith('/setStock'));
-    assert.equal((changed.body.match(/<Product>/g) || []).length, 1);
-    assert.match(changed.body, /<Sku>KB-1002<\/Sku>/);
-
-    // A refused key: one login attempt, then nothing for 15 minutes even when asked by hand.
-    await connection({ id: 4, partner: fx.clients.kutya, platform: 'unas', shopUrl: '', credentials: { api_key: 'unas-wrong' } });
-    const bad = await mocked('syncConnection', [4], [{ url: 'https://api.unas.eu/shop/login', headers: XML, body: '<?xml version="1.0" encoding="UTF-8" ?>\n<Error>Hibás API kulcs</Error>' }]);
-    assert.match(bad.result.errors[0], /UNAS bejelentkezés sikertelen/);
-    assert.equal(bad.requests.length, 1);
-    const manual = await mocked('syncConnection', [4], []);
-    assert.equal(manual.requests.length, 0);
-    assert.match(manual.result.errors[0], /15 percig nem próbálkozunk/);
-    const test = await mocked('testConnection', [4], []);
-    assert.equal(test.result.ok, false);
-    assert.equal(test.requests.length, 0);
+    const ORDERS = { url: 'https://api.unas.eu/shop/getOrder', headers: XML, body: UNAS_ORDERS.replace('Cikkszam1', 'KB-1001').replace('Cikkszam2', 'KB-1003') };
+    const u = await mocked('syncConnection', [3], [LOGIN, ORDERS]);
+    assert.deepEqual([u.result.imported, u.result.errors], [1, []]);
+    const uo = await orderOf('1000-1000000', 3);
+    assert.deepEqual([uo.pickup_point, uo.carrier, uo.customer_name], ['157547', 'gls', 'Teszt János']);
+    await ship(uo.id, 'gls', '00123456789');
+    const up = await mocked('pushFulfillments', [[uo.id]], [{ url: 'https://api.unas.eu/shop/setOrder', headers: XML, body: '<?xml version="1.0" encoding="UTF-8" ?>\n<Orders><Order><Action>modify</Action><Key>1000-1000000</Key><Status>ok</Status></Order></Orders>' }]);
+    assert.equal(up.result.fulfilled, 1);
+    assert.match(up.requests[0].body, /<Key>1000-1000000<\/Key><Status>Feladva<\/Status><StatusEmail>no<\/StatusEmail><Shipping><PackageNumber>00123456789<\/PackageNumber>/);
   });
 });

@@ -1,4 +1,4 @@
-// Encryption for stored third-party credentials (webshop API keys, courier and invoicing accounts).
+// Encryption for stored third-party credentials (webshop API keys, courier accounts).
 // AES-256-GCM with the ENCRYPTION_KEY secret (32 random bytes, base64). Format: "v1:<iv b64>:<data b64>".
 // Credentials are decrypted only inside the Worker and are never returned to the browser.
 

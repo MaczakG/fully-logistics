@@ -13,7 +13,7 @@ A WMS a `wms` mini PC-n fut Dockerben, kívülről a `https://app.fully.hu` cím
 | Kód | `/opt/fully-wms/repo`, követett ág: `main` (MaczakG/fully-logistics, csak olvasási deploy kulcs) |
 | Docker-fájlok és `.env` | `/opt/fully-wms/repo/app/deploy/docker` |
 | Konténerek | `docker-wms-1` (WMS, csak `127.0.0.1:8787`), `docker-tunnel-1` (Cloudflare Tunnel) |
-| Adatok | `/var/lib/fully-wms`: adatbázis `fully-app.sqlite`, feltöltött fájlok `files/` |
+| Adatok | `/var/lib/fully-wms`: adatbázis `wms.sqlite`, feltöltött fájlok `files/`; a folyamat-specifikáció szerinti újraépítés (2026. december) előtti verzió adatbázisa érintetlenül: `fully-app.sqlite` |
 | Helyi mentések | `/var/backups/fully-wms`, minden éjjel 02:30, 30 napig |
 | Második mentés | Google Drive mappa (rclone `gdrive`), 90 napig |
 | Szkriptek | `/usr/local/sbin/fully-wms-update`, `/usr/local/sbin/fully-wms-backup` |
@@ -73,9 +73,9 @@ Ezután a tároló nincs ágon, ezért a következő `fully-wms-update` előtt �
 4. Töröld a régi naplófájlokat, és tedd a helyére a mentést (az időbélyeget cseréld le):
 
 ```bash
-sudo rm -f /var/lib/fully-wms/fully-app.sqlite-wal /var/lib/fully-wms/fully-app.sqlite-shm
-sudo sh -c 'gunzip -c /var/backups/fully-wms/db-<időbélyeg>.sqlite.gz > /var/lib/fully-wms/fully-app.sqlite'
-sudo chown 1000:1000 /var/lib/fully-wms/fully-app.sqlite
+sudo rm -f /var/lib/fully-wms/wms.sqlite-wal /var/lib/fully-wms/wms.sqlite-shm
+sudo sh -c 'gunzip -c /var/backups/fully-wms/db-<időbélyeg>.sqlite.gz > /var/lib/fully-wms/wms.sqlite'
+sudo chown 1000:1000 /var/lib/fully-wms/wms.sqlite
 ```
 
 5. Ha a feltöltött fájlok is kellenek: `sudo tar -xzf /var/backups/fully-wms/files-<időbélyeg>.tar.gz -C /var/lib/fully-wms`

@@ -1,4 +1,5 @@
-// Webshop integrations (Shopify, WooCommerce, Shoprenter, UNAS): order import and fulfilment.
+// Webshop integrations (Shopify, WooCommerce, Shoprenter, UNAS): order import (MR1), cancellations
+// and fulfilment (CS8). docs/specifikacio.md 4. and 5.
 //
 // Contract used by the rest of the app:
 //   listPlatforms()                       -> [{ code, name, credentialFields, settingFields, shopUrl }]
@@ -6,7 +7,7 @@
 //        shopUrl: { label, placeholder, help } for the shop address field of the connection form
 //   syncAll(env)                          -> Promise<void>  cron: import new orders from every active connection
 //   syncConnection(env, connectionId)     -> Promise<{ imported, skipped, errors }>  (errors: Hungarian strings;
-//        also cancelled, fulfilled, stock, partial)
+//        also cancelled, fulfilled, partial)
 //   pushFulfillments(env, orderIds)       -> Promise<void>  after shipping: send tracking numbers back
 //   testConnection(env, connectionId)     -> Promise<{ ok, message }>
 //   listPendingOrders(env, connectionId)  -> Promise<[{ remote_id, external_number, error, attempts, first_seen_at, last_attempt_at }]>
@@ -16,18 +17,20 @@
 // one platform and returns normalised orders (common.js remoteOrder); this file does the rest:
 //
 // Import: orders changed since last_sync_cursor are read page by page. New ones go through
-// createOrder() (source = platform, external_id = the platform's order id, so re-reading is safe)
+// createOrder() (source = platform; the shop's order id is kept in webshop_orders, so re-reading is safe)
 // and are remembered in webshop_orders (which connection, the id the shop API uses). Orders the
 // warehouse cannot take yet (unknown SKU, SKU missing in the shop ...) wait in
 // webshop_pending_orders with a clear error and are retried on later syncs. Orders cancelled in
-// the shop are cancelled here too while still new or on hold.
+// the shop are cancelled here too (cancelOrder: before picking the reservation is released,
+// after it the shift lead gets a to-do to put the goods back).
 //
 // Cursor: adapters with sorted results (Shopify, WooCommerce, UNAS) move it to the last processed
 // order's update time after every order. Shoprenter has no documented order, so the whole window
 // is paged through (page remembered between runs) before the cursor moves to the pass start.
 //
-// Fulfilment: shipped orders from a webshop are reported back with tracking number, carrier and
-// tracking URL; failures are retried with backoff by every sync of the connection.
+// Fulfilment: shipped orders from a webshop are reported back with the parcel numbers of their
+// packages, carrier and tracking URL; failures are retried with backoff by every sync of the
+// connection.
 //
 // Limits: every run has a budget of D1 queries plus HTTP calls (a Worker invocation may make 1000
 // subrequests), and stops gracefully when it runs out; the next run continues. Refused credentials
@@ -39,12 +42,14 @@ import { HttpError } from '../../lib/http.js';
 import { audit, integrationLog } from '../../lib/audit.js';
 import { decryptJson, encryptJson } from '../../lib/crypto.js';
 import { sha256Hex } from '../../lib/auth.js';
-import { createOrder } from '../../lib/order-create.js';
-import { addOrderEvent, setOrderStatus } from '../../lib/orders.js';
-import { availability } from '../../lib/stock.js';
-import { CARRIERS, STATUSES } from '../../lib/constants.js';
+import { addOrderEvent, cancelOrder, createOrder } from '../../lib/orders.js';
+import { CARRIERS } from '../../lib/constants.js';
 import { budapestTime, nowIso } from '../../lib/time.js';
-import { trackingUrl } from '../couriers/index.js';
+import * as gls from '../couriers/gls.js';
+import * as dpd from '../couriers/dpd.js';
+import * as foxpost from '../couriers/foxpost.js';
+import * as mpl from '../couriers/mpl.js';
+import * as dhl from '../couriers/dhl.js';
 import { SHOP_URL_HINTS, WebshopError, createHttp, defaultFetch, defaultSleep, readSettings } from './common.js';
 import { scriptedFetch } from './testing.js';
 import * as shopify from './shopify.js';
@@ -64,7 +69,6 @@ const MAX_PAGES = 10;
 const PENDING_RETRY = 20;
 const PUSH_PER_RUN = 25;
 const PUSH_MAX_ATTEMPTS = 10;
-const STOCK_PER_RUN = { shopify: 100, woocommerce: 40, shoprenter: 25, unas: 100 };
 const LOCK_MS = 5 * 60 * 1000;
 const UNSORTED_OVERLAP_MS = 10 * 60 * 1000;
 const UNAS_MANUAL_RETRY_MS = 15 * 60 * 1000;
@@ -98,14 +102,15 @@ function makeDeps(opts = {}) {
   };
 }
 
-const systemCtx = (env) => ({ env, user: null, apiPartner: null, waitUntil: () => {} });
+const systemCtx = (env) => ({ env, user: null, device: '', waitUntil: () => {} });
+const COURIERS = { gls, dpd, foxpost, mpl, dhl };
 
 const messageOf = (err) => (err instanceof WebshopError || err instanceof HttpError ? err.message : `Váratlan hiba: ${String((err && err.message) || err).slice(0, 300)}`);
 
 async function loadConnection(env, id) {
   const row = await first(env.DB,
-    `SELECT c.*, p.name AS partner_name, p.status AS partner_status, p.type AS partner_type
-     FROM webshop_connections c JOIN partners p ON p.id = c.partner_id WHERE c.id = ?`, id);
+    `SELECT c.*, cl.name AS client_name, cl.active AS client_active
+     FROM webshop_connections c JOIN clients cl ON cl.id = c.client_id WHERE c.id = ?`, id);
   if (!row) return null;
   const platform = PLATFORMS[row.platform] || null;
   let credentials = null;
@@ -123,7 +128,7 @@ async function loadConnection(env, id) {
 function unusable(conn) {
   if (!conn.platformDef) return `Ismeretlen webshop platform: ${conn.platform}.`;
   if (!conn.active) return 'A webshop kapcsolat ki van kapcsolva.';
-  if (conn.partner_type !== 'client' || conn.partner_status !== 'active') return 'Az ügyfél inaktív, a kapcsolat szünetel.';
+  if (!conn.client_active) return 'Az ügyfél inaktív, a kapcsolat szünetel.';
   if (conn.credentialError) return conn.credentialError;
   return '';
 }
@@ -211,7 +216,7 @@ function connectClient(env, conn, state, deps) {
       deps.budget.spend(1);
       try {
         await integrationLog(env, {
-          system: conn.platform, direction: 'out', partnerId: conn.partner_id, action: e.action, ok: e.ok, status: e.status, message: e.message,
+          system: conn.platform, direction: 'out', clientId: conn.client_id, action: e.action, ok: e.ok, status: e.status, message: e.message,
           refType: 'webshop_connection', refId: conn.id,
         });
       } catch (err) {
@@ -246,7 +251,6 @@ function fieldMessage(err) {
   return values.length ? values.join('; ') : err.message;
 }
 
-const isUnique = (err) => /UNIQUE constraint failed/i.test(String((err && err.message) || ''));
 
 async function savePending(env, conn, o, message, seen) {
   const prev = seen.pending.get(o.remoteId);
@@ -277,21 +281,11 @@ async function importOne(env, ctx, conn, o, deps, result, seen) {
     result.errors.push(`${label(o)}: ${msg}`);
     return;
   }
-  deps.budget.spend(14);
-  const input = { ...o.input, partner_id: conn.partner_id, source: conn.platform, external_id: o.externalId, external_number: String(o.number || ''), lines: o.lines };
+  deps.budget.spend(20);
+  const input = { ...o.input, client_id: conn.client_id, source: conn.platform, external_number: String(o.number || ''), lines: o.lines };
   let r;
   try {
-    try {
-      r = await createOrder(ctx, input);
-    } catch (err) {
-      if (!isUnique(err)) throw err;
-      r = await createOrder(ctx, input); // imported by a parallel run a moment ago: answers the duplicate
-    }
-    if (r.duplicate) {
-      // Same platform order id in another shop of the same partner (WooCommerce ids are per site).
-      const owner = await first(env.DB, 'SELECT connection_id FROM webshop_orders WHERE order_id = ?', r.id);
-      if (owner && owner.connection_id !== conn.id) r = await createOrder(ctx, { ...input, external_id: `${o.externalId}@${conn.id}` });
-    }
+    r = await createOrder(ctx, input);
   } catch (err) {
     if (err instanceof HttpError && err.status === 400) {
       const msg = fieldMessage(err);
@@ -304,36 +298,22 @@ async function importOne(env, ctx, conn, o, deps, result, seen) {
   await run(env.DB, 'INSERT OR IGNORE INTO webshop_orders (order_id, connection_id, remote_id, remote_number) VALUES (?, ?, ?, ?)',
     r.id, conn.id, o.remoteId, String(o.number || ''));
   await dropPending(env, conn, o.remoteId, seen);
-  if (r.duplicate) result.skipped++;
-  else result.imported++;
+  result.imported++;
 }
 
-// The order was cancelled in the shop after we imported it: cancel it here too while nobody has
-// started working on it, otherwise leave a warning on the timeline. Happens once per order.
+// The order was cancelled in the shop after we imported it: cancelled here too (before picking
+// the reservation is released, after it the shift lead gets a to-do), or a note when the
+// connection does not cancel or the order has already left. Happens once per order.
 async function remoteCancelled(env, ctx, conn, mapped, result) {
   const name = conn.platformDef.name;
-  let cancelled = false;
-  if (conn.settings.cancel_sync && ['new', 'hold'].includes(mapped.status) && !mapped.wave_id) {
-    try {
-      await setOrderStatus(ctx, mapped.order_id, 'cancelled', `Sztornózva: a rendelést törölték a webshopban (${name}).`);
-      await audit(ctx, { module: 'orders', action: 'delete', entity: 'order', entityId: mapped.order_id, summary: `${mapped.number} sztornózva, mert törölték a webshopban (${name})` });
-      result.cancelled++;
-      cancelled = true;
-    } catch (err) {
-      if (!(err instanceof HttpError && err.status === 409)) throw err; // moved on in the meantime
-    }
-  }
-  if (!cancelled) {
-    const current = await first(env.DB, 'SELECT status FROM orders WHERE id = ?', mapped.order_id);
-    const status = current ? current.status : mapped.status;
-    if (status !== 'cancelled') {
-      const st = STATUSES.order[status];
-      const where = mapped.wave_id && ['new', 'hold'].includes(status) ? 'már komissiós hullámba került' : `már „${st ? st.label : status}” állapotú`;
-      const text = conn.settings.cancel_sync
-        ? `Figyelem: a rendelést törölték a webshopban (${name}), de ${where}, ezért nem sztornóztuk. Állítsátok meg kézzel, ha még lehet.`
-        : `Figyelem: a rendelést törölték a webshopban (${name}).`;
-      await addOrderEvent(ctx, mapped.order_id, 'sync', text);
-    }
+  if (conn.settings.cancel_sync && !['shipped', 'cancelled'].includes(mapped.status)) {
+    await cancelOrder(ctx, mapped.order_id, `A rendelést törölték a webshopban (${name}).`);
+    await audit(ctx, { module: 'orders', action: 'cancel', entity: 'order', entityId: mapped.order_id, summary: `${mapped.number} törölve, mert törölték a webshopban (${name})` });
+    result.cancelled++;
+  } else if (mapped.status !== 'cancelled') {
+    await addOrderEvent(ctx, mapped.order_id, mapped.status === 'shipped'
+      ? `Figyelem: a rendelést törölték a webshopban (${name}), de már feladtuk.`
+      : `Figyelem: a rendelést törölték a webshopban (${name}).`);
   }
   await run(env.DB, 'UPDATE webshop_orders SET remote_cancelled_at = ? WHERE order_id = ?', nowIso(), mapped.order_id);
 }
@@ -341,7 +321,7 @@ async function remoteCancelled(env, ctx, conn, mapped, result) {
 async function handleRemote(env, ctx, conn, o, deps, result, seen) {
   deps.budget.spend(2);
   const mapped = await first(env.DB,
-    `SELECT w.order_id, w.remote_cancelled_at, o.status, o.number, o.wave_id FROM webshop_orders w JOIN orders o ON o.id = w.order_id
+    `SELECT w.order_id, w.remote_cancelled_at, o.status, o.number FROM webshop_orders w JOIN orders o ON o.id = w.order_id
      WHERE w.connection_id = ? AND w.remote_id = ?`, conn.id, o.remoteId);
   if (mapped) {
     if (o.state === 'cancelled' && !mapped.remote_cancelled_at) await remoteCancelled(env, ctx, conn, mapped, result);
@@ -432,9 +412,9 @@ export async function listPendingOrders(env, connectionId) {
 
 const splitTracking = (t) => String(t || '').split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
 
-async function safeTrackingUrl(code, number) {
+function safeTrackingUrl(code, number) {
   try {
-    return (code && number && (await trackingUrl(code, number))) || '';
+    return (COURIERS[code] && number && COURIERS[code].trackingUrl(number)) || '';
   } catch {
     return '';
   }
@@ -447,16 +427,14 @@ const connectionLevel = (err) => err instanceof WebshopError && ['auth', 'rate',
 async function pushOne(env, ctx, conn, client, orderId, deps, result) {
   deps.budget.spend(8);
   const o = await first(env.DB,
-    `SELECT o.id, o.number, o.status, o.tracking_number, o.fulfillment_synced_at, c.carrier_code, c.name AS carrier_name,
-            w.remote_id, w.remote_number, w.fulfillment_attempts
-     FROM orders o JOIN webshop_orders w ON w.order_id = o.id LEFT JOIN partners c ON c.id = o.carrier_id
-     WHERE o.id = ? AND w.connection_id = ?`, orderId, conn.id);
-  if (!o || o.fulfillment_synced_at || !['shipped', 'delivered'].includes(o.status)) return;
+    `SELECT o.id, o.number, o.status, o.carrier, o.fulfillment_synced_at, w.remote_id, w.remote_number, w.fulfillment_attempts,
+       (SELECT GROUP_CONCAT(tracking_number, ' ') FROM packages WHERE order_id = o.id AND tracking_number <> '') AS tracking_number
+     FROM orders o JOIN webshop_orders w ON w.order_id = o.id WHERE o.id = ? AND w.connection_id = ?`, orderId, conn.id);
+  if (!o || o.fulfillment_synced_at || o.status !== 'shipped') return;
   const numbers = splitTracking(o.tracking_number);
-  const code = o.carrier_code || '';
-  const urls = [];
-  for (const n of numbers) urls.push(await safeTrackingUrl(code, n));
-  const carrierName = code && code !== 'other' && CARRIERS[code] ? CARRIERS[code] : o.carrier_name || '';
+  const code = o.carrier || '';
+  const urls = numbers.map((n) => safeTrackingUrl(code, n));
+  const carrierName = CARRIERS[code] || '';
   try {
     const out = await client.fulfill({ remoteId: o.remote_id, number: o.remote_number, trackingNumbers: numbers, trackingUrls: urls, carrierCode: code, carrierName });
     await batch(env.DB, [
@@ -464,7 +442,7 @@ async function pushOne(env, ctx, conn, client, orderId, deps, result) {
       stmt(env.DB, "UPDATE webshop_orders SET fulfillment_error = '', fulfillment_next_at = NULL WHERE order_id = ?", o.id),
     ]);
     const tracking = numbers.length ? `, csomagszám: ${numbers.join(', ')}` : ', csomagszám nélkül';
-    await addOrderEvent(ctx, o.id, 'sync', out && out.already
+    await addOrderEvent(ctx, o.id, out && out.already
       ? `A rendelés már teljesítve volt a webshopban (${conn.platformDef.name}).`
       : `Feladás visszaküldve a webshopba (${conn.platformDef.name})${tracking}.`);
     result.fulfilled++;
@@ -476,8 +454,8 @@ async function pushOne(env, ctx, conn, client, orderId, deps, result) {
     const next = new Date(Date.now() + Math.min(10 * 2 ** (attempts - 1), 12 * 60) * 60 * 1000).toISOString();
     await run(env.DB, 'UPDATE webshop_orders SET fulfillment_attempts = ?, fulfillment_error = ?, fulfillment_next_at = ? WHERE order_id = ?',
       attempts, msg.slice(0, 1000), next, o.id);
-    if (attempts === 1) await addOrderEvent(ctx, o.id, 'sync', `Nem sikerült visszaküldeni a feladást a webshopba: ${msg} Később újrapróbáljuk.`);
-    else if (attempts >= PUSH_MAX_ATTEMPTS) await addOrderEvent(ctx, o.id, 'sync', `A feladás visszaküldése a webshopba ${attempts} próbálkozás után sem sikerült, nem próbáljuk tovább: ${msg}`);
+    if (attempts === 1) await addOrderEvent(ctx, o.id, `Nem sikerült visszaküldeni a feladást a webshopba: ${msg} Később újrapróbáljuk.`);
+    else if (attempts >= PUSH_MAX_ATTEMPTS) await addOrderEvent(ctx, o.id, `A feladás visszaküldése a webshopba ${attempts} próbálkozás után sem sikerült, nem próbáljuk tovább: ${msg}`);
     result.errors.push(`${o.number}: ${msg}`);
   }
 }
@@ -485,7 +463,7 @@ async function pushOne(env, ctx, conn, client, orderId, deps, result) {
 async function pushPendingForConnection(env, ctx, conn, client, deps, result) {
   const rows = await all(env.DB,
     `SELECT w.order_id FROM webshop_orders w JOIN orders o ON o.id = w.order_id
-     WHERE w.connection_id = ? AND o.fulfillment_synced_at IS NULL AND o.status IN ('shipped', 'delivered')
+     WHERE w.connection_id = ? AND o.fulfillment_synced_at IS NULL AND o.status = 'shipped'
        AND w.fulfillment_attempts < ? AND (w.fulfillment_next_at IS NULL OR w.fulfillment_next_at <= ?)
      ORDER BY o.shipped_at, o.id LIMIT ?`, conn.id, PUSH_MAX_ATTEMPTS, nowIso(), PUSH_PER_RUN);
   for (const r of rows) {
@@ -495,43 +473,6 @@ async function pushPendingForConnection(env, ctx, conn, client, deps, result) {
     }
     await pushOne(env, ctx, conn, client, r.order_id, deps, result);
   }
-}
-
-// ---------------------------------------------------------------- stock
-
-async function syncStock(env, conn, client, deps, result) {
-  if (deps.budget.left < 150) return;
-  const products = await all(env.DB, 'SELECT id, sku FROM products WHERE partner_id = ? AND active = 1 ORDER BY id LIMIT 5000', conn.partner_id);
-  if (!products.length) return;
-  deps.budget.spend(2 * Math.ceil(products.length / 90) + 3);
-  const avail = await availability(env.DB, products.map((p) => p.id));
-  const last = new Map((await all(env.DB, 'SELECT sku, qty, missing, synced_at FROM webshop_stock_sync WHERE connection_id = ?', conn.id)).map((r) => [r.sku, r]));
-  const dayAgo = Date.now() - 24 * 3600 * 1000;
-  const changed = [];
-  for (const p of products) {
-    const qty = Math.max(0, avail[p.id] ? avail[p.id].available : 0);
-    const prev = last.get(p.sku);
-    if (prev && prev.qty === qty && (!prev.missing || Date.parse(prev.synced_at) > dayAgo)) continue;
-    changed.push({ sku: p.sku, qty });
-  }
-  const items = changed.slice(0, STOCK_PER_RUN[conn.platform] || 25);
-  if (!items.length) return;
-  deps.budget.spend(items.length);
-  const out = await client.pushStock(items);
-  const at = nowIso();
-  const qtyOf = new Map(items.map((i) => [i.sku, i.qty]));
-  const upsert = (sku, missing) => stmt(env.DB,
-    `INSERT INTO webshop_stock_sync (connection_id, sku, qty, missing, synced_at) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT (connection_id, sku) DO UPDATE SET qty = excluded.qty, missing = excluded.missing, synced_at = excluded.synced_at`,
-    conn.id, sku, qtyOf.get(sku), missing ? 1 : 0, at);
-  const statements = [
-    ...out.updated.map((sku) => upsert(sku, false)),
-    ...out.missing.map((sku) => upsert(sku, true)),
-    ...out.failed.map((f) => upsert(f.sku, true)),
-  ];
-  if (statements.length) await batch(env.DB, statements);
-  result.stock = { updated: out.updated.length, missing: out.missing.length, failed: out.failed.length, waiting: Math.max(changed.length - items.length, 0) };
-  if (out.failed.length) result.errors.push(`Készlet: ${out.failed.slice(0, 3).map((f) => `${f.sku}: ${f.message}`).join('; ')}`);
 }
 
 // ---------------------------------------------------------------- contract
@@ -571,7 +512,6 @@ export async function syncConnection(env, connectionId, opts = {}) {
     await retryPending(env, ctx, conn, deps, result, seen);
     await importOrders(env, ctx, conn, client, deps, result, seen, progress);
     if (conn.settings.push_fulfillment) await pushPendingForConnection(env, ctx, conn, client, deps, result);
-    if (conn.settings.stock_sync && client.pushStock) await syncStock(env, conn, client, deps, result);
   } catch (err) {
     fatal = err;
     if (!(err instanceof WebshopError) && !(err instanceof HttpError)) console.error(`webshop sync ${conn.id} failed`, err && err.stack ? err.stack : err);
@@ -600,8 +540,8 @@ const unasMaintenance = () => {
 export async function syncAll(env, opts = {}) {
   const budget = opts.budget || newBudget();
   const rows = await all(env.DB,
-    `SELECT c.id, c.platform FROM webshop_connections c JOIN partners p ON p.id = c.partner_id
-     WHERE c.active = 1 AND p.status = 'active' AND p.type = 'client' ORDER BY COALESCE(c.last_sync_at, ''), c.id`);
+    `SELECT c.id, c.platform FROM webshop_connections c JOIN clients cl ON cl.id = c.client_id
+     WHERE c.active = 1 AND cl.active = 1 ORDER BY COALESCE(c.last_sync_at, ''), c.id`);
   const results = [];
   for (const r of rows) {
     if (budget.left < 100) break;

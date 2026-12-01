@@ -1,3 +1,0 @@
-#!/bin/bash
-# Stand-in for caddy: "caddy validate" accepts any file that has a site block.
-grep -q '{' "$3" && exit 0 || exit 1

@@ -1,85 +1,88 @@
 /* App shell: first-run setup, login, top bar with the main menu, hash router.
    Views register themselves in views/*.js:
 
-     FL.view('orders', {
-       title: 'Megrendelések',
+     FL.view('stock', {
        async render(root, ctx) { ... }   // root: an empty <section>; ctx: { params, query, path }
      });
 
-   Routes are "#/<route>/<param>/<param>?a=1". MODULES below give each route its view, name and
-   the permission module that guards it; MENU is the main menu across the top. An entry without
-   "view" permission is hidden from the menu, and its route shows a message instead. */
+   Routes are "#/<route>/<param>/<param>?a=1". MODULES give each route its view and the roles that
+   may open it; MENU is the main menu across the top (desktop). Three faces (docs/UJRAEPITES.md):
+     - desktop: administrator and shift lead (menu across the top);
+     - handheld (kézi eszköz): the operator always, the shift lead and the administrator on demand
+       (button in the user menu), and everyone on a phone: big tiles, one step per screen;
+     - client portal: the client's own to-dos and records. */
 (() => {
   'use strict';
   const FL = window.FL;
   const { html, ui } = FL;
 
+  const STAFF = ['admin', 'shift_lead', 'operator'];
+  const LEADS = ['admin', 'shift_lead'];
   const MODULES = [
-    { key: 'inbound', route: 'betarolas', label: 'Betárolás' },
-    { key: 'orders', route: 'megrendelesek', label: 'Megrendelések' },
-    { key: 'picking', route: 'komissio', label: 'Komissió' },
-    { key: 'counts', route: 'leltar', label: 'Leltár' },
-    { key: 'stock', route: 'keszlet', label: 'Készlet' },
-    { key: 'history', route: 'rendelestortenet', label: 'Rendeléstörténet' },
-    { key: 'transport', route: 'fuvarszervezes', label: 'Fuvarszervezés' },
-    { key: 'partners', route: 'partnerek', label: 'Partnerek' },
-    { key: 'quotes', route: 'ajanlatkeszito', label: 'Ajánlatkészítő' },
-    { key: 'billing', route: 'elszamolas', label: 'Elszámolás' },
-    { key: 'settings', route: 'beallitasok', label: 'Beállítások' },
-    { key: 'users', route: 'felhasznalok', label: 'Felhasználók' },
+    { key: 'handheld', route: 'kezi', label: 'Kézi eszköz', roles: STAFF },
+    { key: 'todos', route: 'teendok', label: 'Teendők', roles: ['admin', 'shift_lead', 'client'] },
+    { key: 'receipts', route: 'atvetelek', label: 'Átvételek', roles: ['admin', 'shift_lead', 'client'] },
+    { key: 'putaway', route: 'betarolas', label: 'Betárolás', roles: LEADS },
+    { key: 'orders', route: 'rendelesek', label: 'Rendelések', roles: LEADS },
+    { key: 'picking', route: 'kiszedes', label: 'Kiszedés', roles: LEADS },
+    { key: 'handovers', route: 'atadasok', label: 'Átadások', roles: LEADS },
+    { key: 'returns', route: 'visszaruk', label: 'Visszáruk', roles: ['admin', 'shift_lead', 'client'] },
+    { key: 'transfers', route: 'attar', label: 'Áttárolás', roles: LEADS },
+    { key: 'stock', route: 'keszlet', label: 'Készlet', roles: STAFF },
+    { key: 'masterdata', route: 'torzsadatok', label: 'Törzsadatok', roles: LEADS },
+    { key: 'settings', route: 'beallitasok', label: 'Beállítások', roles: LEADS },
   ];
-  // The main menus and their entries; an entry opens a page (path) of a module (key).
+  // The main menus and their entries; an entry opens a page (path) of a module (key). An entry may
+  // narrow the module's roles.
   const MENU = [
-    { title: 'Mozgások', items: [
-      { key: 'inbound', path: 'betarolas', label: 'Betárolás' },
-      { key: 'orders', path: 'megrendelesek', label: 'Megrendelések' },
-      { key: 'picking', path: 'komissio', label: 'Komissió' },
-      { key: 'counts', path: 'leltar', label: 'Leltár' },
-      { key: 'transport', path: 'fuvarszervezes', label: 'Futárátadás' },
+    { title: 'Teendők', items: [
+      { key: 'todos', path: 'teendok', label: 'Teendők' },
     ] },
-    { title: 'Fuvarszervezés', items: [
-      { key: 'transport', path: 'fuvarszervezes/tervezo', label: 'Fuvartervező' },
-      { key: 'transport', path: 'fuvarszervezes/teherautok', label: 'Teherautók' },
-      { key: 'transport', path: 'fuvarszervezes/fuvarok', label: 'Egyedi fuvarok' },
+    { title: 'Folyamatok', items: [
+      { key: 'receipts', path: 'atvetelek', label: 'Átvételek' },
+      { key: 'putaway', path: 'betarolas', label: 'Betárolás' },
+      { key: 'orders', path: 'rendelesek', label: 'Rendelések' },
+      { key: 'picking', path: 'kiszedes', label: 'Kiszedés' },
+      { key: 'handovers', path: 'atadasok', label: 'Átadások' },
+      { key: 'returns', path: 'visszaruk', label: 'Visszáruk' },
+      { key: 'transfers', path: 'attar', label: 'Áttárolás' },
     ] },
-    { title: 'Lekérdezések', items: [
+    { title: 'Készlet', items: [
       { key: 'stock', path: 'keszlet', label: 'Készlet' },
-      { key: 'stock', path: 'keszlet/mozgasok', label: 'Készletmozgások' },
-      { key: 'stock', path: 'keszlet/foglaltsag', label: 'Foglaltság' },
-      { key: 'stock', path: 'keszlet/terkep', label: 'Raktártérkép' },
-      { key: 'history', path: 'rendelestortenet', label: 'Rendeléstörténet' },
+      { key: 'stock', path: 'keszlet/mozgasok', label: 'Mozgásnapló', roles: LEADS },
+      { key: 'stock', path: 'keszlet/szkennelesek', label: 'Szkennelésnapló', roles: LEADS },
     ] },
-    { title: 'Számlázás', items: [
-      { key: 'billing', path: 'elszamolas', label: 'Havi elszámolások' },
-      { key: 'billing', path: 'elszamolas/tetelek', label: 'Egyedi tételek és munkaórák' },
-      { key: 'quotes', path: 'ajanlatkeszito', label: 'Ajánlatok' },
+    { title: 'Törzsadatok', items: [
+      { key: 'masterdata', path: 'torzsadatok/ugyfelek', label: 'Ügyfelek' },
+      { key: 'masterdata', path: 'torzsadatok/cikkek', label: 'Cikkek' },
+      { key: 'masterdata', path: 'torzsadatok/helyek', label: 'Helyek' },
+      { key: 'masterdata', path: 'torzsadatok/csomagoloanyagok', label: 'Csomagolóanyagok' },
     ] },
-    { title: 'Alapadatok', items: [
-      { key: 'partners', path: 'partnerek', label: 'Partnerek' },
-      { key: 'stock', path: 'keszlet/cikktorzs', label: 'Cikktörzs' },
-      { key: 'settings', path: 'beallitasok/raktarhelyek', label: 'Raktárhelyek' },
-      { key: 'settings', path: 'beallitasok/meretek', label: 'Méretek' },
-      { key: 'settings', path: 'beallitasok/alaptarifak', label: 'Alap tarifák' },
-    ] },
-    { title: 'Beállítás', items: [
-      { key: 'settings', path: 'beallitasok/cegadatok', label: 'Cégadatok' },
-      { key: 'settings', path: 'beallitasok/raktar', label: 'Raktár' },
+    { title: 'Beállítások', items: [
+      { key: 'settings', path: 'beallitasok/felhasznalok', label: 'Felhasználók' },
+      { key: 'settings', path: 'beallitasok/altalanos', label: 'Általános', roles: ['admin'] },
+      { key: 'settings', path: 'beallitasok/webshopok', label: 'Webshop kapcsolatok' },
       { key: 'settings', path: 'beallitasok/futarok', label: 'Futárszolgálatok' },
-      { key: 'settings', path: 'beallitasok/szamlazo', label: 'Számlázó' },
-      { key: 'users', path: 'felhasznalok/lista', label: 'Felhasználók' },
-      { key: 'users', path: 'felhasznalok/jogosultsagok', label: 'Jogosultságok' },
-      { key: 'settings', path: 'beallitasok/naplo', label: 'Napló' },
+      { key: 'settings', path: 'beallitasok/emailek', label: 'Kimenő e-mailek' },
     ] },
   ];
   const ENTRIES = MENU.flatMap((g) => g.items.map((i) => ({ ...i, group: g.title })));
   const byRoute = Object.fromEntries(MODULES.map((m) => [m.route, m]));
   FL.routes = Object.fromEntries(MODULES.map((m) => [m.key, `#/${m.route}`]));
 
-  FL.state = { me: null, permissions: {}, meta: null };
-  // Phone width: the app works like a hand terminal (PDA). Home screen with big tiles instead of the
-  // main menu, a back button in the top bar, large touch targets (css: "PDA" section of app.css).
+  FL.state = { me: null, meta: null };
+  FL.role = () => (FL.state.me ? FL.state.me.user.role.key : '');
+  FL.allowed = (roles) => roles.includes(FL.role());
+  FL.isLead = () => FL.allowed(LEADS);
+  const moduleOf = (key) => MODULES.find((m) => m.key === key);
+  const entryAllowed = (i) => FL.allowed(i.roles || moduleOf(i.key).roles);
+
+  // Handheld (kézi eszköz): the operator always; a lead who switched to it; anyone on a phone.
   const pdaQuery = window.matchMedia('(max-width: 640px)');
-  FL.pda = () => pdaQuery.matches;
+  const HH_KEY = 'fl-handheld';
+  const hhChosen = () => { try { return localStorage.getItem(HH_KEY) === '1'; } catch { return false; } };
+  FL.handheld = () => FL.role() === 'operator' || (STAFF.includes(FL.role()) && (hhChosen() || pdaQuery.matches));
+  FL.pda = FL.handheld;
   FL.app = {};
 
   const appEl = () => document.getElementById('app');
@@ -211,7 +214,7 @@
 
   /* ------------------------------------------------------------ shell */
   function visibleGroups() {
-    return MENU.map((g) => ({ ...g, items: g.items.filter((i) => FL.can(i.key, 'view')) })).filter((g) => g.items.length);
+    return MENU.map((g) => ({ ...g, items: g.items.filter(entryAllowed) })).filter((g) => g.items.length);
   }
 
   // The menu entry of a page: the longest entry path the page's path starts with (matched). A
@@ -231,6 +234,8 @@
   function renderShell() {
     const me = FL.state.me;
     appEl().removeAttribute('aria-busy');
+    appEl().classList.toggle('app--handheld', FL.handheld());
+    appEl().classList.toggle('app--portal', FL.role() === 'client');
     appEl().innerHTML = String(html`<div class="shell">
       <div class="main">
         <header class="topbar">
@@ -252,6 +257,7 @@
             <div class="popover" id="user-pop" hidden>
               <button type="button" data-action="profile">${FL.icon('identification-card')}Profil</button>
               <button type="button" data-action="password">${FL.icon('key')}Jelszó módosítása</button>
+              ${FL.isLead() ? html`<button type="button" data-action="handheld">${FL.icon(hhChosen() ? 'squares-four' : 'phone')}${hhChosen() ? 'Asztali nézet' : 'Kézi eszköz nézet'}</button>` : ''}
               <hr>
               <button type="button" data-action="logout">${FL.icon('sign-out')}Kijelentkezés</button>
             </div>
@@ -282,6 +288,11 @@
       user: () => { pop.hidden = !pop.hidden; userBtn.setAttribute('aria-expanded', String(!pop.hidden)); },
       profile: () => { pop.hidden = true; editProfile(); },
       password: () => { pop.hidden = true; changePassword(false); },
+      handheld: () => {
+        try { localStorage.setItem(HH_KEY, hhChosen() ? '0' : '1'); } catch { /* the choice just is not kept */ }
+        renderShell();
+        FL.go('#/');
+      },
       logout: async () => {
         await FL.api.post('/api/auth/logout').catch(() => {});
         FL.state.me = null;
@@ -308,7 +319,8 @@
     let sizes = null;
     const mark = FL.debounce(() => {
       for (const form of content.querySelectorAll('form.toolbar[data-filters]')) collapsibleFilters(form);
-      for (const tr of content.querySelectorAll('.table--cards tfoot tr:not([data-labelled])')) labelFooter(tr);
+      // one-line rows: a cut value shows in full as the cell's tooltip
+      for (const td of content.querySelectorAll('.table td:not([title])')) if (td.scrollWidth > td.clientWidth) td.title = td.textContent.trim();
       for (const el of content.querySelectorAll(SCROLLERS)) {
         if (sizes && el.firstElementChild) sizes.observe(el.firstElementChild);
         const scrolls = el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight;
@@ -348,25 +360,14 @@
     btn.innerHTML = String(html`${FL.icon('funnel')}Szűrők${set ? html` <span class="count">${set}</span>` : ''}`);
   }
 
-  // A totals row of a table shown as cards (phone) gets the column names of the cells it fills.
-  function labelFooter(tr) {
-    const heads = [...tr.closest('table').querySelectorAll('thead th')].map((th) => th.textContent.trim());
-    let col = 0;
-    let title = false;
-    for (const td of tr.cells) {
-      if (!title && td.textContent.trim()) { title = true; td.classList.add('td-title'); } else if (title && !td.hasAttribute('data-label')) td.dataset.label = heads[col] || '';
-      col += td.colSpan || 1;
-    }
-    tr.dataset.labelled = '1';
-  }
-
-  // Daily cut-off countdown in the top bar.
+  // Daily cut-off countdown in the top bar (and on the handheld home screen).
   let cutoffTimer;
+  FL.app.tickCutoff = () => tickCutoff();
   function tickCutoff() {
     clearTimeout(cutoffTimer);
     const els = document.querySelectorAll('[data-cutoff]');
     if (!els.length || !FL.state.me) return;
-    const [h, m] = (FL.state.me.warehouse.cutoff || '14:00').split(':').map(Number);
+    const [h, m] = (FL.state.me.rules.cutoff || '14:00').split(':').map(Number);
     const now = new Date();
     const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Budapest', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
       .formatToParts(now).map((p) => [p.type, p.value]));
@@ -381,26 +382,6 @@
       : html`${FL.icon('timer')}<span class="cutoff__label">Mai zárás ${cut}</span> <b>lezárva</b>`);
     for (const el of els) { el.dataset.state = state; el.innerHTML = text; }
     cutoffTimer = setTimeout(tickCutoff, 30 * 1000);
-  }
-
-  /* ------------------------------------------------------------ PDA home screen */
-  // Big tiles of the modules the user may open.
-  function renderHome(section) {
-    const me = FL.state.me;
-    FL.setTitle('Kezdőképernyő');
-    const groups = visibleGroups();
-    section.innerHTML = String(html`<div class="pda-home">
-      <div class="pda-home__me">
-        <span class="pda-home__avatar" aria-hidden="true">${FL.icon('user-circle')}</span>
-        <p><b>${me.user.name}</b><span>${me.user.role.name} · ${me.company.name}</span></p>
-      </div>
-      <p class="cutoff pda-home__cutoff" data-cutoff></p>
-      ${groups.length ? groups.map((g) => html`<nav class="pda-home__group" aria-label="${g.title}">
-        <h2>${g.title}</h2>
-        <ul class="pda-tiles">${g.items.map((i) => html`<li><a class="pda-tile" href="#/${i.path}">${i.label}</a></li>`)}</ul>
-      </nav>`) : ui.empty('A szerepköröd egyik modulhoz sem ad hozzáférést. Kérj jogosultságot az adminisztrátortól.', 'lock-simple')}
-    </div>`);
-    tickCutoff();
   }
 
   // The top bar's back button: the page's own back link if it has one, else one level up.
@@ -419,21 +400,15 @@
     const content = document.getElementById('content');
     if (!content) return;
     const { route, params, query, path } = parseHash();
-    appEl().dataset.home = String(!route);
+    appEl().dataset.home = String(!route || (route === 'kezi' && !params.length));
     if (!route) {
       if (current && current.destroy) { try { current.destroy(); } catch { /* ignore */ } }
       current = null;
       markNav(null);
-      if (FL.pda()) {
-        const section = document.createElement('section');
-        content.replaceChildren(section);
-        renderHome(section);
-        content.focus({ preventScroll: true });
-        return;
-      }
+      if (FL.handheld()) { location.replace('#/kezi'); return; }
       const first = visibleGroups().flatMap((g) => g.items)[0];
       if (first) location.replace(`#/${first.path}`);
-      else content.innerHTML = String(ui.empty('A szerepköröd egyik modulhoz sem ad hozzáférést. Kérj jogosultságot az adminisztrátortól.', 'lock-simple'));
+      else content.innerHTML = String(ui.empty('Ehhez a szerepkörhöz nincs oldal.', 'lock-simple'));
       return;
     }
     const item = byRoute[route];
@@ -450,8 +425,8 @@
       return;
     }
     FL.setTitle(entry && entry.matched ? entry.label : item.label);
-    if (!FL.can(item.key, 'view')) {
-      section.innerHTML = String(ui.empty(`Nincs jogosultságod a(z) ${item.label} modulhoz.`, 'lock-simple'));
+    if (!FL.allowed(item.roles) || (entry && entry.matched && !entryAllowed(entry))) {
+      section.innerHTML = String(ui.empty(`Nincs jogosultságod ehhez: ${item.label}.`, 'lock-simple'));
       return;
     }
     const view = FL.views[item.key];
@@ -488,7 +463,6 @@
       authScreen('Hiba', '', ui.notice(err.message, 'danger'));
       return;
     }
-    FL.state.permissions = FL.state.me.permissions;
     FL.state.meta = await FL.api.get('/api/meta');
     renderShell();
     if (FL.state.me.user.must_change_password) changePassword(true);
@@ -507,9 +481,8 @@
   }
 
   window.addEventListener('hashchange', render);
-  // Turning the phone (or resizing the window) across the PDA width: only the home screen differs
-  // in markup, every other screen adapts in css, so a half-filled form is never redrawn.
-  pdaQuery.addEventListener('change', () => { if (!parseHash().route) render(); });
+  // Crossing the phone width switches between desktop and handheld for the leads.
+  pdaQuery.addEventListener('change', () => { if (FL.state.me && FL.isLead() && !hhChosen()) { renderShell(); render(); } });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 })();

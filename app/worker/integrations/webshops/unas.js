@@ -12,7 +12,6 @@
 // Orders: getOrder <TimeModStart> (unix time) <Order>modify_time_asc</Order> <LimitNum>/<LimitStart>.
 // Fulfilment: setOrder <Action>modify</Action> <Key/> <Status/> <StatusEmail/>
 //   <Shipping><PackageNumber/><TrackingUrl/></Shipping>.
-// Stock: setStock <Action>modify</Action> <Sku/> <Stocks><Stock><Qty/></Stock></Stocks> (up to 100 per call).
 
 import {
   WebshopError, commonSettingFields, excerpt, fromBudapestLocal, isCod, list, money, orderInput, orderLines, remoteOrder, resolveShipping,
@@ -26,7 +25,7 @@ const XML_HEADERS = { 'content-type': 'application/xml; charset=UTF-8', accept: 
 
 export const credentialFields = [
   { key: 'api_key', label: 'API kulcs', type: 'password', required: true,
-    help: 'Az áruház adminjában: Beállítások > Külső kapcsolatok > API kapcsolat. Engedélyezd a getOrder és setOrder funkciót (a készlethez a setStock funkciót is).' },
+    help: 'Az áruház adminjában: Beállítások > Külső kapcsolatok > API kapcsolat. Engedélyezd a getOrder és setOrder funkciót.' },
 ];
 
 export const settingFields = [
@@ -222,24 +221,6 @@ export function connect({ credentials = {}, settings, http, tokens }) {
       const res = doc.get('Order');
       if (!res || res.text('Status') !== 'ok') throw new WebshopError(`UNAS: ${(res && res.text('Error')) || 'a rendelés módosítása sikertelen'}.`, { kind: 'data' });
       return { message: 'Feladás visszaküldve az UNAS-ba.' };
-    },
-
-    async pushStock(items) {
-      const out = { updated: [], missing: [], failed: [] };
-      for (let i = 0; i < items.length; i += 100) {
-        const chunk = items.slice(i, i + 100);
-        const doc = await call('stock.set', 'setStock', 'Products', {
-          Product: chunk.map((it) => ({ Action: 'modify', Sku: it.sku, Stocks: { Stock: { Qty: it.qty } } })),
-        });
-        const results = doc.name === 'Products' ? doc.all('Product') : [];
-        for (const it of chunk) {
-          const r = results.find((x) => x.text('Sku') === it.sku);
-          if (r && r.text('Status') === 'ok') out.updated.push(it.sku);
-          else if (r && /nem talál|not found|nincs ilyen|unknown/i.test(r.text('Error'))) out.missing.push(it.sku);
-          else out.failed.push({ sku: it.sku, message: (r && r.text('Error')) || 'Nincs válasz erre a cikkszámra.' });
-        }
-      }
-      return out;
     },
   };
 }

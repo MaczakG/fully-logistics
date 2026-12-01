@@ -1,0 +1,488 @@
+/* Áruátvétel (docs/specifikacio.md 1., ÁT1-ÁT9).
+   Kézi eszköz (#/kezi/atvetel/...): the open receipts, a new one (client, delivery note / CMR is
+   required: without it ÁT3), scanning (client + code), the unit chosen with three buttons and the
+   quantity typed in, unknown codes (ÁT5, shift lead), pending items with a photo, discrepancies
+   (ÁT7, damaged goods to the assigned quarantine location), closing with signatures (ÁT8).
+   Asztali nézet és ügyfélportál (#/atvetelek): the list and a receipt with its lines,
+   discrepancies, photos and protocol; the shift lead gives a pending line its new article. */
+(() => {
+  'use strict';
+  const FL = window.FL;
+  const { html, ui, api, fmt } = FL;
+  const HH = '#/kezi/atvetel';
+  const STAFF = ['admin', 'shift_lead', 'operator'];
+
+  const unitLabel = (u) => FL.state.meta.unitTypes[u] || u;
+  const lineName = (l) => (l.product_id ? `${l.sku} ${l.name}` : `Függőben: ${l.pending_text}`);
+  const lineQty = (l) => `${fmt.int(l.qty)} ${unitLabel(l.unit_type).toLowerCase()}`;
+  const tracking = (l) => [l.lot && `LOT ${l.lot}`, l.expiry && `lejárat ${fmt.date(l.expiry)}`, l.serial && `s/n ${l.serial}`].filter(Boolean).join(' · ');
+  const photoUrl = (id) => api.documentUrl(id, true);
+
+  /* ================================================================ handheld */
+
+  async function hhList(root) {
+    const { items } = await api.get('/api/receipts', { status: 'open' });
+    root.innerHTML = String(FL.hh.step({
+      code: 'ÁT1', title: 'Átvétel', sub: 'Áru érkezett: indíts új átvételt, vagy folytasd a megkezdettet.',
+      body: html`<a class="btn btn--primary hh-wide" href="${HH}/uj">${FL.icon('plus')}Új átvétel</a>
+        ${items.length ? html`<h2 class="hh-sub">Folyamatban</h2><div class="hh-list">${items.map((r) => html`<a class="hh-item" href="${HH}/${r.id}">
+          ${FL.icon('truck')}<span><b>${r.client_name}</b><small>${r.number} · ${r.delivery_note} · ${fmt.int(r.lines)} tétel${r.issues ? ` · ${r.issues} eltérés` : ''}</small></span></a>`)}</div>`
+          : ui.empty('Nincs folyamatban lévő átvétel.', 'truck')}`,
+    }));
+  }
+
+  async function hhStart(root) {
+    const clients = await ui.clientOptions();
+    root.innerHTML = String(FL.hh.step({
+      code: 'ÁT2', title: 'Új átvétel', sub: 'Egy átvétel = egy ügyfél. Szállítólevél vagy CMR nélkül az áru nem vehető át.',
+      body: html`<form class="hh-step" data-start novalidate>
+        ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients })}
+        ${ui.field({ name: 'delivery_note', label: 'Szállítólevél / CMR szám', required: true })}
+        ${ui.field({ name: 'carrier_name', label: 'Fuvarozó', optional: true })}
+        ${ui.field({ name: 'plate', label: 'Rendszám', optional: true })}
+        <div class="hh-actions"><button class="btn btn--primary" type="submit">${FL.icon('check')}Átvétel indítása</button></div>
+        <button class="btn hh-wide" type="button" data-action="no-cmr">${FL.icon('warning-circle')}Nincs szállítólevél / CMR</button>
+      </form>`,
+    }));
+    const form = root.querySelector('[data-start]');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = ui.formValues(form);
+      try {
+        const rc = await api.post('/api/receipts', { ...v, client_id: v.client_id ? Number(v.client_id) : null });
+        FL.go(`${HH}/${rc.id}`);
+      } catch (err) {
+        ui.showErrors(form, err);
+      }
+    });
+    ui.bind(root, {
+      restart: () => FL.reload(),
+      'no-cmr': () => {
+        root.innerHTML = String(FL.hh.step({
+          code: 'ÁT3', title: 'Nem vesszük át az árut',
+          body: html`<div class="hh-card hh-card--target"><p class="hh-big">Szállítólevél / CMR nélkül az áru nem vehető át.</p>
+            <p>Kérd a sofőrtől a szállítólevelet vagy a CMR-t. Ha nincs, az árut nem vesszük át.</p></div>
+            <div class="hh-actions"><button class="btn" type="button" data-action="restart">${FL.icon('arrow-left')}Mégis van</button><a class="btn btn--primary" href="#/kezi">Kezdőképernyő</a></div>`,
+        }));
+      },
+    });
+  }
+
+  // The receiving screen: one receipt, one panel at a time (scan, article, unknown code, search,
+  // pending item, discrepancy).
+  async function hhReceive(root, id) {
+    let rc = await api.get(`/api/receipts/${id}`);
+    if (rc.status === 'closed') { location.replace(`${HH}/${id}/lezaras`); return; }
+    const lead = FL.isLead();
+    const codeTypes = FL.state.meta.barcodeTypes;
+    const issueTypes = FL.state.meta.issueTypes;
+    let mode = 'scan';
+    let product = null;
+    let code = '';
+    let line = null;
+    let unit = '';
+    let found = [];
+
+    const unitButtons = () => html`<div class="hh-choice" role="group" aria-label="Egység">${Object.entries(FL.state.meta.unitTypes).map(([k, label]) =>
+      html`<button class="btn" type="button" data-action="unit" data-unit="${k}" aria-pressed="${String(unit === k)}">${label}</button>`)}</div>`;
+    const productCard = (p) => html`<div class="hh-card hh-card--target"><div class="hh-prod">${FL.hh.photo(p.photo_id, p.name)}
+      <span><b>${p.name}</b><span class="muted">${p.sku}</span></span></div></div>`;
+
+    const panels = {
+      scan: () => html`${FL.hh.scan({ id: 'rc-scan', label: 'Termék kódja' })}${FL.hh.msgBox()}
+        <div class="hh-actions"><button class="btn" type="button" data-action="search">${FL.icon('magnifying-glass')}Keresés név vagy cikkszám alapján</button>
+          <button class="btn" type="button" data-action="pending">${FL.icon('camera')}Nincs a cikktörzsben</button></div>`,
+
+      product: () => html`<form class="hh-step" data-line novalidate>
+        <span class="hh-step__code">ÁT4</span>${productCard(product)}
+        ${unitButtons()}
+        ${ui.field({ name: 'qty', label: 'Mennyiség (a választott egységben)', type: 'number', int: true, min: 1, required: true, attrs: 'inputmode="numeric"' })}
+        ${rc.track_lot ? ui.field({ name: 'lot', label: 'LOT', required: true }) : ''}
+        ${rc.track_expiry ? ui.field({ name: 'expiry', label: 'Lejárat', type: 'date', required: true }) : ''}
+        ${rc.track_serial ? ui.field({ name: 'serial', label: 'Sorozatszám', required: true }) : ''}
+        <div class="hh-actions"><button class="btn" type="button" data-action="cancel">Mégse</button>
+          <button class="btn btn--primary" type="submit">${FL.icon('check')}Rögzítés</button></div></form>`,
+
+      unknown: () => html`<div class="hh-card hh-card--target"><span class="hh-step__code">ÁT5</span><p class="hh-big">Ismeretlen kód</p>
+          <p class="mono">${code}</p><p class="muted">Ennél az ügyfélnél ez a kód egyik cikkhez sincs hozzárendelve.</p></div>
+        ${lead ? html`<form class="hh-step" data-assign novalidate>
+            ${ui.field({ name: 'type', label: 'A kód típusa', type: 'select', required: true, value: code.length === 14 ? 'ITF-14' : code.length === 8 ? 'EAN-8' : 'EAN-13', options: codeTypes.map((t) => [t, t]) })}
+            ${ui.field({ name: 'q', label: 'Melyik cikk? Keresés név vagy cikkszám alapján', type: 'search' })}
+            <div class="hh-list" data-results></div></form>`
+          : ui.notice('Új kódot csak műszakvezető rendelhet cikkhez. Hívd a műszakvezetőt, keresd ki a cikket név alapján, vagy rögzítsd függőben lévő tételként.', 'warn')}
+        <div class="hh-actions">${lead ? '' : html`<button class="btn" type="button" data-action="search">${FL.icon('magnifying-glass')}Keresés</button>`}
+          <button class="btn" type="button" data-action="pending">${FL.icon('camera')}Függőben lévő tétel</button>
+          <button class="btn" type="button" data-action="cancel">Vissza</button></div>`,
+
+      search: () => html`<div class="hh-step"><span class="hh-step__code">ÁT4</span>
+        ${ui.field({ name: 'q', label: 'Keresés név vagy cikkszám alapján', type: 'search', id: 'rc-q' })}
+        <div class="hh-list" data-results></div>
+        <div class="hh-actions"><button class="btn" type="button" data-action="cancel">Vissza</button></div></div>`,
+
+      pending: () => html`<form class="hh-step" data-pending novalidate>
+        ${ui.notice('A cikk nincs a cikktörzsben: a tétel függőben marad, a műszakvezető bekéri az adatait az ügyféltől. Fényképezd le.', 'info')}
+        ${ui.field({ name: 'pending_text', label: 'Mi ez? (felirat, kód a terméken)', required: true, value: code })}
+        ${unitButtons()}
+        ${ui.field({ name: 'qty', label: 'Mennyiség (a választott egységben)', type: 'number', int: true, min: 1, required: true, attrs: 'inputmode="numeric"' })}
+        ${FL.hh.photoField({ name: 'photo_ids', label: 'Fotó', required: true })}
+        <div class="hh-actions"><button class="btn" type="button" data-action="cancel">Mégse</button>
+          <button class="btn btn--primary" type="submit">${FL.icon('check')}Rögzítés függőben</button></div></form>`,
+
+      issue: () => html`<form class="hh-step" data-issue novalidate>
+        <span class="hh-step__code">ÁT7 Eltérés</span>
+        <div class="hh-card"><b>${lineName(line)}</b><span class="muted">${lineQty(line)}${tracking(line) ? ` · ${tracking(line)}` : ''}</span></div>
+        ${ui.field({ name: 'type', label: 'Típus', type: 'select', required: true, placeholder: 'Válassz', options: Object.entries(issueTypes) })}
+        ${ui.field({ name: 'qty', label: 'Mennyiség (db)', type: 'number', int: true, min: 0, required: true, attrs: 'inputmode="numeric"' })}
+        ${ui.field({ name: 'description', label: 'Leírás', type: 'textarea', rows: 3, optional: true })}
+        ${FL.hh.photoField({ name: 'photo_ids', label: 'Fotó', hint: 'Sérült árunál kötelező.' })}
+        <div class="hh-actions"><button class="btn" type="button" data-action="cancel">Mégse</button>
+          <button class="btn btn--primary" type="submit">${FL.icon('check')}Eltérés rögzítése</button></div></form>`,
+    };
+
+    const quarantineCards = () => rc.issues.filter((i) => i.quarantine_status === 'to_quarantine').map((i) => html`<div class="hh-card hh-card--target">
+      <span class="hh-step__code">Karantén</span>
+      <p>Vidd a sérült árut (${i.sku}, ${fmt.int(i.qty)} db) erre a helyre, és szkenneld be a helyet:</p><p class="hh-big">${i.quarantine_location}</p>
+      ${FL.hh.scan({ id: `q-${i.stock_id}`, label: 'Karantén hely', placeholder: 'Olvasd be a hely kódját' })}</div>`);
+
+    const lines = () => (rc.lines.length ? html`<h2 class="hh-sub">Rögzített tételek (${rc.lines.length})</h2><div class="hh-list">${rc.lines.map((l) => {
+      const n = rc.issues.filter((i) => i.line_id === l.id).length;
+      return html`<div class="hh-item hh-item--static"><span><b>${lineName(l)}</b>
+        <small>${lineQty(l)}${tracking(l) ? ` · ${tracking(l)}` : ''}${n ? ` · ${n} eltérés` : ''}</small></span>
+        <button class="btn btn--sm" type="button" data-action="issue" data-id="${l.id}">Eltérés</button>
+        <button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="del" data-id="${l.id}" aria-label="Tétel törlése">${FL.icon('trash')}</button></div>`;
+    })}</div>` : html`<p class="muted">Még nincs rögzített tétel. Szkenneld be az első terméket.</p>`);
+
+    const draw = () => {
+      root.innerHTML = String(FL.hh.step({
+        code: rc.number, title: rc.client_name, sub: `Szállítólevél / CMR: ${rc.delivery_note}${rc.plate ? ` · ${rc.plate}` : ''}`,
+        body: html`${quarantineCards()}${panels[mode]()}${mode === 'scan' ? html`${lines()}
+          <a class="btn btn--primary hh-wide" href="${HH}/${rc.id}/lezaras">${FL.icon('check-circle')}Lezárás (ÁT8)</a>` : ''}`,
+      }));
+      wire();
+    };
+    const go = (m) => { mode = m; draw(); };
+    const pick = (p) => { product = p; unit = ''; go('product'); };
+
+    const results = (box, items, onPick) => {
+      found = items;
+      box.innerHTML = String(items.length ? html`${items.map((p, i) => html`<button class="hh-item" type="button" data-pick="${i}">${FL.hh.photo(p.photo_id, p.name)}
+        <span><b>${p.name}</b><small>${p.sku}${p.codes ? ` · ${p.codes}` : ''}</small></span></button>`)}` : html`<p class="muted">Nincs találat.</p>`);
+      box.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => onPick(found[Number(b.dataset.pick)])));
+    };
+    const searchInto = (input, box, onPick) => {
+      const run = FL.debounce(async () => {
+        const q = input.value.trim();
+        if (q.length < 2) { box.innerHTML = ''; return; }
+        results(box, (await api.get('/api/products/find', { client_id: rc.client_id, q })).items, onPick);
+      }, 250);
+      input.addEventListener('input', run);
+      input.focus();
+    };
+
+    function wire() {
+      if (mode === 'scan') {
+        FL.hh.bindScan(root, 'rc-scan', async (c) => {
+          const r = await api.post(`/api/receipts/${rc.id}/scan`, { code: c });
+          if (r.unknown) { code = r.code; go('unknown'); if (navigator.vibrate) navigator.vibrate(200); return; }
+          pick(r.product);
+        });
+      }
+      for (const i of rc.issues.filter((x) => x.quarantine_status === 'to_quarantine')) {
+        ui.bindScan(root, `q-${i.stock_id}`, async (c) => {
+          try {
+            const r = await api.post(`/api/stock/${i.stock_id}/quarantine`, { code: c });
+            ui.toast(`A sérült áru a karantén helyen van: ${r.location}.`, 'ok');
+            rc = await api.get(`/api/receipts/${rc.id}`);
+            draw();
+          } catch (err) {
+            ui.toast(err.message, 'error');
+            if (navigator.vibrate) navigator.vibrate(200);
+          }
+        });
+      }
+      if (mode === 'search') searchInto(root.querySelector('#rc-q'), root.querySelector('[data-results]'), pick);
+      if (mode === 'unknown' && lead) {
+        const form = root.querySelector('[data-assign]');
+        searchInto(form.q, form.querySelector('[data-results]'), async (p) => {
+          if (!(await ui.confirm({ title: 'Kód hozzárendelése', text: `A(z) ${code} kódot a(z) ${p.sku} ${p.name} cikkhez rendeled. Biztosan?`, confirmLabel: 'Hozzárendelés' }))) return;
+          try {
+            await api.post(`/api/receipts/${rc.id}/codes`, { product_id: p.id, code, type: form.querySelector('[name="type"]').value });
+            ui.toast('A kód a cikkhez került.', 'ok');
+            pick(p);
+          } catch (err) {
+            ui.toast(err.message, 'error');
+          }
+        });
+      }
+      if (mode === 'product' || mode === 'pending') {
+        const form = root.querySelector('form');
+        form.qty.focus();
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          if (!unit) { ui.toast('Válaszd ki az egységet: Raklap, Doboz vagy Darab.', 'error'); return; }
+          const v = ui.formValues(form);
+          const btn = form.querySelector('[type="submit"]');
+          try {
+            btn.disabled = true;
+            const body = { unit_type: unit, qty: v.qty, lot: v.lot || '', expiry: v.expiry || null, serial: v.serial || '' };
+            if (mode === 'product') body.product_id = product.id;
+            else {
+              const input = form.querySelector('[name="photo_ids"]');
+              if (!input.files.length) throw Object.assign(new Error('Fényképezd le a tételt.'), { fields: { photo_ids: 'Fotó kötelező.' } });
+              Object.assign(body, { pending_text: v.pending_text, photo_ids: await FL.hh.uploadPhotos(input, rc.client_id) });
+            }
+            rc = await api.post(`/api/receipts/${rc.id}/lines`, body);
+            ui.toast(`Rögzítve: ${lineName(rc.lines[rc.lines.length - 1])}, ${lineQty(rc.lines[rc.lines.length - 1])}.`, 'ok');
+            code = '';
+            go('scan');
+          } catch (err) {
+            btn.disabled = false;
+            ui.showErrors(form, err);
+          }
+        });
+      }
+      if (mode === 'issue') {
+        const form = root.querySelector('[data-issue]');
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const v = ui.formValues(form);
+          const btn = form.querySelector('[type="submit"]');
+          try {
+            btn.disabled = true;
+            const input = form.querySelector('[name="photo_ids"]');
+            if (v.type === 'damaged' && !input.files.length) throw Object.assign(new Error('Sérült árunál a fotó kötelező.'), { fields: { photo_ids: 'Fotó kötelező.' } });
+            const photoIds = await FL.hh.uploadPhotos(input, rc.client_id);
+            rc = await api.post(`/api/receipts/${rc.id}/issues`, { line_id: line.id, type: v.type, qty: v.qty, description: v.description, photo_ids: photoIds });
+            ui.toast(rc.quarantine ? `Eltérés rögzítve. Vidd a sérült árut ide: ${rc.quarantine.location}.` : 'Eltérés rögzítve.', 'ok');
+            go('scan');
+          } catch (err) {
+            btn.disabled = false;
+            ui.showErrors(form, err);
+          }
+        });
+      }
+    }
+
+    ui.bind(root, {
+      unit: (el) => {
+        unit = el.dataset.unit;
+        root.querySelectorAll('[data-action="unit"]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
+        const qty = root.querySelector('[name="qty"]');
+        if (qty) qty.focus();
+      },
+      search: () => go('search'),
+      pending: () => { unit = ''; go('pending'); },
+      cancel: () => { code = ''; go('scan'); },
+      issue: (el) => { line = rc.lines.find((l) => l.id === Number(el.dataset.id)); go('issue'); },
+      del: async (el) => {
+        const l = rc.lines.find((x) => x.id === Number(el.dataset.id));
+        if (!(await ui.confirm({ title: 'Tétel törlése', text: `${lineName(l)}, ${lineQty(l)}. Biztosan törlöd?`, confirmLabel: 'Törlés', tone: 'danger' }))) return;
+        try {
+          rc = await api.del(`/api/receipts/${rc.id}/lines/${l.id}`);
+          draw();
+        } catch (err) {
+          ui.toast(err.message, 'error');
+        }
+      },
+    });
+    draw();
+  }
+
+  // ÁT8: the summary, the protocol with two signatures when there was a discrepancy; then the result.
+  async function hhClose(root, id) {
+    const rc = await api.get(`/api/receipts/${id}`);
+    if (rc.status === 'closed') return hhDone(root, rc);
+    const issues = rc.issues.length > 0;
+    root.innerHTML = String(FL.hh.step({
+      code: 'ÁT8', title: 'Lezárás', sub: `${rc.number} · ${rc.client_name} · ${rc.delivery_note}`,
+      body: html`<div class="hh-card">${rc.lines.length ? rc.lines.map((l) => html`<div class="hh-row"><span>${lineName(l)}</span><b>${lineQty(l)}</b></div>`)
+        : html`<p class="muted">Nincs rögzített tétel.</p>`}</div>
+        ${issues ? html`<div class="hh-card"><b>Eltérések: jegyzőkönyv készül</b>${rc.issues.map((i) => html`<div class="hh-row">
+            <span>${i.sku || 'Függőben'}: ${FL.state.meta.issueTypes[i.type]}</span><b>${fmt.int(i.qty)} db</b></div>`)}</div>
+          <form class="hh-step" data-close novalidate>
+            <div class="field"><label>Raktáros aláírása</label><canvas class="hh-sign" data-sign="warehouse" aria-label="Raktáros aláírása"></canvas>
+              <button class="link-btn" type="button" data-clear="warehouse">Törlés</button></div>
+            <div class="field" data-driver><label>Sofőr aláírása</label><canvas class="hh-sign" data-sign="driver" aria-label="Sofőr aláírása"></canvas>
+              <button class="link-btn" type="button" data-clear="driver">Törlés</button></div>
+            ${ui.field({ name: 'driver_refused', label: 'A sofőr megtagadta az aláírást', type: 'checkbox' })}
+            <div class="hh-actions"><a class="btn" href="${HH}/${rc.id}">Vissza</a><button class="btn btn--primary" type="submit">${FL.icon('check')}Lezárás</button></div>
+          </form>`
+        : html`<p>Eltérés nem volt, jegyzőkönyv nem készül. Írd alá a papír szállítólevelet / CMR-t.</p>
+          <form data-close><div class="hh-actions"><a class="btn" href="${HH}/${rc.id}">Vissza</a><button class="btn btn--primary" type="submit">${FL.icon('check')}Lezárás</button></div></form>`}`,
+    }));
+    const form = root.querySelector('[data-close]');
+    const pads = {};
+    root.querySelectorAll('[data-sign]').forEach((c) => { pads[c.dataset.sign] = FL.hh.signature(c); });
+    root.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', () => pads[b.dataset.clear].clear()));
+    const refused = form.querySelector('[name="driver_refused"]');
+    if (refused) refused.addEventListener('change', () => { root.querySelector('[data-driver]').hidden = refused.checked; });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector('[type="submit"]');
+      const body = {};
+      if (issues) {
+        if (pads.warehouse.empty) { ui.toast('A raktárosnak alá kell írnia a jegyzőkönyvet.', 'error'); return; }
+        body.warehouse_signature = pads.warehouse.jpeg();
+        body.driver_refused = refused.checked;
+        if (!refused.checked) {
+          if (pads.driver.empty) { ui.toast('Kell a sofőr aláírása, vagy jelöld, hogy megtagadta.', 'error'); return; }
+          body.driver_signature = pads.driver.jpeg();
+        }
+      }
+      try {
+        btn.disabled = true;
+        hhDone(root, await api.post(`/api/receipts/${rc.id}/close`, body));
+      } catch (err) {
+        btn.disabled = false;
+        ui.toast(err.message, 'error');
+      }
+    });
+    return null;
+  }
+
+  function hhDone(root, rc) {
+    root.innerHTML = String(FL.hh.step({
+      code: 'ÁT9', title: 'Átvétel lezárva', sub: `${rc.number} · ${rc.client_name}`,
+      body: html`${rc.protocol_number ? html`<div class="hh-card hh-card--target"><p>Jegyzőkönyv</p><p class="hh-big">${rc.protocol_number}</p>
+          <p>Írd rá a papír szállítólevélre / CMR-re: <b>„Átvétel fenntartással, lásd jegyzőkönyv sz. ${rc.protocol_number}”</b>.</p>
+          ${rc.protocol_status === 'refused' ? html`<p class="muted">A sofőr az aláírást megtagadta: ez a jegyzőkönyvön szerepel.</p>` : ''}
+          <a class="btn" href="${photoUrl(rc.protocol_id)}" target="_blank" rel="noopener">${FL.icon('file-text')}Jegyzőkönyv (PDF)</a></div>` : ''}
+        <p>Az átvételi értesítő elkészült az ügyfélnek${rc.protocol_number ? ' a jegyzőkönyvvel és a fotókkal' : ''}. A tételek a betárolási listára kerültek.</p>
+        ${rc.lines.some((l) => l.status === 'pending') ? ui.notice('Függőben lévő tétel is van: a műszakvezető a Teendők között látja, és az új cikk felvétele után kerül betárolásra.', 'warn') : ''}
+        <div class="hh-actions"><a class="btn" href="#/kezi">Kezdőképernyő</a><a class="btn btn--primary" href="${HH}/uj">${FL.icon('plus')}Új átvétel</a></div>`,
+    }));
+    return null;
+  }
+
+  FL.hh.process({
+    key: 'atvetel', label: 'Átvétel', icon: 'truck', count: 'receipts', order: 10, roles: STAFF,
+    render(root, ctx) {
+      const [id, sub] = ctx.params;
+      if (!id) return hhList(root);
+      if (id === 'uj') return hhStart(root);
+      if (sub === 'lezaras') return hhClose(root, Number(id));
+      return hhReceive(root, Number(id));
+    },
+  });
+
+  /* ================================================================ desktop and client portal */
+
+  const BASE = '#/atvetelek';
+  const thumbs = (ids) => html`<span class="thumbs">${ids.map((d) => html`<a href="${photoUrl(d)}" target="_blank" rel="noopener"><img src="${photoUrl(d)}" alt="Fotó" loading="lazy"></a>`)}</span>`;
+
+  async function list(root, ctx) {
+    root.classList.add('list-page');
+    const portal = FL.role() === 'client';
+    const q = ctx.query.get('q') || '';
+    const status = ctx.query.get('status') || '';
+    const client = ctx.query.get('client_id') || '';
+    const [{ items }, clients] = await Promise.all([api.get('/api/receipts', { q, status, client_id: client }), portal ? [] : ui.clientOptions()]);
+    const columns = [
+      { key: 'number', label: 'Szám', render: (r) => html`<a href="${BASE}/${r.id}">${r.number}</a>` },
+      ...(portal ? [] : [{ key: 'client_name', label: 'Ügyfél' }]),
+      { key: 'delivery_note', label: 'Szállítólevél / CMR' },
+      { key: 'carrier_name', label: 'Fuvarozó' },
+      { key: 'plate', label: 'Rendszám' },
+      { key: 'lines', label: 'Tételek', align: 'num', render: (r) => fmt.int(r.lines) },
+      { key: 'pending', label: 'Függőben', align: 'num', render: (r) => (r.pending ? fmt.int(r.pending) : '') },
+      { key: 'issues', label: 'Eltérés', align: 'num', render: (r) => (r.issues ? fmt.int(r.issues) : '') },
+      { key: 'protocol_number', label: 'Jegyzőkönyv', render: (r) => (r.protocol_id ? html`<a href="${photoUrl(r.protocol_id)}" target="_blank" rel="noopener">${r.protocol_number}</a>` : '') },
+      { key: 'status', label: 'Állapot', render: (r) => FL.status('receipt', r.status) },
+      { key: 'created_at', label: 'Érkezett', render: (r) => fmt.dateTime(r.created_at) },
+      ...(portal ? [] : [{ key: 'created_by_name', label: 'Átvevő' }]),
+    ];
+    root.innerHTML = String(html`
+      ${ui.pageHead({ title: 'Átvételek', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+      <form class="toolbar" data-filters role="search">
+        <div class="field field--grow"><label for="rc-q">Keresés</label><input class="input" id="rc-q" name="q" type="search" value="${q}" placeholder="Szám, szállítólevél, rendszám, fuvarozó" autocomplete="off"></div>
+        ${portal ? '' : ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
+        ${ui.field({ name: 'status', label: 'Állapot', type: 'select', value: status, placeholder: 'Mind', options: [['open', 'Folyamatban'], ['closed', 'Lezárva']] })}
+        ${ui.searchButtons(q || status || client ? { href: BASE } : {})}
+      </form>
+      ${ui.table({ caption: 'Átvételek', rows: items, columns, rowHref: (r) => `${BASE}/${r.id}`, empty: 'Nincs a szűrésnek megfelelő átvétel.' })}`);
+    ui.enableRowLinks(root);
+    root.querySelector('[data-filters]').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const f = e.target;
+      FL.go(`${BASE}${FL.qs({ q: f.q.value.trim(), status: f.status.value, client_id: f.client_id ? f.client_id.value : '' })}`);
+    });
+    ui.bind(root, { export: () => ui.exportCsv('atvetelek', columns, items) });
+    return null;
+  }
+
+  async function detail(root, id) {
+    const rc = await api.get(`/api/receipts/${id}`);
+    const lead = FL.isLead();
+    const issueTypes = FL.state.meta.issueTypes;
+    const lineCols = [
+      { key: 'name', label: 'Cikk', render: (l) => lineName(l) },
+      { key: 'qty', label: 'Mennyiség', align: 'num', render: (l) => lineQty(l) },
+      ...(rc.track_lot ? [{ key: 'lot', label: 'LOT' }] : []),
+      ...(rc.track_expiry ? [{ key: 'expiry', label: 'Lejárat', render: (l) => fmt.date(l.expiry) }] : []),
+      ...(rc.track_serial ? [{ key: 'serial', label: 'Sorozatszám' }] : []),
+      { key: 'status', label: 'Állapot', render: (l) => FL.status('receipt_line', l.status) },
+      { key: 'photos', label: 'Fotó', render: (l) => thumbs(l.photos) },
+      { key: 'created_by_name', label: 'Rögzítette' },
+      ...(lead ? [{ key: 'act', label: '', cls: 'w-actions', render: (l) => (l.status === 'pending'
+        ? html`<button class="btn btn--sm" type="button" data-action="resolve" data-id="${l.id}">${FL.icon('link-simple')}Cikk hozzárendelése</button>` : '') }] : []),
+    ];
+    const issueCols = [
+      { key: 'name', label: 'Cikk', render: (i) => (i.sku ? `${i.sku} ${i.name}` : 'Függőben') },
+      { key: 'type', label: 'Típus', render: (i) => issueTypes[i.type] || i.type },
+      { key: 'qty', label: 'Mennyiség', align: 'num', render: (i) => `${fmt.int(i.qty)} db` },
+      { key: 'description', label: 'Leírás' },
+      { key: 'quarantine_location', label: 'Karantén', render: (i) => (i.quarantine_location ? html`${i.quarantine_location} ${FL.status('stock', i.quarantine_status)}` : '') },
+      { key: 'photos', label: 'Fotó', render: (i) => thumbs(i.photos) },
+    ];
+    const doc = (docId, label) => (docId ? html`<a href="${photoUrl(docId)}" target="_blank" rel="noopener">${label}</a>` : '');
+    root.innerHTML = String(html`
+      ${ui.pageHead({ title: `${rc.number} · ${rc.client_name}`, crumb: { href: BASE, label: 'Átvételek' } })}
+      <section class="panel">${ui.facts([
+        { label: 'Állapot', value: FL.status('receipt', rc.status) },
+        { label: 'Szállítólevél / CMR', value: rc.delivery_note },
+        { label: 'Fuvarozó', value: rc.carrier_name || '-' },
+        { label: 'Rendszám', value: rc.plate || '-' },
+        { label: 'Érkezett', value: fmt.dateTime(rc.created_at) },
+        { label: 'Átvevő', value: rc.created_by_name || '-' },
+        { label: 'Lezárva', value: rc.closed_at ? fmt.dateTime(rc.closed_at) : '-' },
+        { label: 'Jegyzőkönyv', value: rc.protocol_number ? html`${doc(rc.protocol_id, `${rc.protocol_number} (PDF)`)} ${FL.status('protocol', rc.protocol_status)}` : 'Nincs (eltérés nélkül)' },
+        ...(rc.warehouse_signature_id ? [{ label: 'Aláírások', value: html`${doc(rc.warehouse_signature_id, 'Raktáros')}${rc.driver_signature_id ? html`, ${doc(rc.driver_signature_id, 'Sofőr')}` : ', a sofőr megtagadta'}` }] : []),
+      ])}</section>
+      <section class="panel"><h2>Tételek</h2>${ui.table({ caption: 'Tételek', rows: rc.lines, columns: lineCols, empty: 'Nincs rögzített tétel.' })}</section>
+      <section class="panel"><h2>Eltérések</h2>${ui.table({ caption: 'Eltérések', rows: rc.issues, columns: issueCols, empty: 'Eltérés nem volt.' })}</section>`);
+    ui.bind(root, {
+      resolve: (el) => {
+        const l = rc.lines.find((x) => x.id === Number(el.dataset.id));
+        let chosen = null;
+        ui.dialog({
+          title: 'Cikk hozzárendelése',
+          submitLabel: 'Hozzárendelés',
+          body: html`<p>${l.pending_text}: ${lineQty(l)}</p>${thumbs(l.photos)}
+            ${ui.field({ name: 'q', label: 'Cikk (név, cikkszám vagy kód)', type: 'search', required: true, hint: 'Ha még nincs a cikktörzsben, előbb vedd fel a Törzsadatok > Cikkek alatt (súllyal együtt).' })}`,
+          onOpen: (dlg) => {
+            ui.autocomplete(dlg.form.q, {
+              source: async (q) => (await api.get('/api/products/find', { client_id: rc.client_id, q })).items,
+              label: (p) => `${p.sku} ${p.name}`,
+              sub: (p) => p.codes || '',
+              onSelect: (p) => { chosen = p; dlg.form.q.value = `${p.sku} ${p.name}`; },
+            });
+          },
+          onSubmit: async () => {
+            if (!chosen) throw Object.assign(new Error('Válassz cikket a listából.'), { fields: { q: 'Válassz a listából.' } });
+            await api.post(`/api/receipt-lines/${l.id}/resolve`, { product_id: chosen.id });
+            ui.toast(`A tétel cikke: ${chosen.sku}.`, 'ok');
+            FL.reload();
+          },
+        });
+      },
+    });
+    return null;
+  }
+
+  FL.view('receipts', {
+    render(root, ctx) {
+      const [id] = ctx.params;
+      return id ? detail(root, Number(id)) : list(root, ctx);
+    },
+  });
+})();

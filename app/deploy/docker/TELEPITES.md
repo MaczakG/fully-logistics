@@ -205,7 +205,7 @@ A mentést vigyétek egy második helyre is (lásd a 3. kérdést).
 
 Visszaállítás:
 1. `sudo docker compose stop wms`.
-2. A kicsomagolt mentés kerüljön `/var/lib/fully-wms/fully-app.sqlite` néven a helyére,
+2. A kicsomagolt mentés kerüljön `/var/lib/fully-wms/wms.sqlite` néven a helyére,
    `1000:1000` tulajdonossal. Előtte töröld a régi `-wal` és `-shm` fájlokat.
 3. `sudo docker compose start wms`. Induláskor a migrációk maguktól lefutnak.
 

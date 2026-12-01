@@ -1,24 +1,18 @@
-// Scheduled jobs (wrangler.jsonc "triggers.crons"):
-//   "*/10 * * * *"  every 10 minutes: import new webshop orders
-//   "5 * * * *"     hourly: storage snapshot (takes the end-of-day snapshot once per Budapest day),
-//                   and delivery status of shipped parcels from the couriers' tracking APIs
+// Scheduled jobs (EventBridge on AWS Lambda, timers in server/index.mjs, crons in wrangler.jsonc):
+//   "*/10 * * * *"  every 10 minutes: new webshop orders (MR1), waiting e-mails
+//   "5 * * * *"     hourly: courier tracking of parcels and expected returns
+// The jobs come with the steps that need them (docs/UJRAEPITES.md).
 
-import { syncAll } from './integrations/webshops/index.js';
-import { takeDailySnapshot } from './jobs/snapshot.js';
-import { syncDeliveries } from './integrations/couriers/index.js';
+const JOBS = { '*/10 * * * *': [], '5 * * * *': [] };
 
 export async function scheduled(event, env) {
-  const jobs = [];
-  if (event.cron === '*/10 * * * *') jobs.push(['webshops', () => syncAll(env)]);
-  if (event.cron === '5 * * * *') {
-    jobs.push(['snapshot', () => takeDailySnapshot(env)]);
-    jobs.push(['deliveries', () => syncDeliveries(env)]);
-  }
-  for (const [name, job] of jobs) {
+  for (const [name, job] of JOBS[event.cron] || []) {
     try {
-      await job();
+      await job(env);
     } catch (err) {
       console.error(`cron ${name} failed`, err && err.stack ? err.stack : err);
     }
   }
 }
+
+export const registerJob = (cron, name, job) => JOBS[cron].push([name, job]);

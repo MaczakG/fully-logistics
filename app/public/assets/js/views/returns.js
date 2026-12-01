@@ -1,0 +1,284 @@
+/* Visszáru (docs/specifikacio.md 3., VR1-VR8).
+   Kézi eszköz (#/kezi/visszaru/...): the courier label scanned (VR1); found → the return (VR2), not
+   found → a photo and the shift lead investigates (VR3); every item scanned or searched, checked
+   against the order (VR4), sellable or not (VR5); not sellable: photo, the assigned quarantine
+   location scanned (VR7); finishing sends the notice to the client (VR8).
+   Asztali nézet és ügyfélportál (#/visszaruk): the returns, a return with its photos and decisions;
+   the shift lead links an order or closes without one (VR3), marks a decision carried out. */
+(() => {
+  'use strict';
+  const FL = window.FL;
+  const { html, ui, api, fmt } = FL;
+  const HH = '#/kezi/visszaru';
+  const BASE = '#/visszaruk';
+  const STAFF = ['admin', 'shift_lead', 'operator'];
+  const photoUrl = (id) => api.documentUrl(id, true);
+  const thumbs = (ids) => html`<span class="thumbs">${(ids || []).map((d) => html`<a href="${photoUrl(d)}" target="_blank" rel="noopener"><img src="${photoUrl(d)}" alt="Fotó" loading="lazy"></a>`)}</span>`;
+  const lineState = (l) => (l.sellable ? 'Újra értékesíthető' : `Nem értékesíthető (${l.reason})`);
+
+  /* ---------------------------------------------------------------- handheld */
+  async function hhStart(root) {
+    const [{ items: open }, { items: investigating }] = await Promise.all([api.get('/api/returns', { status: 'open' }), api.get('/api/returns', { status: 'investigating' })]);
+    root.innerHTML = String(FL.hh.step({
+      code: 'VR1', title: 'Visszáru', sub: 'A visszáru mindig a futárcímke szkennelésével indul.',
+      body: html`${FL.hh.scan({ id: 'vr-scan', label: 'Futárcímke', placeholder: 'Futárcímke szkennelése' })}${FL.hh.msgBox()}
+        ${open.length ? html`<h2 class="hh-sub">Feldolgozás alatt</h2><div class="hh-list">${open.map((r) => html`<a class="hh-item" href="${HH}/${r.id}">
+          ${FL.icon('arrow-u-up-left')}<span><b>${r.number} · ${r.client_name}</b><small>${r.order_number} · ${r.customer_name} · ${fmt.int(r.pieces)} db</small></span></a>`)}</div>` : ''}
+        ${investigating.length ? html`<h2 class="hh-sub">A műszakvezető vizsgálja</h2><div class="hh-list">${investigating.map((r) => html`<div class="hh-item hh-item--static">
+          <span><b>${r.number}</b><small>${r.code}</small></span></div>`)}</div>` : ''}`,
+    }));
+    FL.hh.bindScan(root, 'vr-scan', async (code) => {
+      const r = await api.post('/api/returns/scan', { code });
+      if (!r.unmatched) { FL.go(`${HH}/${r.id}`); return; }
+      if (navigator.vibrate) navigator.vibrate(200);
+      root.innerHTML = String(FL.hh.step({
+        code: 'VR3', title: 'Nincs ilyen csomagszám', sub: 'A csomagszám egyik rendeléshez sem tartozik. Fényképezd le a csomagot: a műszakvezető kivizsgálja.',
+        body: html`<div class="hh-card hh-card--target"><p class="hh-big mono">${r.code}</p></div>
+          <form class="hh-step" data-unmatched novalidate>${FL.hh.photoField({ name: 'photo_ids', label: 'Fotó a csomagról', required: true })}
+            <div class="hh-actions"><a class="btn" href="${HH}">Mégse</a><button class="btn btn--primary" type="submit">${FL.icon('camera')}Kivizsgálásra</button></div></form>`,
+      }));
+      const form = root.querySelector('[data-unmatched]');
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const input = form.querySelector('[name="photo_ids"]');
+        try {
+          if (!input.files.length) throw Object.assign(new Error('Fényképezd le a csomagot.'), { fields: { photo_ids: 'Fotó kötelező.' } });
+          const created = await api.post('/api/returns/unmatched', { code: r.code, photo_ids: await FL.hh.uploadPhotos(input, '') });
+          ui.toast(`${created.number}: a műszakvezető Teendői közé került. Tedd félre a csomagot.`, 'ok');
+          FL.go(HH);
+        } catch (err) {
+          ui.showErrors(form, err);
+        }
+      });
+    });
+    return null;
+  }
+
+  async function hhReturn(root, id) {
+    let r = await api.get(`/api/returns/${id}`);
+    if (r.status !== 'open') { FL.go(`${BASE}/${id}`); return null; }
+    let product = null;
+    let code = '';
+    let sellable = null;
+    let notes = [];
+
+    const quarantineCards = () => r.lines.filter((l) => l.stock_status === 'to_quarantine').map((l) => html`<div class="hh-card hh-card--target">
+      <span class="hh-step__code">Karantén</span><p>Vidd a nem értékesíthető árut (${l.sku}, ${fmt.int(l.qty)} db) ide, és szkenneld be a helyet:</p>
+      <p class="hh-big">${l.quarantine_location}</p>${FL.hh.scan({ id: `q-${l.stock_id}`, label: 'Karantén hely', placeholder: 'Olvasd be a hely kódját' })}</div>`);
+
+    const draw = () => {
+      const form = product ? html`<form class="hh-step" data-line novalidate>
+          <div class="hh-card hh-card--target"><div class="hh-prod">${FL.hh.photo(product.photo_id, product.name)}<span><b>${product.name}</b><span class="muted">${product.sku}</span></span></div></div>
+          ${ui.field({ name: 'qty', label: 'Mennyiség (db)', type: 'number', int: true, min: 1, required: true, attrs: 'inputmode="numeric"' })}
+          <div class="hh-choice hh-choice--2" role="group" aria-label="VR5">
+            <button class="btn" type="button" data-action="sell" data-v="1" aria-pressed="${String(sellable === true)}">Újra értékesíthető</button>
+            <button class="btn" type="button" data-action="sell" data-v="0" aria-pressed="${String(sellable === false)}">Nem értékesíthető</button></div>
+          ${sellable === false ? html`${ui.field({ name: 'reason', label: 'Miért?', type: 'select', required: true, placeholder: 'Válassz', options: Object.entries(FL.state.meta.returnReasons) })}
+            ${FL.hh.photoField({ name: 'photo_ids', label: 'Fotó', required: true })}` : ''}
+          <div class="hh-actions"><button class="btn" type="button" data-action="cancel">Mégse</button><button class="btn btn--primary" type="submit">${FL.icon('check')}Rögzítés</button></div></form>`
+        : html`${FL.hh.scan({ id: 'vr-prod', label: 'Termék', placeholder: 'Termék EAN szkennelése' })}${FL.hh.msgBox()}
+          ${ui.field({ name: 'q', label: 'Nincs rajta kód? Keresés név vagy cikkszám alapján', type: 'search', id: 'vr-q' })}<div class="hh-list" data-results></div>`;
+      root.innerHTML = String(FL.hh.step({
+        code: 'VR4', title: `${r.number} · ${r.client_name}`, sub: `${r.order_number}${r.external_number ? ` (${r.external_number})` : ''} · ${r.customer_name}`,
+        body: html`${notes.map((n) => ui.notice(n, 'warn'))}${quarantineCards()}${form}
+          <h2 class="hh-sub">A rendelésben</h2><div class="hh-card">${r.shipped.map((s) => html`<div class="hh-row"><span>${s.sku} ${s.name}</span><b>${fmt.int(s.returned)} / ${fmt.int(s.shipped)} db</b></div>`)}</div>
+          ${r.lines.length ? html`<h2 class="hh-sub">Rögzítve</h2><div class="hh-list">${r.lines.map((l) => html`<div class="hh-item hh-item--static">
+            <span><b>${l.sku} ${l.name}</b><small>${fmt.int(l.qty)} db · ${lineState(l)}</small></span>
+            <button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="del" data-id="${l.id}" aria-label="Törlés">${FL.icon('trash')}</button></div>`)}</div>
+            <button class="btn btn--primary hh-wide" type="button" data-action="finish">${FL.icon('check-circle')}Lezárás, értesítő az ügyfélnek (VR8)</button>` : ''}`,
+      }));
+      notes = [];
+      wire();
+    };
+
+    const wire = () => {
+      for (const l of r.lines.filter((x) => x.stock_status === 'to_quarantine')) {
+        ui.bindScan(root, `q-${l.stock_id}`, async (c) => {
+          try {
+            await api.post(`/api/stock/${l.stock_id}/quarantine`, { code: c });
+            r = await api.get(`/api/returns/${r.id}`);
+            draw();
+          } catch (err) { ui.toast(err.message, 'error'); }
+        });
+      }
+      if (!product) {
+        FL.hh.bindScan(root, 'vr-prod', async (c) => {
+          const { items } = await api.get('/api/products/find', { client_id: r.client_id, code: c });
+          if (!items.length) throw new Error('Ismeretlen kód ennél az ügyfélnél. Keresd meg név alapján.');
+          product = items[0];
+          code = c;
+          sellable = null;
+          draw();
+        });
+        const q = root.querySelector('#vr-q');
+        const box = root.querySelector('[data-results]');
+        q.addEventListener('input', FL.debounce(async () => {
+          if (q.value.trim().length < 2) { box.innerHTML = ''; return; }
+          const { items } = await api.get('/api/products/find', { client_id: r.client_id, q: q.value.trim() });
+          box.innerHTML = String(html`${items.map((p, i) => html`<button class="hh-item" type="button" data-pick="${i}">${FL.hh.photo(p.photo_id, p.name)}<span><b>${p.name}</b><small>${p.sku}</small></span></button>`)}`);
+          box.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => { product = items[Number(b.dataset.pick)]; code = ''; sellable = null; draw(); }));
+        }, 250));
+        return;
+      }
+      const form = root.querySelector('[data-line]');
+      form.qty.focus();
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (sellable === null) { ui.toast('Válaszd ki: újra értékesíthető, vagy nem.', 'error'); return; }
+        const v = ui.formValues(form);
+        const btn = form.querySelector('[type="submit"]');
+        try {
+          btn.disabled = true;
+          const body = { qty: v.qty, sellable, reason: v.reason || null, ...(code ? { code } : { product_id: product.id }) };
+          if (!sellable) {
+            const input = form.querySelector('[name="photo_ids"]');
+            if (!input.files.length) throw Object.assign(new Error('Nem értékesíthető árunál a fotó kötelező.'), { fields: { photo_ids: 'Fotó kötelező.' } });
+            body.photo_ids = await FL.hh.uploadPhotos(input, r.client_id);
+          }
+          r = await api.post(`/api/returns/${r.id}/lines`, body);
+          notes = r.warnings || [];
+          ui.toast(r.quarantine ? `Rögzítve. Vidd a karantén helyre: ${r.quarantine.location}.` : 'Rögzítve: a betárolási listára került.', 'ok');
+          product = null;
+          draw();
+        } catch (err) {
+          btn.disabled = false;
+          ui.showErrors(form, err);
+        }
+      });
+    };
+
+    ui.bind(root, {
+      sell: (el) => { sellable = el.dataset.v === '1'; const qty = root.querySelector('[name="qty"]').value; draw(); root.querySelector('[name="qty"]').value = qty; },
+      cancel: () => { product = null; draw(); },
+      del: async (el) => {
+        if (!(await ui.confirm({ title: 'Tétel törlése', text: 'Biztosan törlöd ezt a tételt?', confirmLabel: 'Törlés', tone: 'danger' }))) return;
+        try { r = await api.del(`/api/returns/${r.id}/lines/${el.dataset.id}`); draw(); } catch (err) { ui.toast(err.message, 'error'); }
+      },
+      finish: (el) => ui.run(el, async () => {
+        r = await api.post(`/api/returns/${r.id}/finish`);
+        ui.toast(`${r.number} lezárva, az értesítő elkészült az ügyfélnek.`, 'ok');
+        FL.go(HH);
+      }),
+    });
+    draw();
+    return null;
+  }
+
+  FL.hh.process({
+    key: 'visszaru', label: 'Visszáru', icon: 'arrow-u-up-left', count: 'returns', order: 60, roles: STAFF,
+    render(root, ctx) {
+      const [id] = ctx.params;
+      return id ? hhReturn(root, Number(id)) : hhStart(root);
+    },
+  });
+
+  /* ---------------------------------------------------------------- desktop and client portal */
+  // The two buttons of VR7 with "Biztosan …?" (also used by Teendők on the portal).
+  FL.returnDecision = async (lineId, choice) => {
+    if (!(await ui.confirm({ title: 'Döntés', text: `Biztosan: ${choice}?`, confirmLabel: `Igen, ${choice.toLowerCase()}` }))) return false;
+    await api.post(`/api/return-lines/${lineId}/decide`, { choice });
+    ui.toast(`Döntés rögzítve: ${choice}. A raktár végrehajtja.`, 'ok');
+    return true;
+  };
+
+  async function list(root, ctx) {
+    root.classList.add('list-page');
+    const portal = FL.role() === 'client';
+    const q = ctx.query.get('q') || '';
+    const status = ctx.query.get('status') || '';
+    const { items } = await api.get('/api/returns', { q, status });
+    const columns = [
+      { key: 'number', label: 'Szám', render: (x) => html`<a href="${BASE}/${x.id}">${x.number}</a>` },
+      ...(portal ? [] : [{ key: 'client_code', label: 'Ügyfél' }]),
+      { key: 'order_number', label: 'Rendelés', render: (x) => x.external_number || x.order_number || '' },
+      { key: 'customer_name', label: 'Vásárló' },
+      { key: 'code', label: 'Csomagszám' },
+      { key: 'pieces', label: 'Db', align: 'num', render: (x) => fmt.int(x.pieces) },
+      { key: 'unsellable', label: 'Nem értékesíthető', align: 'num', render: (x) => (x.unsellable ? fmt.int(x.unsellable) : '') },
+      { key: 'undecided', label: 'Döntésre vár', align: 'num', render: (x) => (x.undecided ? fmt.int(x.undecided) : '') },
+      { key: 'status', label: 'Állapot', render: (x) => FL.status('return', x.status) },
+      { key: 'created_at', label: 'Érkezett', render: (x) => fmt.dateTime(x.created_at) },
+    ];
+    root.innerHTML = String(html`
+      ${ui.pageHead({ title: 'Visszáruk', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+      <form class="toolbar" data-filters role="search">
+        <div class="field field--grow"><label for="vr-q">Keresés</label><input class="input" id="vr-q" name="q" type="search" value="${q}" placeholder="Szám, csomagszám, rendelés, vásárló" autocomplete="off"></div>
+        ${ui.field({ name: 'status', label: 'Állapot', type: 'select', value: status, placeholder: 'Mind', options: Object.entries(FL.state.meta.statuses.return).map(([k, s]) => [k, s.label]) })}
+        ${ui.searchButtons(q || status ? { href: BASE } : {})}
+      </form>
+      ${ui.table({ caption: 'Visszáruk', rows: items, columns, rowHref: (x) => `${BASE}/${x.id}`, empty: 'Nincs a szűrésnek megfelelő visszáru.' })}`);
+    ui.enableRowLinks(root);
+    root.querySelector('[data-filters]').addEventListener('submit', (e) => { e.preventDefault(); FL.go(`${BASE}${FL.qs({ q: e.target.q.value.trim(), status: e.target.status.value })}`); });
+    ui.bind(root, { export: () => ui.exportCsv('visszaruk', columns, items) });
+    return null;
+  }
+
+  async function detail(root, id) {
+    const r = await api.get(`/api/returns/${id}`);
+    const lead = FL.isLead();
+    const portal = FL.role() === 'client';
+    const choices = FL.state.me.rules.return_choices;
+    const cols = [
+      { key: 'name', label: 'Cikk', render: (l) => `${l.sku} ${l.name}` },
+      { key: 'qty', label: 'Db', align: 'num', render: (l) => fmt.int(l.qty) },
+      { key: 'state', label: 'Állapot', render: (l) => lineState(l) },
+      { key: 'lot', label: 'LOT' },
+      { key: 'quarantine_location', label: 'Karantén', render: (l) => (l.quarantine_location ? html`${l.quarantine_location} ${FL.status('stock', l.stock_status)}` : '') },
+      { key: 'photos', label: 'Fotó', render: (l) => thumbs(l.photos) },
+      { key: 'decision', label: 'Döntés', render: (l) => (l.sellable ? '' : l.decision ? `${l.decision}${l.executed_at ? ' (végrehajtva)' : ''}`
+        : r.status === 'done' && (portal || lead) ? html`${choices.map((c) => html`<button class="btn btn--sm" type="button" data-action="decide" data-id="${l.id}" data-choice="${c}">${c}</button> `)}` : 'Döntésre vár') },
+      ...(lead ? [{ key: 'act', label: '', cls: 'w-actions', render: (l) => (l.decision && !l.executed_at
+        ? html`<button class="btn btn--sm" type="button" data-action="execute" data-id="${l.id}">${FL.icon('check')}Végrehajtva</button>` : '') }] : []),
+    ];
+    const shippedCols = [
+      { key: 'name', label: 'Cikk', render: (s) => `${s.sku} ${s.name}` },
+      { key: 'shipped', label: 'Kiszállítva', align: 'num', render: (s) => fmt.int(s.shipped) },
+      { key: 'returned', label: 'Visszajött', align: 'num', render: (s) => fmt.int(s.returned) },
+    ];
+    root.innerHTML = String(html`
+      ${ui.pageHead({ title: `${r.number}${r.client_name ? ` · ${r.client_name}` : ''}`, crumb: { href: BASE, label: 'Visszáruk' } })}
+      ${r.status === 'investigating' && lead ? html`<section class="panel"><h2>Kivizsgálás (VR3)</h2>${thumbs(r.photos)}
+        <form class="toolbar" data-link>${ui.field({ name: 'order_number', label: 'Megvan a rendelés? Rendelésszám vagy webshop szám', required: true })}
+          <div class="actions toolbar__buttons"><button class="btn btn--primary" type="submit">${FL.icon('link-simple')}Hozzárendelés</button>
+          <button class="btn" type="button" data-action="noorder">Lezárás rendelés nélkül</button></div></form></section>` : ''}
+      <section class="panel">${ui.facts([
+        { label: 'Állapot', value: FL.status('return', r.status) },
+        { label: 'Csomagszám', value: r.code },
+        { label: 'Rendelés', value: r.order_number ? (lead ? html`<a href="#/rendelesek/${r.order_id}">${r.order_number}</a>` : r.order_number) : '-' },
+        ...(r.external_number ? [{ label: 'Webshop szám', value: r.external_number }] : []),
+        { label: 'Vásárló', value: r.customer_name || '-' },
+        { label: 'Érkezett', value: `${fmt.dateTime(r.created_at)}${r.created_by_name && !portal ? ` (${r.created_by_name})` : ''}` },
+        ...(r.done_at ? [{ label: 'Feldolgozva', value: fmt.dateTime(r.done_at) }] : []),
+      ])}</section>
+      <section class="panel"><h2>Tételek</h2>${ui.table({ caption: 'Tételek', rows: r.lines, columns: cols, empty: 'Még nincs rögzített tétel.' })}</section>
+      ${r.shipped.length ? html`<section class="panel"><h2>A rendelésből</h2>${ui.table({ caption: 'Kiszállítva', rows: r.shipped, columns: shippedCols })}</section>` : ''}`);
+    const link = root.querySelector('[data-link]');
+    if (link) {
+      link.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+          await api.post(`/api/returns/${r.id}/link`, ui.formValues(link));
+          ui.toast('Rendelés hozzárendelve: a raktáros feldolgozhatja.', 'ok');
+          FL.reload();
+        } catch (err) { ui.showErrors(link, err); }
+      });
+    }
+    ui.bind(root, {
+      decide: async (el) => { if (await FL.returnDecision(Number(el.dataset.id), el.dataset.choice)) FL.reload(); },
+      execute: (el) => ui.run(el, async () => { await api.post(`/api/return-lines/${el.dataset.id}/execute`); ui.toast('Végrehajtva: az áru kikerült a karanténból.', 'ok'); FL.reload(); }),
+      noorder: () => ui.dialog({
+        title: 'Lezárás rendelés nélkül', size: 'narrow', submitLabel: 'Lezárás',
+        body: html`${ui.field({ name: 'decision', label: 'Mi lesz a csomaggal?', type: 'textarea', rows: 3, required: true })}`,
+        onSubmit: async (form) => { await api.post(`/api/returns/${r.id}/no-order`, ui.formValues(form)); FL.reload(); },
+      }),
+    });
+    return null;
+  }
+
+  FL.view('returns', {
+    render(root, ctx) {
+      const [id] = ctx.params;
+      return id ? detail(root, Number(id)) : list(root, ctx);
+    },
+  });
+})();

@@ -2,7 +2,7 @@
 // backups in S3. Nothing runs, and almost nothing is billed, while nobody uses it. See README.md.
 //
 //   node deploy/aws-lambda/deploy.mjs              create what is missing, upload this version
-//   node deploy/aws-lambda/deploy.mjs task <name>  demo-seed | demo-remove | migrate | backup | net
+//   node deploy/aws-lambda/deploy.mjs task <name>  migrate | backup | net
 //
 // Needs the AWS CLI and a key in the environment (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY). Every
 // resource is named fully-wms*; the ids land in config.json next to this file (no secrets in it).
@@ -253,7 +253,7 @@ async function deploy() {
   const current = tryAws('lambda', 'get-function-configuration', { 'function-name': NAME });
   const old = (current && current.Environment && current.Environment.Variables) || {};
   const env = {
-    DB_PATH: '/mnt/data/app.sqlite', SQLITE_JOURNAL_MODE: 'DELETE', S3_BUCKET: conf.bucket, S3_REGION: REGION,
+    DB_PATH: '/mnt/data/wms.sqlite', SQLITE_JOURNAL_MODE: 'DELETE', S3_BUCKET: conf.bucket, S3_REGION: REGION,
     EGRESS_FUNCTION: `${NAME}-egress`, NODE_OPTIONS: '--disable-warning=ExperimentalWarning',
     // made once, then kept: a new ENCRYPTION_KEY would make the stored courier and webshop passwords unreadable
     ENCRYPTION_KEY: old.ENCRYPTION_KEY || randomBytes(32).toString('base64'),

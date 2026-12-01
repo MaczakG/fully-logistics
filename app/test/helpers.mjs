@@ -111,9 +111,11 @@ export async function startServer() {
       }
       return c;
     },
-    // Creates a user with the given role key and returns a signed-in client.
-    async userWithRole(roleKey, email = `${roleKey}-${Date.now()}@example.com`, password = 'jelszo-12345') {
-      await srv.sql(`INSERT INTO users (email, name, role_id, password_hash) VALUES ('${email}', 'Teszt ${roleKey}', (SELECT id FROM roles WHERE key = '${roleKey}'), '${passwordHash(password)}')`);
+    // Creates a user with the given role key (admin, shift_lead, operator, client) and returns a
+    // signed-in client. extra: { client_id, free_transfer }
+    async userWithRole(roleKey, email = `${roleKey}-${Date.now()}@example.com`, password = 'jelszo-12345', extra = {}) {
+      await srv.sql(`INSERT INTO users (email, name, role_id, client_id, free_transfer, password_hash) VALUES ('${email}', 'Teszt ${roleKey}',
+        (SELECT id FROM roles WHERE key = '${roleKey}'), ${extra.client_id || 'NULL'}, ${extra.free_transfer ? 1 : 0}, '${passwordHash(password)}')`);
       const c = new Client(base);
       await c.login(email, password);
       return c;
@@ -158,41 +160,42 @@ export function passwordHash(password) {
   return `pbkdf2-sha256$100000$${salt.toString('base64')}$${hash.toString('base64')}`;
 }
 
-// Fixture: two clients, a supplier, two carriers, locations in zones A (M), B (L), C (XL), P (pallet),
-// R (receiving), V (returns), Q (quarantine), six products and some stock.
+// Fixture: two clients (KUTYA with lot and expiry), locations of every kind, six articles with codes
+// (one without a code, on its own pick face), packaging, a little stock.
 export const FIXTURE = {
   clients: { kutya: 101, konyha: 102 },
-  supplier: 201,
-  carriers: { gls: 301, foxpost: 302 },
-  products: { tap: 1001, alom: 1002, csont: 1003, robot: 1101, mixer: 1102, forralo: 1103 },
-  locations: { receiving: 1, returns: 2, quarantine: 3 },
+  products: { tap: 1001, alom: 1002, csont: 1003, robot: 1101, mixer: 1102, kotes: 1103 },
+  locations: { putaway: 1, quarantine: 2, quarantine2: 3, packing: 4, gls: 5, foxpost: 6, karton: 7, pallet: 10, shelf: 20, pickface: 30 },
 };
-const loc = [];
-let lid = 10;
-for (const [zone, size, n] of [['A', 1, 8], ['B', 2, 6], ['C', 3, 4], ['P', 4, 4]]) {
-  for (let i = 1; i <= n; i++) loc.push(`(${lid++}, '${zone}-01-${String(i).padStart(2, '0')}', '${zone}', ${size}, 'storage', ${lid})`);
-}
 export const FIXTURE_SQL = `
-INSERT INTO partners (id, type, code, name, tax_number, zip, city, address, billing_email, carrier_code) VALUES
- (101, 'client', 'KUTYA', 'Kutyabarát Webshop Kft.', '12345678-2-13', '1111', 'Budapest', 'Minta utca 1.', 'szamla@kutyabarat.example', ''),
- (102, 'client', 'KONYHA', 'Konyhagép Gyártó Zrt.', '87654321-2-13', '6000', 'Kecskemét', 'Ipari út 5.', 'penzugy@konyhagep.example', ''),
- (201, 'supplier', 'TAPGYAR', 'Tápgyár Kft.', '', '2000', 'Szentendre', 'Gyár utca 2.', '', ''),
- (301, 'carrier', 'GLS', 'GLS General Logistics Systems Hungary Kft.', '', '', '', '', '', 'gls'),
- (302, 'carrier', 'FOXPOST', 'FoxPost Zrt.', '', '', '', '', '', 'foxpost');
-INSERT INTO locations (id, code, zone, size_id, kind, pick_sequence) VALUES
- (1, 'RAMPA-BE', 'R', 4, 'receiving', 0), (2, 'VISSZARU', 'V', 4, 'returns', 0), (3, 'KARANTEN', 'Q', 4, 'quarantine', 0),
- ${loc.join(',\n ')};
-INSERT INTO products (id, partner_id, sku, name, ean, weight_kg, min_stock, track_lot, track_expiry) VALUES
- (1001, 101, 'KB-1001', 'Prémium kutyatáp 12 kg', '5990000010015', 12, 20, 1, 1),
- (1002, 101, 'KB-1002', 'Macskaalom 10 l', '5990000010022', 6, 10, 0, 0),
- (1003, 101, 'KB-1003', 'Rágócsont, 3 db', '5990000010039', 0.3, 50, 0, 0),
- (1101, 102, 'KG-2001', 'Konyhai robotgép KR-500', '5990000020014', 7.5, 5, 1, 0),
- (1102, 102, 'KG-2002', 'Botmixer BM-200', '5990000020021', 1.2, 10, 0, 0),
- (1103, 102, 'KG-2003', 'Vízforraló VF-17', '5990000020038', 1.4, 10, 0, 0);
-INSERT INTO stock (product_id, location_id, lot, expiry, qty) VALUES
- (1001, 18, 'L2410', '2027-03-31', 40), (1001, 19, 'L2409', '2027-01-31', 10),
- (1002, 20, '', '', 25),
- (1003, 10, '', '', 300),
- (1101, 26, 'B24-07', '', 12),
- (1102, 11, '', '', 60), (1103, 12, '', '', 45);
+INSERT INTO clients (id, code, name, email, track_lot, track_expiry) VALUES
+ (101, 'KUTYA', 'Kutyabarát Webshop Kft.', 'raktar@kutyabarat.example', 1, 1),
+ (102, 'KONYHA', 'Konyhagép Zrt.', 'logisztika@konyhagep.example', 0, 0);
+INSERT INTO locations (id, code, zone, kind, carrier, seq) VALUES
+ (1, 'BETAROLAS', 'R', 'putaway', '', 0), (2, 'Q-01', 'Q', 'quarantine', '', 0), (3, 'Q-02', 'Q', 'quarantine', '', 0),
+ (4, 'CSOMAGOLO-1', 'C', 'packing', '', 0), (5, 'KIADO-GLS', 'K', 'dispatch', 'gls', 0), (6, 'KIADO-FOXPOST', 'K', 'dispatch', 'foxpost', 0),
+ (7, 'ANYAG-01', 'C', 'packaging', '', 0),
+ (10, 'P-01-01', 'P', 'pallet', '', 10), (11, 'P-01-02', 'P', 'pallet', '', 11), (12, 'P-02-01', 'P', 'pallet', '', 12),
+ (20, 'B-01-01', 'B', 'shelf', '', 20), (21, 'B-01-02', 'B', 'shelf', '', 21),
+ (30, 'A-01-01', 'A', 'pickface', '', 30), (31, 'A-01-02', 'A', 'pickface', '', 31), (32, 'A-01-03', 'A', 'pickface', '', 32), (33, 'A-01-04', 'A', 'pickface', '', 33),
+ (40, 'T-001', 'T', 'tote', '', 0), (41, 'T-002', 'T', 'tote', '', 0), (42, 'T-003', 'T', 'tote', '', 0);
+INSERT INTO products (id, client_id, sku, name, storage_mode, weight_g, pallet_qty, pickface_min, pickface_refill) VALUES
+ (1001, 101, 'KB-1001', 'Prémium kutyatáp 12 kg', 'pallet', 12100, 48, 4, 12),
+ (1002, 101, 'KB-1002', 'Macskaalom 10 l', 'box', 6000, 60, 5, 20),
+ (1003, 101, 'KB-1003', 'Rágócsont, 3 db', 'piece', NULL, NULL, 20, 100),
+ (1101, 102, 'KG-2001', 'Konyhai robotgép KR-500', 'box', 7500, 24, 2, 6),
+ (1102, 102, 'KG-2002', 'Botmixer BM-200', 'piece', 1200, NULL, 5, 30),
+ (1103, 102, 'KG-2003', 'Kézzel kötött edényfogó', 'piece', 80, NULL, NULL, NULL);
+INSERT INTO barcodes (client_id, product_id, code, type) VALUES
+ (101, 1001, '5990000010015', 'EAN-13'), (101, 1002, '5990000010022', 'EAN-13'), (101, 1003, '5990000010039', 'EAN-13'),
+ (102, 1101, '5990000020014', 'EAN-13'), (102, 1102, '5990000020021', 'EAN-13'), (102, 1102, '15990000020028', 'ITF-14');
+UPDATE locations SET product_id = 1103 WHERE id = 33;
+INSERT INTO packaging (id, kind, name, size, weight_g) VALUES (1, 'box', 'Doboz S', '20x15x10', 120), (2, 'box', 'Doboz M', '30x20x15', 220), (3, 'filler', 'Papír töltőanyag', '', 30);
+INSERT INTO packaging_stock (location_id, packaging_id, qty) VALUES (7, 1, 500);
+INSERT INTO stock (client_id, product_id, location_id, lot, expiry, received_on, status, qty) VALUES
+ (101, 1001, 10, 'L2410', '2027-03-31', '2026-10-01', 'available', 40),
+ (101, 1001, 30, 'L2409', '2027-01-31', '2026-09-01', 'available', 6),
+ (101, 1003, 31, '', '', '2026-10-05', 'available', 120),
+ (102, 1102, 32, '', '', '2026-10-07', 'available', 30),
+ (102, 1103, 33, '', '', '2026-10-07', 'available', 15);
 `;

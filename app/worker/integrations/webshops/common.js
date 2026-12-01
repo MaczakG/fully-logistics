@@ -147,10 +147,8 @@ export function commonSettingFields({ codDefault, carrierHelp = '' }) {
       help: 'Vesszővel elválasztva azok a webshop cikkszámok, amelyek nem raktári áruk (például ajándékcsomagolás, szolgáltatás). Ezek a tételek nem kerülnek a rendelésbe.' },
     { key: 'push_fulfillment', label: 'Feladás visszaküldése a webshopba', type: 'checkbox', required: false, default: true,
       help: 'Feladáskor (futárátadás lezárásakor) a rendelést teljesítettre állítjuk a webshopban a csomagszámmal.' },
-    { key: 'cancel_sync', label: 'Webshopban törölt rendelés sztornózása', type: 'checkbox', required: false, default: true,
-      help: 'Ha a rendelést a webshopban törlik, nálunk is sztornózzuk, amíg még nem kezdtük el a komissiót.' },
-    { key: 'stock_sync', label: 'Készlet visszaküldése', type: 'checkbox', required: false, default: false,
-      help: 'Szinkronkor a webshopba küldjük a raktári szabad készletet (azonos cikkszámú termékeknél). Csak akkor kapcsold be, ha a webshop készlete kizárólag nálunk van.' },
+    { key: 'cancel_sync', label: 'Webshopban törölt rendelés törlése', type: 'checkbox', required: false, default: true,
+      help: 'Ha a rendelést a webshopban törlik, nálunk is töröljük: kiszedés előtt a foglalás felszabadul, kiszedés után a műszakvezető teendőt kap a visszatárolásra.' },
     { key: 'initial_days', label: 'Első szinkron visszamenőleg (nap)', type: 'number', required: false, default: 1, min: 0, max: 30,
       help: 'Az első szinkronkor ennyi napra visszamenőleg olvassuk be a módosult rendeléseket.' },
   ];

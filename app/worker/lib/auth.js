@@ -102,7 +102,7 @@ export async function createSession(env, req, userId) {
 
 export const clearCookie = (req) => cookieHeader('', 0, isSecure(req));
 
-// Loads the session user with role and permissions, or null. Extends the idle timeout.
+// Loads the session user with role, or null. Extends the idle timeout.
 export async function loadSession(env, req) {
   const token = readCookie(req);
   if (!token) return null;
@@ -110,8 +110,8 @@ export async function loadSession(env, req) {
   const row = await first(
     env.DB,
     `SELECT s.token_hash, s.created_at AS session_created, s.expires_at, s.last_seen_at,
-            u.id, u.email, u.name, u.phone, u.active, u.must_change_password, u.role_id,
-            r.name AS role_name, r.key AS role_key, r.is_admin
+            u.id, u.email, u.name, u.phone, u.active, u.must_change_password, u.role_id, u.client_id, u.free_transfer,
+            r.name AS role_name, r.key AS role_key
      FROM sessions s JOIN users u ON u.id = s.user_id JOIN roles r ON r.id = u.role_id
      WHERE s.token_hash = ?`,
     hash,
@@ -127,7 +127,6 @@ export async function loadSession(env, req) {
     await run(env.DB, 'UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?',
       new Date(now).toISOString(), new Date(now + IDLE_MS).toISOString(), hash);
   }
-  const perms = row.is_admin ? [] : await all(env.DB, 'SELECT module, action FROM role_permissions WHERE role_id = ?', row.role_id);
   return {
     id: row.id,
     email: row.email,
@@ -136,9 +135,10 @@ export async function loadSession(env, req) {
     role_id: row.role_id,
     role_key: row.role_key,
     role_name: row.role_name,
-    is_admin: !!row.is_admin,
+    is_admin: row.role_key === 'admin',
+    client_id: row.client_id,
+    free_transfer: !!row.free_transfer,
     must_change_password: !!row.must_change_password,
-    permissions: new Set(perms.map((p) => `${p.module}:${p.action}`)),
     session_hash: hash,
   };
 }
