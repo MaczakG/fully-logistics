@@ -26,12 +26,17 @@ export async function suggestForUnit(db, unit, contents) {
 // BT6 / BT7: the pick face dedicated to the article or where it already is; else an empty one.
 // An article without EAN only goes where no other article is, and the place becomes its own.
 export async function suggestForPieces(db, product) {
+  // its own: dedicated to it, holding it (and nothing else), or the target of its open transfer task
   const own = await first(db, `SELECT l.id, l.code, l.kind, l.product_id FROM locations l WHERE l.kind = 'pickface' AND l.active = 1
-    AND (l.product_id = ? OR (l.product_id IS NULL AND EXISTS (SELECT 1 FROM stock s WHERE s.location_id = l.id AND s.product_id = ? AND s.qty > 0)
+    AND (l.product_id = ? OR (l.product_id IS NULL AND (EXISTS (SELECT 1 FROM stock s WHERE s.location_id = l.id AND s.product_id = ? AND s.qty > 0)
+        OR EXISTS (SELECT 1 FROM transfer_tasks t WHERE t.to_location_id = l.id AND t.product_id = ? AND t.status IN ('open', 'in_progress')))
       AND NOT EXISTS (SELECT 1 FROM stock s WHERE s.location_id = l.id AND s.product_id <> ? AND s.qty > 0)))
-    ORDER BY l.product_id IS NULL, l.seq, l.code LIMIT 1`, product.id, product.id, product.id);
+    ORDER BY l.product_id IS NULL, l.seq, l.code LIMIT 1`, product.id, product.id, product.id, product.id);
   if (own) return { ...own, reason: own.product_id ? 'A cikk saját kispolca.' : 'Itt már van ebből a cikkből.' };
+  // an empty one, not promised to another article by an open transfer task
   const free = await first(db, `SELECT l.id, l.code, l.kind, l.product_id FROM locations l WHERE l.kind = 'pickface' AND l.active = 1 AND l.product_id IS NULL
-    AND NOT EXISTS (SELECT 1 FROM stock s WHERE s.location_id = l.id AND s.qty > 0) ORDER BY l.seq, l.code LIMIT 1`);
+    AND NOT EXISTS (SELECT 1 FROM stock s WHERE s.location_id = l.id AND s.qty > 0)
+    AND NOT EXISTS (SELECT 1 FROM transfer_tasks t WHERE t.to_location_id = l.id AND t.status IN ('open', 'in_progress'))
+    ORDER BY l.seq, l.code LIMIT 1`);
   return free ? { ...free, reason: product.has_barcode ? 'Üres kispolc.' : 'Üres kispolc: a cikk saját (dedikált) helye lesz.' } : null;
 }

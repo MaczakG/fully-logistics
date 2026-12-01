@@ -128,6 +128,15 @@ test('SZ3: target rules; a unit moves whole; stock under picking stays', async (
   assert.deepEqual(src.stock.map((s) => [s.sku, s.qty, s.picking]), [['KG-2002', 30, 30]]);
 });
 
+test('two articles never get the same empty pick face from their tasks', async () => {
+  await srv.sql(`INSERT INTO locations (id, code, zone, kind, seq) VALUES (36, 'A-01-07', 'A', 'pickface', 36), (37, 'A-01-08', 'A', 'pickface', 37);
+    INSERT INTO products (id, client_id, sku, name, storage_mode, weight_g, pickface_min, pickface_refill) VALUES (1105, 102, 'KG-2005', 'Vízforraló', 'box', 900, 1, 5);
+    INSERT INTO stock (client_id, product_id, location_id, received_on, status, qty) VALUES (102, 1101, 21, '2026-11-01', 'available', 10), (102, 1105, 21, '2026-11-01', 'available', 10)`);
+  ok(await lead.post('/api/orders', { client_id: 102, ...customer, lines: [{ product_id: 1101, qty: 1 }, { product_id: 1105, qty: 1 }] }));
+  const open = (await tasks()).filter((t) => ['KG-2001', 'KG-2005'].includes(t.sku));
+  assert.deepEqual(open.map((t) => [t.sku, t.to_code, t.urgent]).sort(), [['KG-2001', 'A-01-07', true], ['KG-2005', 'A-01-08', true]]);
+});
+
 test('a task left half done goes back to open (shift lead)', async () => {
   await srv.sql("UPDATE products SET pickface_min = 40, pickface_refill = 10 WHERE id = 1003; INSERT INTO stock (client_id, product_id, location_id, received_on, status, qty) VALUES (101, 1003, 12, '2026-11-01', 'available', 50)");
   assert.equal((await free.post('/api/free-transfer/move', { source: 'A-01-02', code: '5990000010039', qty: 90, target: 'A-01-02' })).status, 400, 'the same place');
