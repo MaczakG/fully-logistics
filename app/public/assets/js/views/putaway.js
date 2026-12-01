@@ -48,7 +48,7 @@
             <small>${contentsText(u)}</small></span>${deadline(u.deadline_at)}</button>`)}</div>` : ''}
         ${d.items.length ? html`<h2 class="hh-sub">Betárolásra vár (${d.items.length})</h2><div class="hh-list">${d.items.map((it) => html`
           <a class="hh-item" href="${HH}/${it.id}">${FL.hh.photo(it.photo_id, it.name)}<span><b>${it.sku} ${it.name}</b>
-            <small>${fmt.int(it.remaining)} ${unitLabel(it.unit_type)}${it.unit_type !== 'piece' && it.done_qty ? ` (${fmt.int(it.qty)}-ból)` : ''} · ${it.client_code} · ${it.source_number}${it.weight_g ? '' : ' · súly hiányzik'}</small></span>
+            <small>${it.number} · ${fmt.int(it.remaining)} ${unitLabel(it.unit_type)}${it.unit_type !== 'piece' && it.done_qty ? ` (${fmt.int(it.qty)}-ból)` : ''} · ${it.client_code} · ${it.source_number}${it.weight_g ? '' : ' · súly hiányzik'}</small></span>
             ${deadline(it.deadline_at)}</a>`)}</div>` : ''}
         ${!d.units.length && !d.items.length ? ui.empty('Nincs betárolásra váró áru.', 'check-circle') : ''}`,
     }));
@@ -248,6 +248,7 @@
       const uniq = (list) => [...new Set(list.filter(Boolean))];
       const rows = [
         ...d.units.map((u) => ({
+          id: u.contents[0] && u.contents[0].putaway_item_id, number: uniq(u.contents.map((c) => c.number)).join(', '),
           deadline_at: u.deadline_at, client_code: u.client_code, label: u.code,
           article: u.contents.map((c) => `${c.sku} ${c.name}`).join(', '),
           left: `1 ${u.type === 'pallet' ? 'raklap' : 'doboz'}, ${fmt.int(u.contents.reduce((a, c) => a + c.qty, 0))} db`,
@@ -256,12 +257,14 @@
           weight_g: u.contents.length === 1 ? u.contents[0].weight_g : null,
         })),
         ...d.items.map((x) => ({
+          id: x.id, number: x.number,
           deadline_at: x.deadline_at, client_code: x.client_code, label: x.unit_type === 'piece' ? null : '',
           article: `${x.sku} ${x.name}`, left: `${fmt.int(x.remaining)} ${unitLabel(x.unit_type)}`, lot: x.lot, expiry: x.expiry,
           source_number: x.source_number, weight_ok: !!x.weight_g, weight_g: x.weight_g,
         })),
       ].sort((a, b) => String(a.deadline_at).localeCompare(String(b.deadline_at)));
       const columns = [
+        { key: 'number', label: 'BT szám', render: (x) => html`<span class="mono">${x.number}</span>` },
         { key: 'deadline_at', label: 'Határidő', render: (x) => deadline(x.deadline_at) },
         { key: 'client_code', label: 'Ügyfél' },
         { key: 'article', label: 'Cikk' },
@@ -274,13 +277,13 @@
         { key: 'label', label: 'Felcímkézve', render: (x) => (x.label ? html`<span class="chip" data-tone="ok">Igen: ${x.label}</span>` : x.label === null ? 'Nem kell' : 'Nem') },
       ];
       root.innerHTML = String(html`
-        ${ui.pageHead({ title: 'Betárolás', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+        ${ui.pageHead({ title: 'Betárolás', actions: html`<a class="btn" href="#/rendelestortenet?type=BT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
         <form class="toolbar" data-filters role="search">
-          <div class="field field--grow"><label for="pa-q">Keresés</label><input class="input" id="pa-q" name="q" type="search" value="${q}" placeholder="Cikkszám, név, átvétel száma" autocomplete="off"></div>
+          <div class="field field--grow"><label for="pa-q">Keresés</label><input class="input" id="pa-q" name="q" type="search" value="${q}" placeholder="BT szám, cikkszám, név, átvétel száma" autocomplete="off"></div>
           ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
           ${ui.searchButtons(q || client ? { href: '#/betarolas' } : {})}
         </form>
-        ${ui.table({ caption: 'Betárolásra vár', rows, columns, empty: 'Nincs betárolásra váró tétel.' })}`);
+        ${ui.table({ caption: 'Betárolásra vár', rows, columns, rowHref: (x) => (x.id ? `#/rendelestortenet/bt/${x.id}` : null), empty: 'Nincs betárolásra váró tétel.' })}`);
       root.querySelector('[data-filters]').addEventListener('submit', (e) => {
         e.preventDefault();
         FL.go(`#/betarolas${FL.qs({ q: e.target.q.value.trim(), client_id: e.target.client_id.value })}`);

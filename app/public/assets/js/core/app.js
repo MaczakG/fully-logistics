@@ -30,6 +30,7 @@
     { key: 'returns', route: 'visszaruk', label: 'Visszáruk', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'transfers', route: 'attar', label: 'Áttárolás', roles: LEADS },
     { key: 'stock', route: 'keszlet', label: 'Készlet', roles: STAFF },
+    { key: 'history', route: 'rendelestortenet', label: 'Rendeléstörténet', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'masterdata', route: 'torzsadatok', label: 'Törzsadatok', roles: LEADS },
     { key: 'settings', route: 'beallitasok', label: 'Beállítások', roles: LEADS },
   ];
@@ -50,7 +51,7 @@
     ] },
     { title: 'Készlet', items: [
       { key: 'stock', path: 'keszlet', label: 'Készlet' },
-      { key: 'stock', path: 'keszlet/mozgasok', label: 'Mozgásnapló', roles: LEADS },
+      { key: 'history', path: 'rendelestortenet', label: 'Rendeléstörténet' },
       { key: 'stock', path: 'keszlet/szkennelesek', label: 'Szkennelésnapló', roles: LEADS },
     ] },
     { title: 'Törzsadatok', items: [
@@ -86,11 +87,17 @@
   // the page with the menu button at the top left.
   const SIDE_KEY = 'fl-side';
   const sideFolded = () => { try { return localStorage.getItem(SIDE_KEY) === 'folded'; } catch { return false; } };
+  // The menu's groups open and close on a click; which ones are open is kept in the browser. The
+  // group of the page opened always opens.
+  const NAV_KEY = 'fl-nav-open';
+  const navOpen = () => { try { return new Set(JSON.parse(localStorage.getItem(NAV_KEY) || '[]')); } catch { return new Set(); } };
   FL.handheld = () => FL.role() === 'operator' || (STAFF.includes(FL.role()) && (hhChosen() || pdaQuery.matches));
   FL.pda = FL.handheld;
   FL.app = {};
 
   const appEl = () => document.getElementById('app');
+  // The Fully mark (as on fully.hu): the yellow square with the F.
+  const LOGO = raw('<svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" fill="#E8BE3C"/><path d="M8 7h17v5.5H14v3.5h9v5.5h-9V26H8z" fill="#121518"/></svg>');
 
   /* ------------------------------------------------------------ navigation */
   FL.go = (hash) => {
@@ -116,7 +123,7 @@
     appEl().removeAttribute('aria-busy');
     appEl().innerHTML = String(html`<main class="auth"><div class="auth__card">
       <div class="auth__body">
-        <div class="auth__brand"><div><b>Fully Logistics</b><span>WMS</span></div></div>
+        <div class="auth__brand">${LOGO}<b>Fully Logistics</b><span>WMS</span></div>
         <div><h1>${title}</h1>${sub ? html`<p class="muted">${sub}</p>` : ''}</div>
         ${body}
       </div></div></main>`);
@@ -233,6 +240,19 @@
   }
   function markNav(entry) {
     document.querySelectorAll('.nav__link').forEach((a) => (entry && entry.matched && a.dataset.path === entry.path ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+    for (const g of document.querySelectorAll('.nav__group[data-group]')) {
+      const cur = !!entry && entry.matched && g.dataset.group === entry.group;
+      g.classList.toggle('is-current', cur);
+      if (cur) setGroup(g, true);
+    }
+  }
+  function setGroup(g, open) {
+    g.dataset.open = String(open);
+    g.querySelector('.nav__toggle').setAttribute('aria-expanded', String(open));
+    g.querySelector('ul').hidden = !open;
+    const set = navOpen();
+    if (open) set.add(g.dataset.group); else set.delete(g.dataset.group);
+    try { localStorage.setItem(NAV_KEY, JSON.stringify([...set])); } catch { /* the choice just is not kept */ }
   }
 
   // The figures next to the menu entries: what waits on the warehouse (GET /api/home), fetched on
@@ -248,8 +268,14 @@
     let counts;
     try { ({ counts } = await FL.api.get('/api/home')); } catch { return; }
     for (const el of document.querySelectorAll('.nav__count[data-count]')) {
-      const n = counts[el.dataset.count];
+      const n = counts[el.dataset.count] || 0;
+      el.dataset.n = String(n);
       el.textContent = n ? FL.fmt.int(n) : '';
+    }
+    // a closed group shows what waits in it altogether
+    for (const g of document.querySelectorAll('.nav__group[data-group]')) {
+      const n = [...g.querySelectorAll('.nav__count[data-count]')].reduce((a, el) => a + Number(el.dataset.n || 0), 0);
+      g.querySelector('.nav__count[data-group-count]').textContent = n ? FL.fmt.int(n) : '';
     }
   }
   FL.app.refreshCounts = () => refreshCounts(true);
@@ -282,9 +308,11 @@
     const btn = document.querySelector('.topbar__menu');
     if (btn) btn.setAttribute('aria-expanded', String(open));
   };
+  const navLink = (i) => html`<li><a class="nav__link" href="#/${i.path}" data-path="${i.path}"><span class="nav__label">${i.label}</span><span class="nav__count" ${COUNTS[i.path] ? raw(`data-count="${COUNTS[i.path]}"`) : ''}></span></a></li>`;
   let docBound = false;
   function renderShell() {
     const me = FL.state.me;
+    const open = navOpen();
     appEl().removeAttribute('aria-busy');
     appEl().classList.toggle('app--handheld', FL.handheld());
     appEl().classList.toggle('app--portal', FL.role() === 'client');
@@ -293,14 +321,18 @@
     appEl().innerHTML = String(html`<div class="shell">
       <aside class="sidebar" id="sidebar">
         <div class="sidebar__top">
-          <a class="sidebar__brand" href="#/">Fully Logistics <span>WMS</span></a>
+          <a class="sidebar__brand" href="#/" title="Fully Logistics WMS">${LOGO}Fully Logistics</a>
           <button class="btn btn--ghost btn--icon sidebar__fold" type="button" data-action="fold" aria-label="${sideFolded() ? 'Menü rögzítése' : 'Menü elrejtése'}" title="${sideFolded() ? 'Menü rögzítése' : 'Menü elrejtése'}">${FL.icon(sideFolded() ? 'caret-right' : 'caret-left')}</button>
         </div>
         <nav class="nav" aria-label="Főmenü">
-          ${visibleGroups().map((g) => html`<div class="nav__group">
-            ${g.items.length > 1 || g.items[0].label !== g.title ? html`<p class="nav__title">${g.title}</p>` : ''}
-            <ul>${g.items.map((i) => html`<li><a class="nav__link" href="#/${i.path}" data-path="${i.path}"><span class="nav__label">${i.label}</span><span class="nav__count" ${COUNTS[i.path] ? raw(`data-count="${COUNTS[i.path]}"`) : ''}></span></a></li>`)}</ul>
-          </div>`)}
+          ${visibleGroups().map((g, gi) => (g.items.length === 1 && g.items[0].label === g.title
+    ? html`<div class="nav__group nav__group--single"><ul>${navLink(g.items[0])}</ul></div>`
+    : html`<div class="nav__group" data-group="${g.title}" data-open="${String(open.has(g.title))}">
+            <button class="nav__toggle" type="button" data-action="group" aria-expanded="${String(open.has(g.title))}" aria-controls="nav-g${gi}">
+              <span class="nav__label">${g.title}</span><span class="nav__count" data-group-count></span>${FL.icon('caret-down')}
+            </button>
+            <ul id="nav-g${gi}" ${open.has(g.title) ? '' : raw('hidden')}>${g.items.map(navLink)}</ul>
+          </div>`))}
         </nav>
         <div class="sidebar__foot">
           <p class="cutoff" data-cutoff title="Napi rendelési határidő: az eddig beérkező rendelések még aznap feladhatók"></p>
@@ -348,6 +380,7 @@
         renderShell();
         render();
       },
+      group: (el) => setGroup(el.closest('.nav__group'), el.getAttribute('aria-expanded') !== 'true'),
       nav: () => setNav(root.dataset.nav !== 'open'),
       'nav-close': () => setNav(false),
     };
@@ -355,6 +388,7 @@
     root.querySelector('.nav').addEventListener('click', (e) => { if (e.target.closest('a')) setNav(false); });
     if (!docBound) {
       docBound = true;
+      bindRowOpen();
       document.addEventListener('click', (e) => { if (!e.target.closest('.user-menu')) closePops(); });
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePops(); setNav(false); } });
     }
@@ -363,6 +397,26 @@
     refreshCounts();
     watchScrollRegions(root.querySelector('#content'));
   }
+
+  /* A row of any list opens what it is about (the owner's rule): its page (tr[data-href]), else its
+     first link inside the app, else its edit button ([data-row-open] marks another one). A click on
+     a control in the row does what that control does. Rows that open get data-opens (the pointer). */
+  const OPENERS = ['[data-row-open]', 'a[href^="#/"]:not([target])', 'button[data-action="edit"]'];
+  const ROW_OPENER = OPENERS.join(', ');
+  const openerOf = (tr) => OPENERS.map((sel) => tr.querySelector(sel)).find(Boolean);
+  const CONTROLS = 'a, button, input, select, textarea, label, summary';
+  function bindRowOpen() {
+    document.addEventListener('click', (e) => {
+      const tr = e.target.closest('.table tbody tr');
+      if (!tr || e.target.closest(CONTROLS) || String(window.getSelection() || '')) return;
+      if (tr.dataset.href) { FL.go(tr.dataset.href); return; }
+      const opener = openerOf(tr);
+      if (opener) opener.click();
+    });
+  }
+  const markRows = (root) => {
+    for (const tr of root.querySelectorAll('.table tbody tr:not([data-href]):not([data-opens])')) if (tr.querySelector(ROW_OPENER)) tr.dataset.opens = '';
+  };
 
   // Wide tables scroll sideways inside their wrapper (other scroll boxes carry data-scroll). A box
   // that actually scrolls gets tabindex="0", so keyboard users can reach it and scroll it with the
@@ -373,6 +427,7 @@
     // Late layout changes (web fonts, images) resize the table without touching the DOM.
     let sizes = null;
     const mark = FL.debounce(() => {
+      markRows(document);
       for (const form of content.querySelectorAll('form.toolbar[data-filters]')) collapsibleFilters(form);
       // one-line rows: a cut value shows in full as the cell's tooltip
       for (const td of content.querySelectorAll('.table td:not([title])')) if (td.scrollWidth > td.clientWidth) td.title = td.textContent.trim();

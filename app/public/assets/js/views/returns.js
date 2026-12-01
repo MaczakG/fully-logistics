@@ -185,8 +185,7 @@
     root.classList.add('list-page');
     const portal = FL.role() === 'client';
     const q = ctx.query.get('q') || '';
-    const status = ctx.query.get('status') || '';
-    const { items } = await api.get('/api/returns', { q, status });
+    const { items } = await api.get('/api/returns', { q, status: 'open' }); // the closed ones are in Rendeléstörténet
     const columns = [
       { key: 'number', label: 'Szám', render: (x) => html`<a href="${BASE}/${x.id}">${x.number}</a>` },
       ...(portal ? [] : [{ key: 'client_code', label: 'Ügyfél' }]),
@@ -200,15 +199,14 @@
       { key: 'created_at', label: 'Érkezett', render: (x) => fmt.dateTime(x.created_at) },
     ];
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Visszáruk', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+      ${ui.pageHead({ title: 'Visszáruk', actions: html`<a class="btn" href="#/rendelestortenet?type=VR">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="vr-q">Keresés</label><input class="input" id="vr-q" name="q" type="search" value="${q}" placeholder="Szám, csomagszám, rendelés, vásárló" autocomplete="off"></div>
-        ${ui.field({ name: 'status', label: 'Állapot', type: 'select', value: status, placeholder: 'Mind', options: Object.entries(FL.state.meta.statuses.return).map(([k, s]) => [k, s.label]) })}
-        ${ui.searchButtons(q || status ? { href: BASE } : {})}
+        ${ui.searchButtons(q ? { href: BASE } : {})}
       </form>
-      ${ui.table({ caption: 'Visszáruk', rows: items, columns, rowHref: (x) => `${BASE}/${x.id}`, empty: 'Nincs a szűrésnek megfelelő visszáru.' })}`);
+      ${ui.table({ caption: 'Visszáruk', rows: items, columns, rowHref: (x) => `${BASE}/${x.id}`, empty: 'Nincs nyitott visszáru.' })}`);
     ui.enableRowLinks(root);
-    root.querySelector('[data-filters]').addEventListener('submit', (e) => { e.preventDefault(); FL.go(`${BASE}${FL.qs({ q: e.target.q.value.trim(), status: e.target.status.value })}`); });
+    root.querySelector('[data-filters]').addEventListener('submit', (e) => { e.preventDefault(); FL.go(`${BASE}${FL.qs({ q: e.target.q.value.trim() })}`); });
     ui.bind(root, { export: () => ui.exportCsv('visszaruk', columns, items) });
     return null;
   }

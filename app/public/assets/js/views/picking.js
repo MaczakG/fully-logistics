@@ -152,8 +152,9 @@
     async render(root) {
       root.classList.add('list-page');
       const d = await api.get('/api/picking');
+      d.rounds = d.rounds.filter((r) => r.status !== 'done'); // the done ones are in Rendeléstörténet
       const columns = [
-        { key: 'number', label: 'Kör' },
+        { key: 'number', label: 'Kör', render: (r) => html`<a class="mono" href="#/rendelestortenet/k/${r.id}">${r.number}</a>` },
         { key: 'status', label: 'Állapot', render: (r) => FL.status('pick_task', r.status) },
         { key: 'user_name', label: 'Raktáros' },
         { key: 'orders', label: 'Rendelés', align: 'num' },
@@ -163,9 +164,9 @@
         { key: 'done_at', label: 'Lezárva', render: (r) => (r.done_at ? fmt.dateTime(r.done_at) : '') },
       ];
       root.innerHTML = String(html`
-        ${ui.pageHead({ title: 'Kiszedés', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+        ${ui.pageHead({ title: 'Kiszedés', actions: html`<a class="btn" href="#/rendelestortenet?type=K">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
         ${ui.notice(`${fmt.int(d.waiting)} kiszedhető rendelés vár. A köröket a raktárosok a kézi eszközön indítják.`, 'info')}
-        ${ui.table({ caption: 'Kiszedési körök', rows: d.rounds, columns, empty: 'Még nem volt kiszedési kör.' })}`);
+        ${ui.table({ caption: 'Kiszedési körök', rows: d.rounds, columns, rowHref: (r) => `#/rendelestortenet/k/${r.id}`, empty: 'Nincs folyamatban kiszedési kör.' })}`);
       ui.bind(root, { export: () => ui.exportCsv('kiszedes', columns, d.rounds) });
       return null;
     },

@@ -374,9 +374,9 @@
     root.classList.add('list-page');
     const portal = FL.role() === 'client';
     const q = ctx.query.get('q') || '';
-    const status = ctx.query.get('status') || '';
     const client = ctx.query.get('client_id') || '';
-    const [{ items }, clients] = await Promise.all([api.get('/api/receipts', { q, status, client_id: client }), portal ? [] : ui.clientOptions()]);
+    // only the open ones; the closed ones are in Rendeléstörténet
+    const [{ items }, clients] = await Promise.all([api.get('/api/receipts', { q, status: 'open', client_id: client }), portal ? [] : ui.clientOptions()]);
     const columns = [
       { key: 'number', label: 'Szám', render: (r) => html`<a href="${BASE}/${r.id}">${r.number}</a>` },
       ...(portal ? [] : [{ key: 'client_name', label: 'Ügyfél' }]),
@@ -392,19 +392,18 @@
       ...(portal ? [] : [{ key: 'created_by_name', label: 'Átvevő' }]),
     ];
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Átvételek', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+      ${ui.pageHead({ title: 'Átvételek', actions: html`<a class="btn" href="#/rendelestortenet?type=AT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="rc-q">Keresés</label><input class="input" id="rc-q" name="q" type="search" value="${q}" placeholder="Szám, szállítólevél, rendszám, fuvarozó" autocomplete="off"></div>
         ${portal ? '' : ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
-        ${ui.field({ name: 'status', label: 'Állapot', type: 'select', value: status, placeholder: 'Mind', options: [['open', 'Folyamatban'], ['closed', 'Lezárva']] })}
-        ${ui.searchButtons(q || status || client ? { href: BASE } : {})}
+        ${ui.searchButtons(q || client ? { href: BASE } : {})}
       </form>
-      ${ui.table({ caption: 'Átvételek', rows: items, columns, rowHref: (r) => `${BASE}/${r.id}`, empty: 'Nincs a szűrésnek megfelelő átvétel.' })}`);
+      ${ui.table({ caption: 'Átvételek', rows: items, columns, rowHref: (r) => `${BASE}/${r.id}`, empty: 'Nincs nyitott átvétel.' })}`);
     ui.enableRowLinks(root);
     root.querySelector('[data-filters]').addEventListener('submit', (e) => {
       e.preventDefault();
       const f = e.target;
-      FL.go(`${BASE}${FL.qs({ q: f.q.value.trim(), status: f.status.value, client_id: f.client_id ? f.client_id.value : '' })}`);
+      FL.go(`${BASE}${FL.qs({ q: f.q.value.trim(), client_id: f.client_id ? f.client_id.value : '' })}`);
     });
     ui.bind(root, { export: () => ui.exportCsv('atvetelek', columns, items) });
     return null;

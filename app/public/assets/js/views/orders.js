@@ -15,7 +15,7 @@
   async function list(root, ctx) {
     root.classList.add('list-page');
     const q = ctx.query.get('q') || '';
-    const status = ctx.query.get('status') ?? 'open';
+    const status = ctx.query.get('status') || 'open'; // only the open ones; the rest in Rendeléstörténet
     const client = ctx.query.get('client_id') || '';
     const day = ctx.query.get('ship_date') || '';
     const [{ items }, clients] = await Promise.all([api.get('/api/orders', { q, status, client_id: client, ship_date: day }), ui.clientOptions()]);
@@ -33,12 +33,12 @@
       { key: 'created_at', label: 'Beérkezett', render: (o) => fmt.dateTime(o.created_at) },
     ];
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Rendelések', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>
+      ${ui.pageHead({ title: 'Rendelések', actions: html`<a class="btn" href="#/rendelestortenet?type=R">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>
         ${FL.isLead() ? html`<button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Kézi rendelés</button>` : ''}` })}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="or-q">Keresés</label><input class="input" id="or-q" name="q" type="search" value="${q}" placeholder="Szám, webshop szám, vásárló, város" autocomplete="off"></div>
         ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
-        ${ui.field({ name: 'status', label: 'Állapot', type: 'select', value: status, placeholder: 'Mind', options: [['open', 'Nyitott (nincs feladva)'], ...Object.entries(statuses).map(([k, s]) => [k, s.label])] })}
+        ${ui.field({ name: 'status', label: 'Állapot', type: 'select', value: status === 'open' ? '' : status, placeholder: 'Mind', options: Object.entries(statuses).filter(([k]) => !['shipped', 'cancelled'].includes(k)).map(([k, s]) => [k, s.label]) })}
         ${ui.field({ name: 'ship_date', label: 'Feladás napja', type: 'date', value: day })}
         ${ui.searchButtons(q || status !== 'open' || client || day ? { href: BASE } : {})}
       </form>
@@ -47,7 +47,7 @@
     root.querySelector('[data-filters]').addEventListener('submit', (e) => {
       e.preventDefault();
       const f = e.target;
-      FL.go(`${BASE}${FL.qs({ q: f.q.value.trim(), client_id: f.client_id.value, status: f.status.value === 'open' ? '' : f.status.value || 'all', ship_date: f.ship_date.value })}`);
+      FL.go(`${BASE}${FL.qs({ q: f.q.value.trim(), client_id: f.client_id.value, status: f.status.value, ship_date: f.ship_date.value })}`);
     });
     ui.bind(root, { export: () => ui.exportCsv('rendelesek', columns, items), new: () => manualOrder(clients) });
     return null;

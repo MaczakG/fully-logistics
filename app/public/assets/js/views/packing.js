@@ -224,9 +224,9 @@
     async render(root, ctx) {
       root.classList.add('list-page');
       const carrier = ctx.query.get('carrier') || '';
-      const d = await api.get('/api/handovers', { carrier });
+      const d = await api.get('/api/handovers', { carrier, status: 'open' }); // the closed ones are in Rendeléstörténet
       const columns = [
-        { key: 'number', label: 'Szám' },
+        { key: 'number', label: 'Szám', render: (h) => html`<a class="mono" href="#/rendelestortenet/fa/${h.id}">${h.number}</a>` },
         { key: 'carrier', label: 'Futár', render: (h) => carrierName(h.carrier) },
         { key: 'status', label: 'Állapot', render: (h) => FL.status('handover', h.status) },
         { key: 'packages', label: 'Csomag', align: 'num' },
@@ -237,13 +237,13 @@
       ];
       const waiting = d.waiting.map((w) => `${carrierName(w.carrier)}: ${w.n}`).join(', ');
       root.innerHTML = String(html`
-        ${ui.pageHead({ title: 'Átadások', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+        ${ui.pageHead({ title: 'Átadások', actions: html`<a class="btn" href="#/rendelestortenet?type=FA">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
         ${ui.notice(waiting ? `Átadásra vár: ${waiting} csomag.` : 'Nincs átadásra váró csomag.', 'info')}
         <form class="toolbar" data-filters role="search">
           ${ui.field({ name: 'carrier', label: 'Futár', type: 'select', value: carrier, placeholder: 'Mind', options: Object.entries(FL.state.meta.carriers) })}
           ${ui.searchButtons(carrier ? { href: '#/atadasok' } : {})}
         </form>
-        ${ui.table({ caption: 'Átadások', rows: d.items, columns, empty: 'Még nem volt átadás.' })}`);
+        ${ui.table({ caption: 'Átadások', rows: d.items, columns, rowHref: (h) => `#/rendelestortenet/fa/${h.id}`, empty: 'Nincs folyamatban átadás.' })}`);
       root.querySelector('[data-filters]').addEventListener('submit', (e) => { e.preventDefault(); FL.go(`#/atadasok${FL.qs({ carrier: e.target.carrier.value })}`); });
       ui.bind(root, { export: () => ui.exportCsv('atadasok', columns, d.items) });
       return null;

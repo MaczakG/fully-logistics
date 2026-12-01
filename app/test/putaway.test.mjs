@@ -8,10 +8,11 @@ import { startServer } from './helpers.mjs';
 
 let srv;
 let op;
+let admin;
 const items = {};
 before(async () => {
   srv = await startServer();
-  const admin = await srv.admin();
+  admin = await srv.admin();
   await srv.seedBasics();
   op = await srv.userWithRole('operator', 'op@example.com');
   await srv.sql("INSERT INTO locations (id, code, zone, kind, seq) VALUES (34, 'A-01-05', 'A', 'pickface', 34)");
@@ -142,4 +143,41 @@ test('BT6: an article without EAN to its own pick face only; an empty one become
   assert.equal(ok(await op.get('/api/home')).counts.putaway, 0);
   const scans = await srv.query("SELECT step, ok FROM scans WHERE step LIKE 'BT%' ORDER BY id");
   assert.ok(scans.some((s) => s.step === 'BT4' && s.ok === 0) && scans.some((s) => s.step === 'BT8' && s.ok === 1));
+});
+
+test('the article page: its own stock rows and movements only', async () => {
+  const stock = ok(await admin.get('/api/stock?product_id=1003')).items;
+  assert.ok(stock.length && stock.every((s) => s.product_id === 1003));
+  assert.equal(stock.reduce((a, s) => a + s.qty, 0), (await srv.query('SELECT SUM(qty) AS n FROM stock WHERE product_id = 1003'))[0].n);
+  const moves = ok(await admin.get('/api/movements?product_id=1003')).items;
+  assert.ok(moves.length && moves.every((m) => m.sku === 'KB-1003'));
+  assert.ok(moves.some((m) => m.reason === 'putaway' && m.qty === 20), 'the putaway in parts');
+});
+
+test('BT numbers; Rendeléstörténet: the closed documents, a document sheet, a client sees its own', async () => {
+  const bts = await srv.query('SELECT number FROM putaway_items ORDER BY id');
+  assert.equal(bts.length, 6);
+  assert.ok(bts.every((b) => /^BT-\d{4}-\d{5}$/.test(b.number)));
+  assert.equal(new Set(bts.map((b) => b.number)).size, 6);
+  assert.equal((await srv.query("SELECT COUNT(*) AS n FROM movements WHERE reason = 'putaway' AND ref_type = 'unit'"))[0].n, 0, 'a unit putaway belongs to its BT');
+
+  const closed = ok(await admin.get('/api/history')).items;
+  assert.deepEqual([...new Set(closed.map((d) => d.type))].sort(), ['AT', 'BT']);
+  assert.ok(closed.every((d) => d.closed));
+  assert.equal(closed.filter((d) => d.type === 'BT').length, 6, 'every item stored');
+  assert.equal(ok(await admin.get('/api/history?state=open')).items.length, 0);
+  assert.deepEqual(ok(await admin.get('/api/history?type=AT&state=all')).items.map((d) => d.number).sort(), ['AT-2026-00001', 'AT-2026-00002'].map((n) => n.replace('2026', String(new Date().getFullYear()))));
+  assert.equal(ok(await admin.get(`/api/history?q=${bts[0].number}`)).items.length, 1);
+
+  const bt = (await srv.query("SELECT id, number FROM putaway_items WHERE lot = 'C1'"))[0];
+  const sheet = ok(await admin.get(`/api/history/bt/${bt.id}`));
+  assert.equal(sheet.doc.number, bt.number);
+  assert.deepEqual(sheet.movements.map((m) => m.qty), [20, 10], 'stored in two parts');
+  assert.equal((await admin.get('/api/history/at/1')).status, 400, 'a receipt has its own page');
+  assert.equal((await op.get('/api/history')).status, 403);
+
+  const portal = await srv.userWithRole('client', 'portal@example.com', 'jelszo-12345', { client_id: 101 });
+  const own = ok(await portal.get('/api/history?state=all')).items;
+  assert.deepEqual([...new Set(own.map((d) => `${d.type}/${d.client_id}`))], ['AT/101']);
+  assert.equal((await portal.get(`/api/history/bt/${bt.id}`)).status, 403);
 });

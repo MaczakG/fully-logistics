@@ -64,7 +64,7 @@ async function unitDetail(db, unitId) {
     LEFT JOIN locations l ON l.id = u.location_id JOIN clients c ON c.id = u.client_id WHERE u.id = ?`, unitId);
   if (!u) throw notFound('Az egység nem található.');
   const contents = await all(db, `SELECT s.id AS stock_id, s.product_id, s.qty, s.lot, s.expiry, s.serial, s.status, s.putaway_item_id,
-      p.sku, p.name, p.photo_id, p.storage_mode, p.pallet_qty, p.weight_g, pi.deadline_at, COALESCE(r.number, rt.number, '') AS source_number
+      p.sku, p.name, p.photo_id, p.storage_mode, p.pallet_qty, p.weight_g, pi.deadline_at, pi.number, COALESCE(r.number, rt.number, '') AS source_number
     FROM stock s JOIN products p ON p.id = s.product_id LEFT JOIN putaway_items pi ON pi.id = s.putaway_item_id
     LEFT JOIN receipt_lines rl ON pi.source_type = 'receipt' AND rl.id = pi.source_id LEFT JOIN receipts r ON r.id = rl.receipt_id
     LEFT JOIN return_lines xl ON pi.source_type = 'return' AND xl.id = pi.source_id LEFT JOIN returns rt ON rt.id = xl.return_id
@@ -80,7 +80,7 @@ export function register(r) {
     const client = Number(ctx.query.get('client_id'));
     if (client > 0) { where.push('pi.client_id = ?'); args.push(client); }
     const q = (ctx.query.get('q') || '').trim();
-    if (q) { where.push('(p.sku LIKE ? OR p.name LIKE ? OR r.number LIKE ? OR rt.number LIKE ?)'); args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`); }
+    if (q) { where.push('(p.sku LIKE ? OR p.name LIKE ? OR r.number LIKE ? OR rt.number LIKE ? OR pi.number LIKE ?)'); args.push(...Array(5).fill(`%${q}%`)); }
     const items = await all(db, `${ITEM_SQL} WHERE ${where.join(' AND ')} ORDER BY pi.deadline_at, pi.id LIMIT 1000`, ...args);
     const unitRows = await all(db, `SELECT u.id FROM units u JOIN locations l ON l.id = u.location_id WHERE l.kind = 'putaway'
       ${client > 0 ? 'AND u.client_id = ?' : ''} ORDER BY u.id`, ...(client > 0 ? [client] : []));
@@ -89,7 +89,7 @@ export function register(r) {
     for (const u of unitRows) {
       const unit = await unitDetail(db, u.id);
       // the search covers the labelled units too: their code, articles and receipt
-      if (!needle || [unit.code, ...unit.contents.flatMap((c) => [c.sku, c.name, c.source_number])].some((t) => String(t).toLowerCase().includes(needle))) units.push(unit);
+      if (!needle || [unit.code, ...unit.contents.flatMap((c) => [c.sku, c.name, c.source_number, c.number])].some((t) => String(t).toLowerCase().includes(needle))) units.push(unit);
     }
     return {
       items: items.map((it) => ({ ...it, has_barcode: !!it.has_barcode, remaining: it.qty - it.done_qty })),
@@ -175,7 +175,7 @@ export function register(r) {
       stmt(db, 'UPDATE units SET location_id = ? WHERE id = ?', loc.id, unit.id),
       stmt(db, "UPDATE stock SET location_id = ?, status = 'available', updated_at = ? WHERE unit_id = ? AND status = 'putaway'", loc.id, nowIso(), unit.id),
       ...waiting.map((c) => movementStmt(ctx, { clientId: unit.client_id, productId: c.product_id, unitId: unit.id, qty: c.qty, from: unit.location_id, to: loc.id,
-        lot: c.lot, expiry: c.expiry, reason: 'putaway', refType: 'unit', refId: unit.id, note: unit.code })),
+        lot: c.lot, expiry: c.expiry, reason: 'putaway', refType: c.putaway_item_id ? 'putaway_item' : 'unit', refId: c.putaway_item_id || unit.id, note: unit.code })),
       ...finishStmts(db, [...new Set(waiting.map((c) => c.putaway_item_id).filter(Boolean))]),
     ]);
     await logScan(ctx, { step: 'BT4', code: d.location, locationId: loc.id, message: unit.code });

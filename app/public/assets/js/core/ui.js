@@ -98,14 +98,9 @@
     FL.downloadBlob(new Blob([`\ufeff${lines.map((l) => l.join(';')).join('\r\n')}\r\n`], { type: 'text/csv' }), `${name}-${new Date().toLocaleDateString('sv')}.csv`);
   };
 
-  // Clickable rows: Enter/click on a row with data-href navigates (unless a control was clicked).
-  ui.enableRowLinks = (root) => {
-    root.addEventListener('click', (e) => {
-      const tr = e.target.closest('tr[data-href]');
-      if (!tr || e.target.closest('a, button, input, select, textarea, label')) return;
-      FL.go(tr.dataset.href);
-    });
-  };
+  // Clickable rows: core/app.js opens every list's rows (tr[data-href], else the row's first link or
+  // edit button); kept so the views that call it need no change.
+  ui.enableRowLinks = () => {};
 
   // tabs([{ key, label, count, href }], activeKey): links (hash routes) styled as tabs.
   ui.tabs = (items, active, label = 'Fülek') => html`<nav class="tabs" aria-label="${label}">${items.map((t) => html`

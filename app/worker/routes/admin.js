@@ -65,6 +65,8 @@ export function register(r) {
     if (status) { where.push('s.status = ?'); args.push(status); }
     const kind = ctx.query.get('kind');
     if (kind) { where.push('l.kind = ?'); args.push(kind); }
+    const product = Number(ctx.query.get('product_id'));
+    if (product > 0) { where.push('s.product_id = ?'); args.push(product); }
     const rows = await all(ctx.env.DB, `SELECT s.id, s.qty, s.status, s.lot, s.expiry, s.serial, s.received_on, l.code AS location, l.kind AS location_kind,
         u.code AS unit, p.id AS product_id, p.sku, p.name, c.code AS client_code,
         (SELECT COALESCE(SUM(qty), 0) FROM reservations WHERE stock_id = s.id) AS reserved
@@ -85,6 +87,8 @@ export function register(r) {
     if (reason) { where.push('m.reason = ?'); args.push(reason); }
     const from = ctx.query.get('from');
     if (from) { where.push('m.at >= ?'); args.push(`${from}T00:00:00.000Z`); }
+    const product = Number(ctx.query.get('product_id'));
+    if (product > 0) { where.push('m.product_id = ?'); args.push(product); }
     return {
       items: await all(ctx.env.DB, `SELECT m.*, u.name AS user_name, p.sku, p.name AS product_name, lf.code AS from_code, lt.code AS to_code, un.code AS unit
         FROM movements m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN products p ON p.id = m.product_id
