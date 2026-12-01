@@ -18,7 +18,7 @@ import { HttpError, badRequest, conflict, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
 import { STAFF } from '../lib/perm.js';
-import { locationByCode, logScan, movementStmt, normCode, productByCode, scanError } from '../lib/wms.js';
+import { locationByCode, logScan, movementStmt, normCode, otherClientMessage, otherClientOn, productByCode, scanError } from '../lib/wms.js';
 import { nowIso } from '../lib/time.js';
 import { recheckShortages } from '../lib/orders.js';
 import { suggestForPieces, suggestForUnit } from '../lib/slotting.js';
@@ -165,6 +165,7 @@ export function register(r) {
     if (!loc) throw await scanError(ctx, { step: 'BT4', code: d.location, message: 'Ismeretlen hely.' });
     if (!['pallet', 'shelf'].includes(loc.kind)) throw await scanError(ctx, { step: 'BT4', code: d.location, locationId: loc.id, message: `A(z) ${loc.code} nem raklaphely vagy polc.` });
     if (loc.kind === 'pallet' && await occupied(db, loc.id)) throw await scanError(ctx, { step: 'BT4', code: d.location, locationId: loc.id, message: `A(z) ${loc.code} raklaphely foglalt.` });
+    if (await otherClientOn(db, loc.id, unit.client_id)) throw await scanError(ctx, { step: 'BT4', code: d.location, locationId: loc.id, message: otherClientMessage(loc.code) });
     const suggestion = await suggestForUnit(db, unit, unit.contents);
     if (!d.confirm && suggestion && suggestion.id !== loc.id) {
       await logScan(ctx, { step: 'BT4', code: d.location, locationId: loc.id, ok: false, message: `Eltér a javaslattól (${suggestion.code})` });
@@ -210,6 +211,7 @@ export function register(r) {
     if (!loc) throw await scanError(ctx, { step: 'BT8', code: d.location, message: 'Ismeretlen hely.' });
     if (loc.kind !== 'pickface') throw await scanError(ctx, { step: 'BT8', code: d.location, locationId: loc.id, message: `A(z) ${loc.code} nem kispolc.` });
     if (loc.product_id && loc.product_id !== it.product_id) throw await scanError(ctx, { step: 'BT8', code: d.location, locationId: loc.id, message: `A(z) ${loc.code} egy másik cikk saját helye.` });
+    if (await otherClientOn(db, loc.id, it.client_id)) throw await scanError(ctx, { step: 'BT8', code: d.location, locationId: loc.id, message: otherClientMessage(loc.code) });
     const other = await first(db, 'SELECT id FROM stock WHERE location_id = ? AND product_id <> ? AND qty > 0 LIMIT 1', loc.id, it.product_id);
     if (!it.has_barcode && other) throw await scanError(ctx, { step: 'BT8', code: d.location, locationId: loc.id, message: `EAN nélküli cikk csak üres vagy saját kispolcra kerülhet; a(z) ${loc.code} helyen más cikk van.` });
     const suggestion = await suggestForPieces(db, { id: it.product_id, has_barcode: it.has_barcode });

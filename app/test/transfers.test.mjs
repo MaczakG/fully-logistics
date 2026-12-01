@@ -140,7 +140,10 @@ test('two articles never get the same empty pick face from their tasks', async (
 test('a task left half done goes back to open (shift lead)', async () => {
   await srv.sql("UPDATE products SET pickface_min = 40, pickface_refill = 10 WHERE id = 1003; INSERT INTO stock (client_id, product_id, location_id, received_on, status, qty) VALUES (101, 1003, 12, '2026-11-01', 'available', 50)");
   assert.equal((await free.post('/api/free-transfer/move', { source: 'A-01-02', code: '5990000010039', qty: 90, target: 'A-01-02' })).status, 400, 'the same place');
-  const r = await free.post('/api/free-transfer/move', { source: 'A-01-02', code: '5990000010039', qty: 90, target: 'B-01-02' });
+  // to a shelf with no other client's goods on it (a location is one client's)
+  const shelf = (await srv.query(`SELECT l.code FROM locations l WHERE l.kind = 'shelf'
+    AND NOT EXISTS (SELECT 1 FROM stock s WHERE s.location_id = l.id AND s.qty > 0 AND s.client_id <> 101) ORDER BY l.seq LIMIT 1`))[0].code;
+  const r = await free.post('/api/free-transfer/move', { source: 'A-01-02', code: '5990000010039', qty: 90, target: shelf });
   ok(r);
   const task = (await tasks()).find((t) => t.sku === 'KB-1003');
   ok(await op2.post(`/api/transfers/${task.id}/start`));
@@ -155,4 +158,13 @@ test('Rendeléstörténet: a transfer task\'s sheet with its movements', async (
   const sheet = ok(await lead.get(`/api/history/att/${done[0].id}`));
   assert.equal(sheet.doc.number, done[0].number);
   assert.ok(sheet.movements.length && sheet.movements.every((m) => m.to_code === sheet.doc.to_code));
+});
+
+test('a location is one client\'s: another client\'s goods cannot go there (SZ3)', async () => {
+  // A-01-03 holds client 102's KG-2002 (fixture); move client 101's KB-1003 there
+  const src = (await srv.query("SELECT l.code FROM stock s JOIN locations l ON l.id = s.location_id WHERE s.product_id = 1003 AND s.qty > 0 AND l.kind = 'pickface' LIMIT 1"))[0];
+  const other = (await srv.query("SELECT l.code FROM stock s JOIN locations l ON l.id = s.location_id WHERE s.client_id = 102 AND s.qty > 0 AND l.kind IN ('pickface', 'shelf') LIMIT 1"))[0];
+  const r = await free.post('/api/free-transfer/move', { source: src.code, code: '5990000010039', qty: 1, target: other.code });
+  assert.equal(r.status, 400);
+  assert.match(r.data.error.message, /másik ügyfél áruja van/);
 });

@@ -32,6 +32,7 @@ import { allocate, eventStmt } from '../lib/orders.js';
 import { closeShipments, createLabel } from '../integrations/couriers/index.js';
 import { pushFulfillments } from '../integrations/webshops/index.js';
 import { nowIso } from '../lib/time.js';
+import { courierCost, packedStmts, shippedStmt } from '../lib/billing.js';
 
 const kg = (g) => `${(g / 1000).toFixed(2).replace('.', ',')} kg`;
 
@@ -254,8 +255,9 @@ export function register(r) {
     const o = await orderRow(db, ctx.params.id);
     const d = await readyForLabel(db, o);
     const res = await createLabel(ctx, o.id, { packages: d.packages.map((p) => ({ weightKg: p.weight_g / 1000 })) });
-    await batch(db, d.packages.map((p, i) => stmt(db, 'UPDATE packages SET tracking_number = ?, label_id = ?, carrier = ? WHERE id = ?',
-      res.parcelNumbers[i] || (i === 0 ? res.trackingNumber : ''), res.documentId, o.carrier, p.id)));
+    const cost = await courierCost(ctx.env, o.carrier); // the courier's real cost (internal, for the margin)
+    await batch(db, d.packages.map((p, i) => stmt(db, 'UPDATE packages SET tracking_number = ?, label_id = ?, carrier = ?, courier_cost = ? WHERE id = ?',
+      res.parcelNumbers[i] || (i === 0 ? res.trackingNumber : ''), res.documentId, o.carrier, cost, p.id)));
     if (res.parcelNumbers.length < d.packages.length) throw conflict(`A futár ${res.parcelNumbers.length} csomagszámot adott ${d.packages.length} csomagra. Add meg a hiányzókat kézzel.`);
     return { ...(await packingDetail(db, o.id)), label_id: res.documentId, warning: [res.labelProblem && `A címke PDF nem érhető el (${res.labelProblem}): nyomtasd a futár felületén.`, ...res.warnings].filter(Boolean).join(' ') };
   }, { roles: STAFF });
@@ -270,8 +272,9 @@ export function register(r) {
     if (new Set(numbers).size !== numbers.length) throw badRequest('A csomagszámok legyenek különbözők.');
     const used = await first(db, `SELECT tracking_number FROM packages WHERE tracking_number IN (${numbers.map(() => '?').join(', ')}) LIMIT 1`, ...numbers);
     if (used) throw badRequest(`Ez a csomagszám már egy másik csomagé: ${used.tracking_number}.`);
+    const cost = await courierCost(ctx.env, o.carrier);
     await batch(db, [
-      ...d.packages.map((p, i) => stmt(db, 'UPDATE packages SET tracking_number = ?, carrier = ? WHERE id = ?', numbers[i], o.carrier, p.id)),
+      ...d.packages.map((p, i) => stmt(db, 'UPDATE packages SET tracking_number = ?, carrier = ?, courier_cost = ? WHERE id = ?', numbers[i], o.carrier, cost, p.id)),
       eventStmt(ctx, o.id, `Csomagszám kézzel megadva: ${numbers.join(', ')}.`),
     ]);
     return packingDetail(db, o.id);
@@ -300,6 +303,7 @@ export function register(r) {
       stmt(db, 'UPDATE packages SET location_id = ? WHERE order_id = ?', loc.id, o.id),
       stmt(db, "UPDATE orders SET status = 'packed', updated_at = ? WHERE id = ?", nowIso(), o.id),
       eventStmt(ctx, o.id, `Csomagolva, kiadóhelyen: ${loc.code}.`),
+      ...(await packedStmts(ctx, o)), // CS2: the pieces above the first; CS5: the packaging at list price
     ]);
     await logScan(ctx, { step: 'CS7', code, locationId: loc.id, message: o.number });
     return packingDetail(db, o.id);
@@ -396,6 +400,8 @@ export function register(r) {
           left -= take;
         }
       }
+      const ord = await first(db, 'SELECT id, client_id, number FROM orders WHERE id = ?', id);
+      statements.push(shippedStmt(ctx, ord)); // CS8: the order fee
       statements.push(stmt(db, "UPDATE orders SET status = 'shipped', shipped_at = ?, updated_at = ? WHERE id = ?", nowIso(), nowIso(), id),
         eventStmt(ctx, id, `Feladva: átadva a futárnak (${CARRIERS[h.carrier]}, ${h.number}).`));
     }

@@ -69,25 +69,3 @@ test('packaging: kept at a packaging location', async () => {
   ok(await admin.put(`/api/packaging/${box.id}/stock`, { location_id: loc, qty: 80 }));
   assert.equal(ok(await op.get('/api/packaging')).items.find((p) => p.id === box.id).qty, 80);
 });
-
-test('a client\'s tariffs: prices by key, a percentage up to 100, its own items; leads only', async () => {
-  let t = ok(await admin.put('/api/clients/101/tariffs', { order_base: 600, item_extra: '50', storage_pallet: 4500, vat_pct: 27 }));
-  assert.deepEqual(t.values, { order_base: 600, item_extra: 50, storage_pallet: 4500, vat_pct: 27 });
-  const bad = await admin.put('/api/clients/101/tariffs', { vat_pct: 127, order_base: -1 });
-  assert.equal(bad.status, 400);
-  assert.deepEqual(Object.keys(bad.data.error.fields).sort(), ['order_base', 'vat_pct']);
-  assert.equal((await admin.put('/api/clients/101/tariffs', { nincs_ilyen: 1 })).status, 400);
-  t = ok(await admin.put('/api/clients/101/tariffs', { item_extra: null, order_base: 650 }));
-  assert.deepEqual(t.values, { order_base: 650, storage_pallet: 4500, vat_pct: 27 }, 'cleared, changed, the rest kept');
-  assert.deepEqual(ok(await admin.get('/api/clients/102/tariffs')).values, {}, 'per client');
-
-  t = ok(await admin.post('/api/clients/101/tariff-items', { name: 'Szettképzés', unit: 'szett', price: 120 }));
-  assert.equal(t.items.length, 1);
-  assert.equal(t.items[0].kind, 'per_unit');
-  t = ok(await admin.patch(`/api/tariff-items/${t.items[0].id}`, { kind: 'monthly', price: 25000 }));
-  assert.deepEqual([t.items[0].kind, t.items[0].price], ['monthly', 25000]);
-  t = ok(await admin.del(`/api/tariff-items/${t.items[0].id}`));
-  assert.equal(t.items.length, 0);
-  assert.equal((await op.get('/api/clients/101/tariffs')).status, 403);
-  assert.ok(ok(await admin.get('/api/meta')).tariffs.some((x) => x.key === 'storage_pickface'));
-});

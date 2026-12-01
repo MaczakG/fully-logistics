@@ -27,6 +27,7 @@ import { readUpload, storeFile } from '../lib/files.js';
 import { logScan, movementStmt, normCode, openTodo, productByCode, queueEmail, rules, scanError, weightTodo } from '../lib/wms.js';
 import { addBarcode } from './masterdata.js';
 import { budapestDate, nowIso } from '../lib/time.js';
+import { inboundStmt } from '../lib/billing.js';
 
 const idOf = (v, what) => {
   const n = Number(v);
@@ -70,10 +71,13 @@ async function detail(ctx, id) {
 }
 
 // The quarantine location with the least on it (Karantén: the system assigns it).
-export async function quarantineLocation(db) {
+// The quarantine location for a client's goods: one already holding this client's quarantine
+// stock, else an empty one (a location is one client's, 12.).
+export async function quarantineLocation(db, clientId) {
   const l = await first(db, `SELECT l.id, l.code FROM locations l WHERE l.kind = 'quarantine' AND l.active = 1
-    ORDER BY (SELECT COALESCE(SUM(qty), 0) FROM stock WHERE location_id = l.id), l.seq, l.code LIMIT 1`);
-  if (!l) throw conflict('Nincs karantén hely. A Törzsadatok > Helyek alatt vegyél fel egyet.');
+      AND NOT EXISTS (SELECT 1 FROM stock s WHERE s.location_id = l.id AND s.qty > 0 AND s.client_id <> ?)
+    ORDER BY NOT EXISTS (SELECT 1 FROM stock s WHERE s.location_id = l.id AND s.qty > 0), l.seq, l.code LIMIT 1`, clientId);
+  if (!l) throw conflict('Nincs szabad karantén hely ennek az ügyfélnek. A Törzsadatok > Helyek alatt vegyél fel egyet.');
   return l;
 }
 
@@ -256,7 +260,7 @@ export function register(r) {
     let quarantine = null;
     if (d.type === 'damaged') {
       if (!line.product_id) throw conflict('Függőben lévő tételt nem lehet karanténba tenni: előbb legyen cikke.');
-      quarantine = await quarantineLocation(db);
+      quarantine = await quarantineLocation(db, rc.client_id);
       const s = await run(db, `INSERT INTO stock (client_id, product_id, location_id, lot, expiry, serial, received_on, status, qty, receipt_line_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, 'to_quarantine', ?, ?)`, rc.client_id, line.product_id, quarantine.id, line.lot, line.expiry, line.serial, budapestDate(), d.qty, line.id);
       stockId = s.meta.last_row_id;
@@ -341,6 +345,7 @@ export function register(r) {
     for (const l of full.lines.filter((x) => x.status === 'received')) {
       statements.push(stmt(db, `INSERT INTO putaway_items (number, client_id, product_id, unit_type, qty, lot, expiry, serial, source_type, source_id, received_on, deadline_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'receipt', ?, ?, ?)`, await nextNumber(db, 'BT'), rc.client_id, l.product_id, l.unit_type, l.qty, l.lot, l.expiry, l.serial, l.id, receivedOn, deadline));
+      statements.push(inboundStmt(ctx, rc, l)); // ÁT4: the fee per unit chosen at receiving
       statements.push(movementStmt(ctx, { clientId: rc.client_id, productId: l.product_id, qty: l.qty, to: zone ? zone.id : null, lot: l.lot, expiry: l.expiry, reason: 'receipt', refType: 'receipt', refId: rc.id,
         note: `${rc.number}: ${l.qty} ${UNIT_TYPES[l.unit_type].toLowerCase()}, betárolásra vár` }));
     }
@@ -377,6 +382,7 @@ export function register(r) {
       statements.push(stmt(db, `INSERT INTO putaway_items (number, client_id, product_id, unit_type, qty, lot, expiry, serial, source_type, source_id, received_on, deadline_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'receipt', ?, ?, ?)`, await nextNumber(db, 'BT'), line.client_id, p.id, line.unit_type, line.qty, line.lot, line.expiry, line.serial, line.id,
       budapestDate(new Date(line.receipt_created)), new Date(Date.now() + rl.putaway_hours * 3600 * 1000).toISOString()));
+      statements.push(inboundStmt(ctx, { id: line.receipt_id, client_id: line.client_id, number: line.number }, line));
     }
     statements.push(stmt(db, "UPDATE todos SET status = 'closed', decision = ?, decided_by = ?, decided_at = ? WHERE ref_type = 'receipt_line' AND ref_id = ? AND status = 'open'",
       `Felvett cikk: ${p.sku}`, ctx.user.id, nowIso(), line.id));

@@ -20,7 +20,7 @@ import { HttpError, badRequest, conflict, forbidden, notFound } from '../lib/htt
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
 import { LEADS, STAFF } from '../lib/perm.js';
-import { locationByCode, logScan, normCode, openTodo, productByCode, scanError } from '../lib/wms.js';
+import { locationByCode, logScan, normCode, openTodo, otherClientMessage, otherClientOn, productByCode, scanError } from '../lib/wms.js';
 import { checkReplenish, movableRows, moveRows, replenishSource } from '../lib/stockmove.js';
 import { nowIso } from '../lib/time.js';
 
@@ -43,8 +43,9 @@ const working = (ctx, t) => {
 };
 
 // SZ3 / ÁTT7: may these pieces go to this location?
-async function targetProblem(db, loc, { product, quarantine, hasBarcode, unit }) {
+async function targetProblem(db, loc, { product, quarantine, hasBarcode, unit, clientId }) {
   if (!loc) return 'Ismeretlen hely.';
+  if (clientId && await otherClientOn(db, loc.id, clientId)) return otherClientMessage(loc.code);
   if (quarantine) return loc.kind === 'quarantine' ? '' : 'Karantén készlet csak karantén helyre kerülhet.';
   if (loc.kind === 'quarantine') return 'Karantén helyre csak karantén készlet kerülhet.';
   if (unit) {
@@ -134,7 +135,7 @@ export function register(r) {
     if (d.qty > 0) {
       const loc = await locationByCode(db, d.target);
       const product = { id: t.product_id };
-      const problem = await targetProblem(db, loc, { product, hasBarcode: t.has_barcode });
+      const problem = await targetProblem(db, loc, { product, hasBarcode: t.has_barcode, clientId: rows[0] && rows[0].client_id });
       if (problem) throw await scanError(ctx, { step: 'ÁTT7', code: d.target || '-', message: problem });
       if (loc.kind !== 'pickface') throw await scanError(ctx, { step: 'ÁTT7', code: d.target, locationId: loc.id, message: 'Az utántöltés kispolcra megy.' });
       if (loc.id !== t.to_location_id) {
@@ -206,7 +207,7 @@ export function register(r) {
         s.movable = s.qty;
       }
       if (!rows.length) throw badRequest('Az egység üres.');
-      const problem = await targetProblem(db, target, { unit: true, quarantine: rows.some((s) => s.status === 'quarantine') });
+      const problem = await targetProblem(db, target, { unit: true, quarantine: rows.some((s) => s.status === 'quarantine'), clientId: rows[0].client_id });
       if (problem) throw await scanError(ctx, { step: 'SZ3', code: d.target, locationId: target ? target.id : null, message: problem });
       qty = rows.reduce((a, s) => a + s.qty, 0);
     } else {
@@ -226,7 +227,7 @@ export function register(r) {
       const there = rows.reduce((a, s) => a + s.movable, 0);
       if (d.qty > there) throw badRequest(`A helyen ${there} db mozgatható (ami kiszedés alatt áll, nem mozgatható).`, { qty: `Legfeljebb ${there}.` });
       const hasBarcode = !!(await first(db, 'SELECT id FROM barcodes WHERE product_id = ? LIMIT 1', product.id));
-      const problem = await targetProblem(db, target, { product, hasBarcode, quarantine: rows[0] && rows[0].status === 'quarantine' });
+      const problem = await targetProblem(db, target, { product, hasBarcode, quarantine: rows[0] && rows[0].status === 'quarantine', clientId: product.client_id });
       if (problem) throw await scanError(ctx, { step: 'SZ3', code: d.target, locationId: target ? target.id : null, message: problem });
       if (!hasBarcode && target.kind === 'pickface' && !target.product_id) await run(db, 'UPDATE locations SET product_id = ? WHERE id = ?', product.id, target.id);
       qty = d.qty;

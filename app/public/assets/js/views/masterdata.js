@@ -61,6 +61,18 @@
     ${ui.field({ name: 'notes', label: 'Megjegyzés', type: 'textarea', rows: 2, optional: true, value: c ? c.notes : '', span: 'all' })}
   </div>`;
 
+  // Számlázási adatok: on the invoice (empty name or e-mail: the client's name and notification e-mail).
+  const billingFields = (c) => html`<section class="panel"><h2>Számlázási adatok</h2><div class="form-grid">
+    ${ui.field({ name: 'billing_name', label: 'Számlázási név', optional: true, value: c.billing_name, hint: 'Üresen az ügyfél neve.', span: 2 })}
+    ${ui.field({ name: 'tax_number', label: 'Adószám', optional: true, value: c.tax_number })}
+    ${ui.field({ name: 'eu_vat_number', label: 'Közösségi adószám', optional: true, value: c.eu_vat_number })}
+    ${ui.field({ name: 'country', label: 'Ország (kód)', value: c.country || 'HU' })}
+    ${ui.field({ name: 'zip', label: 'Irányítószám', optional: true, value: c.zip })}
+    ${ui.field({ name: 'city', label: 'Város', optional: true, value: c.city })}
+    ${ui.field({ name: 'address', label: 'Cím', optional: true, value: c.address, span: 2 })}
+    ${ui.field({ name: 'billing_email', label: 'Számlázási e-mail', optional: true, value: c.billing_email, hint: 'Ide küldi a Billingo a számlát, ha be van kapcsolva. Üresen az értesítési e-mail.', span: 2 })}
+  </div></section>`;
+
   function clientDialog() {
     return ui.dialog({
       title: 'Új ügyfél',
@@ -75,16 +87,17 @@
   }
 
   // The client's page: the header (its code as its mark, the name, the state), under it two tabs:
-  // Adatok (its settings, edited in place) and Tarifák (its prices and its own items).
+  // Adatok (its settings and billing data, edited in place), Díjtábla (its prices, 12.) and
+  // Értesítések (what it gets from us).
   async function clientPage(root, id, tab) {
     const [c, extra] = await Promise.all([api.get(`/api/clients/${id}`),
-      tab === 'tarifak' ? api.get(`/api/clients/${id}/tariffs`) : tab === 'ertesitesek' ? api.get(`/api/clients/${id}/notifications`) : null]);
+      tab === 'dijtabla' ? api.get(`/api/clients/${id}/prices`) : tab === 'ertesitesek' ? api.get(`/api/clients/${id}/notifications`) : null]);
     const href = `${BASE}/ugyfelek/${id}`;
-    const formId = { tarifak: 'tf-form', ertesitesek: 'nt-form' }[tab] || 'cl-form';
+    const formId = { ertesitesek: 'nt-form' }[tab] || 'cl-form';
     root.innerHTML = String(html`
       ${ui.pageHead({ title: c.name, crumb: { href: `${BASE}/ugyfelek`, label: 'Ügyfelek' }, actions: html`
-        ${tab === 'tarifak' ? html`<button class="btn" type="button" data-action="new-item">${FL.icon('plus')}Egyedi tétel</button>` : ''}
-        <button class="btn btn--primary" type="submit" form="${formId}">${FL.icon('check')}Mentés</button>` })}
+        ${tab === 'dijtabla' ? html`<a class="btn" href="#/szamlazas/${c.id}">${FL.icon('invoice')}Elszámolás</a>`
+    : html`<button class="btn btn--primary" type="submit" form="${formId}">${FL.icon('check')}Mentés</button>`}` })}
       <section class="profile profile--compact">
         <div class="profile__media profile__media--mark" aria-hidden="true">${c.code}</div>
         <div class="profile__body">
@@ -92,10 +105,10 @@
           <p class="muted small">${[c.email, c.phone, `${fmt.int(c.products)} cikk`].filter(Boolean).join(' · ')}</p>
         </div>
       </section>
-      ${ui.tabs([{ key: 'adatok', label: 'Adatok', href }, { key: 'tarifak', label: 'Tarifák', href: `${href}/tarifak` },
+      ${ui.tabs([{ key: 'adatok', label: 'Adatok', href }, { key: 'dijtabla', label: 'Díjtábla', href: `${href}/dijtabla` },
         { key: 'ertesitesek', label: 'Értesítések', href: `${href}/ertesitesek` }], tab, 'Az ügyfél adatai')}
-      ${tab === 'tarifak' ? tariffTab(c, extra) : tab === 'ertesitesek' ? notificationTab(c, extra) : html`<form class="form" id="cl-form" novalidate>${clientFields(c)}</form>`}`);
-    if (tab === 'tarifak') return bindTariffs(root, c);
+      ${tab === 'dijtabla' ? priceTab(c, extra) : tab === 'ertesitesek' ? notificationTab(c, extra) : html`<form class="form" id="cl-form" novalidate>${clientFields(c)}${billingFields(c)}</form>`}`);
+    if (tab === 'dijtabla') return bindPrices(root, c, extra);
     if (tab === 'ertesitesek') return bindNotifications(root, c);
     const form = root.querySelector('#cl-form');
     form.addEventListener('submit', async (e) => {
@@ -111,28 +124,62 @@
     return null;
   }
 
-  // Tarifák: a table per group (the item, its price, its unit; empty: no price agreed), then the
-  // client's own items.
-  function tariffTab(c, t) {
-    const meta = FL.state.meta;
-    const groups = [...new Set(meta.tariffs.map((x) => x.group))];
-    const priceCols = [
-      { key: 'label', label: 'Tétel' },
-      { key: 'value', label: 'Ár', cls: 'w-price', render: (x) => html`<input class="input input--num" name="${x.key}" type="number" min="0" ${x.pct ? FL.raw('max="100"') : ''} step="any"
-        inputmode="decimal" aria-label="${x.label}" value="${t.values[x.key] ?? ''}">` },
-      { key: 'unit', label: 'Egység', cls: 'muted' },
+  // Díjtábla (12.): every fee item with its unit, the step it comes from, the price valid today and
+  // the next one if set; a new price from a day on (administrator). Packaging is at its list price.
+  function priceTab(c, d) {
+    const admin = FL.role() === 'admin';
+    const money = (p) => (p ? `${fmt.num(p.price, Number.isInteger(p.price) ? 0 : 2)} ${p.currency === 'HUF' ? 'Ft' : p.currency}` : '');
+    const columns = [
+      { key: 'label', label: 'Díjtétel', render: (f) => html`<b>${f.label}</b>` },
+      { key: 'unit', label: 'Egység', render: (f) => f.unit },
+      { key: 'step', label: 'Forrás', cls: 'muted', render: (f) => f.step },
+      { key: 'price', label: 'Nettó egységár', align: 'num', render: (f) => (f.listPrice ? html`<a href="${BASE}/csomagoloanyagok">listaáron</a>` : f.current ? money(f.current) : html`<span class="chip" data-tone="warn">nincs ár</span>`) },
+      { key: 'valid', label: 'Érvényes', render: (f) => (f.current ? `${fmt.date(f.current.valid_from)}-tól` : '') },
+      { key: 'next', label: 'Következő', render: (f) => (f.next ? `${money(f.next)}, ${fmt.date(f.next.valid_from)}-tól` : '') },
+      { key: 'note', label: 'Megjegyzés', cls: 'muted', render: (f) => f.note || '' },
+      { key: 'act', label: '', cls: 'w-actions', render: (f) => (f.listPrice ? '' : html`<button class="btn btn--sm" type="button" data-action="price" data-item="${f.key}" ${admin ? FL.raw('data-row-open') : ''}>${admin ? 'Új ár' : 'Előzmények'}</button>`) },
     ];
-    const itemCols = [
-      { key: 'name', label: 'Megnevezés', render: (x) => html`<button class="link-btn" type="button" data-action="edit-item" data-id="${x.id}" data-row-open>${x.name}</button>` },
-      { key: 'kind', label: 'Típus', render: (x) => meta.tariffItemKinds[x.kind] },
-      { key: 'price', label: 'Ár', align: 'num', render: (x) => `${fmt.num(x.price, Number.isInteger(x.price) ? 0 : 2)} Ft` },
-      { key: 'unit', label: 'Egység', render: (x) => (x.kind === 'monthly' ? 'hó' : x.unit) },
-      { key: 'active', label: 'Állapot', render: (x) => (x.active ? 'Aktív' : 'Inaktív') },
-    ];
-    return html`<form class="form" id="tf-form" novalidate>
-        ${groups.map((g) => html`<section class="panel"><h2>${g}</h2>${ui.table({ caption: g, rows: meta.tariffs.filter((x) => x.group === g), columns: priceCols, cls: 'tariff-table' })}</section>`)}
-      </form>
-      <section class="panel"><h2>Egyedi tételek</h2>${ui.table({ caption: 'Egyedi tételek', rows: t.items, columns: itemCols, empty: 'Nincs egyedi tétel. Az Egyedi tétel gombbal vehetsz fel havi díjat vagy egységáras munkát.' })}</section>`;
+    return html`<p class="small muted">A díjtételek a meglévő szkennelésekből keletkeznek (Számlázás). Egy napra az a nettó egységár érvényes, amelyik legkésőbb attól a naptól érvényes; árat az adminisztrátor állít be.</p>
+      ${ui.table({ caption: 'Díjtábla', rows: d.items, columns })}`;
+  }
+
+  function bindPrices(root, c, d) {
+    const admin = FL.role() === 'admin';
+    const nextMonth = () => { const t = new Date(); return new Date(Date.UTC(t.getFullYear(), t.getMonth() + 1, 1)).toISOString().slice(0, 10); };
+    ui.bind(root, {
+      price: (el) => {
+        const f = d.items.find((x) => x.key === el.dataset.item);
+        const history = ui.table({ caption: 'Előzmények', rows: f.history, empty: 'Még nincs ára.', columns: [
+          { key: 'valid_from', label: 'Érvényes', render: (p) => `${fmt.date(p.valid_from)}-tól` },
+          { key: 'price', label: 'Nettó egységár', align: 'num', render: (p) => `${fmt.num(p.price, Number.isInteger(p.price) ? 0 : 2)} ${p.currency}` },
+          { key: 'created_by_name', label: 'Rögzítette' },
+          ...(admin ? [{ key: 'del', label: '', cls: 'w-actions', render: (p) => html`<button class="btn btn--sm btn--ghost btn--icon" type="button" data-del-price="${p.id}" aria-label="Ár törlése">${FL.icon('trash')}</button>` }] : []),
+        ] });
+        const dlg = ui.dialog({
+          title: `${f.label} (${f.unit})`,
+          hideSubmit: !admin,
+          submitLabel: 'Ár mentése',
+          body: html`${admin ? html`<div class="form-grid">
+              ${ui.field({ name: 'price', label: 'Nettó egységár', type: 'number', min: 0, required: true, value: f.current ? f.current.price : '' })}
+              ${ui.field({ name: 'currency', label: 'Pénznem', type: 'select', value: f.current ? f.current.currency : 'HUF', options: FL.state.meta.currencies.map((x) => [x, x]) })}
+              ${ui.field({ name: 'valid_from', label: 'Érvényesség kezdete', type: 'date', required: true, value: f.current ? nextMonth() : `${new Date().getFullYear()}-01-01` })}
+            </div>${f.note ? html`<p class="small muted">${f.note}</p>` : ''}` : ''}
+            <section class="panel"><h2>Előzmények</h2>${history}</section>`,
+          onSubmit: async (form) => {
+            const v = ui.formValues(form);
+            await api.post(`/api/clients/${c.id}/prices`, { item: f.key, price: Number(v.price), currency: v.currency, valid_from: v.valid_from });
+            ui.toast('Ár mentve.', 'ok');
+            FL.reload();
+          },
+        });
+        dlg.form.addEventListener('click', async (e) => {
+          const del = e.target.closest('[data-del-price]');
+          if (!del || !(await ui.confirm({ title: 'Ár törlése', text: 'Törlöd ezt az árat?', confirmLabel: 'Törlés', tone: 'danger' }))) return;
+          await ui.run(del, async () => { await api.del(`/api/prices/${del.dataset.delPrice}`); dlg.close(); FL.reload(); });
+        });
+      },
+    });
+    return null;
   }
 
   // Értesítések: one row per notification: on or off, how often, in which format, at what hour,
@@ -190,57 +237,6 @@
         await ui.run(el, async () => {
           const r = await api.post(`/api/clients/${c.id}/notifications/${n.kind}/send`, {});
           ui.toast(r.sent ? 'A jelentés a kimenő e-mailek közé került.' : 'Nincs címzett: a jelentés elkészült, de nem megy ki.', r.sent ? 'ok' : 'warn');
-        });
-      },
-    });
-    return null;
-  }
-
-  function bindTariffs(root, c) {
-    const form = root.querySelector('#tf-form');
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const btn = root.querySelector('[form="tf-form"]');
-      const values = Object.fromEntries([...form.querySelectorAll('input[name]')].map((i) => [i.name, i.value.trim() === '' ? null : Number(i.value)]));
-      btn.setAttribute('aria-busy', 'true');
-      try {
-        await api.put(`/api/clients/${c.id}/tariffs`, values);
-        ui.toast('Tarifák mentve.', 'ok');
-        FL.reload();
-      } catch (err) { ui.showErrors(form, err); } finally { btn.removeAttribute('aria-busy'); }
-    });
-    const itemDialog = (item) => ui.dialog({
-      title: item ? item.name : 'Egyedi tétel',
-      size: 'narrow',
-      submitLabel: 'Mentés',
-      body: html`<div class="form-grid">
-        ${ui.field({ name: 'name', label: 'Megnevezés', required: true, value: item ? item.name : '', span: 'all', hint: 'Pl. szettképzés, átcímkézés, fotózás, raktári bérleti díj.' })}
-        ${ui.field({ name: 'kind', label: 'Típus', type: 'select', value: item ? item.kind : 'per_unit', options: Object.entries(FL.state.meta.tariffItemKinds) })}
-        ${ui.field({ name: 'price', label: 'Ár (Ft)', type: 'number', min: 0, required: true, value: item ? item.price : '' })}
-        ${ui.field({ name: 'unit', label: 'Egység (egységárnál)', value: item ? item.unit : 'db', optional: true })}
-        ${ui.field({ name: 'active', label: 'Aktív', type: 'checkbox', value: item ? item.active : true, span: 'all' })}
-      </div>
-      ${item ? html`<p><button class="btn btn--danger btn--sm" type="button" data-del-item>${FL.icon('trash')}Tétel törlése</button></p>` : ''}`,
-      onSubmit: async (f) => {
-        const v = ui.formValues(f);
-        v.price = Number(v.price);
-        if (item) await api.patch(`/api/tariff-items/${item.id}`, v); else await api.post(`/api/clients/${c.id}/tariff-items`, v);
-        ui.toast('Tétel mentve.', 'ok');
-        FL.reload();
-      },
-    });
-    ui.bind(root, {
-      'new-item': () => itemDialog(null),
-      'edit-item': async (el) => {
-        const { items } = await api.get(`/api/clients/${c.id}/tariffs`);
-        const item = items.find((x) => x.id === Number(el.dataset.id));
-        const dlg = itemDialog(item);
-        const del = dlg.form.querySelector('[data-del-item]');
-        if (del) del.addEventListener('click', async () => {
-          if (!(await ui.confirm({ title: 'Tétel törlése', text: `Törlöd: ${item.name}?`, confirmLabel: 'Törlés', tone: 'danger' }))) return;
-          await api.del(`/api/tariff-items/${item.id}`);
-          dlg.close();
-          FL.reload();
         });
       },
     });
@@ -525,6 +521,7 @@
       { key: 'kind', label: 'Típus', render: (p) => kinds[p.kind] },
       { key: 'size', label: 'Méret' },
       { key: 'weight_g', label: 'Súly', align: 'r', cls: 'num', render: (p) => gram(p.weight_g) },
+      { key: 'list_price', label: 'Listaár', align: 'r', cls: 'num', render: (p) => (p.list_price ? `${fmt.num(p.list_price, Number.isInteger(p.list_price) ? 0 : 2)} Ft` : '') },
       { key: 'locations', label: 'Raktárhely', render: (p) => html`<span class="mono">${p.locations || ''}</span>` },
       { key: 'qty', label: 'Készlet', align: 'r', cls: 'num', render: (p) => fmt.int(p.qty) },
       { key: 'active', label: 'Állapot', render: (p) => (p.active ? 'Aktív' : 'Inaktív') },
@@ -539,6 +536,7 @@
         ${ui.field({ name: 'kind', label: 'Típus', type: 'select', value: p ? p.kind : 'box', options: Object.entries(kinds) })}
         ${ui.field({ name: 'size', label: 'Méret', optional: true, value: p ? p.size : '', placeholder: '30x20x15' })}
         ${ui.field({ name: 'weight_g', label: 'Súly (g)', type: 'number', int: true, min: 0, value: p ? p.weight_g : 0, hint: 'A csomag súlyába beszámít (CS5).' })}
+        ${ui.field({ name: 'list_price', label: 'Listaár (nettó Ft/db)', type: 'number', min: 0, value: p ? p.list_price : 0, hint: 'Ezen az áron kerül az ügyfél elszámolásába (Csomagolóanyag díjtétel).' })}
         ${ui.field({ name: 'active', label: 'Aktív', type: 'checkbox', value: p ? p.active : true, span: 'all' })}
       </div>`,
       onSubmit: async (form) => {
@@ -577,7 +575,7 @@
     async render(root, ctx) {
       const [section, id] = ctx.params;
       if (section === 'cikkek' && id) return productPage(root, Number(id));
-      if (section === 'ugyfelek' && id) return clientPage(root, Number(id), ['tarifak', 'ertesitesek'].includes(ctx.params[2]) ? ctx.params[2] : 'adatok');
+      if (section === 'ugyfelek' && id) return clientPage(root, Number(id), ['dijtabla', 'ertesitesek'].includes(ctx.params[2]) ? ctx.params[2] : 'adatok');
       root.classList.add('list-page');
       if (section === 'cikkek') return products(root, ctx);
       if (section === 'helyek') return locations(root, ctx);

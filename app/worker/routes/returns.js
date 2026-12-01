@@ -25,6 +25,7 @@ import { closeTodosStmt, logScan, movementStmt, normCode, openTodo, productByCod
 import { eventStmt } from '../lib/orders.js';
 import { quarantineLocation } from './receiving.js';
 import { budapestDate, nowIso } from '../lib/time.js';
+import { decisionStmt, returnLineStmt, returnStmt } from '../lib/billing.js';
 
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -118,7 +119,8 @@ export function register(r) {
     }
     const number = await nextNumber(db, 'VR');
     const res = await run(db, "INSERT INTO returns (number, code, order_id, client_id, status, created_by) VALUES (?, ?, ?, ?, 'open', ?)", number, c, o.id, o.client_id, ctx.user.id);
-    await batch(db, [eventStmt(ctx, o.id, `Visszáru érkezett: ${number} (csomagszám: ${c}).`)]);
+    await batch(db, [eventStmt(ctx, o.id, `Visszáru érkezett: ${number} (csomagszám: ${c}).`),
+      returnStmt(ctx, { id: res.meta.last_row_id, client_id: o.client_id, number })]); // VR1: the return fee
     await logScan(ctx, { step: 'VR2', code: c, message: `${number}: ${o.number}` });
     return returnDetail(ctx, res.meta.last_row_id);
   }, { roles: STAFF });
@@ -148,6 +150,7 @@ export function register(r) {
     if (!o) throw badRequest('Nincs ilyen feladott rendelés.', { order_number: 'Nem található.' });
     await batch(db, [
       stmt(db, "UPDATE returns SET order_id = ?, client_id = ?, status = 'open' WHERE id = ?", o.id, o.client_id, rt.id),
+      returnStmt(ctx, { id: rt.id, client_id: o.client_id, number: rt.number }), // VR1, once the client is known
       closeTodosStmt(ctx, { kind: 'return_unmatched', refType: 'return', refId: rt.id, decision: `Rendelés: ${o.number}` }),
       eventStmt(ctx, o.id, `Visszáru érkezett: ${rt.number} (kivizsgálás után hozzárendelve).`),
     ]);
@@ -206,6 +209,7 @@ export function register(r) {
     const res = await run(db, 'INSERT INTO return_lines (return_id, product_id, qty, sellable, reason, lot, expiry) VALUES (?, ?, ?, ?, ?, ?, ?)',
       rt.id, product.id, d.qty, d.sellable ? 1 : 0, d.reason ? RETURN_REASONS[d.reason] : '', shippedAs.lot, shippedAs.expiry);
     const lineId = res.meta.last_row_id;
+    await batch(db, [returnLineStmt(ctx, rt, lineId)]); // VR4: the fee per line
     await attach(db, 'return_line', lineId, photos);
     let quarantine = null;
     if (d.sellable) {
@@ -216,7 +220,7 @@ export function register(r) {
       new Date(Date.now() + rl.putaway_hours * 3600 * 1000).toISOString());
     } else {
       // VR7: the assigned quarantine location; confirmed when the operator scans it there
-      quarantine = await quarantineLocation(db);
+      quarantine = await quarantineLocation(db, rt.client_id);
       const s = await run(db, `INSERT INTO stock (client_id, product_id, location_id, lot, expiry, received_on, status, qty) VALUES (?, ?, ?, ?, ?, ?, 'to_quarantine', ?)`,
         rt.client_id, product.id, quarantine.id, shippedAs.lot, shippedAs.expiry, budapestDate(), d.qty);
       await batch(db, [
@@ -311,6 +315,7 @@ export function register(r) {
     const s = l.stock_id ? await first(db, 'SELECT * FROM stock WHERE id = ?', l.stock_id) : null;
     await batch(db, [
       stmt(db, 'UPDATE return_lines SET executed_by = ?, executed_at = ? WHERE id = ?', ctx.user.id, nowIso(), l.id),
+      decisionStmt(ctx, l), // VR7: the client's decision carried out
       s && s.qty > 0 ? stmt(db, 'UPDATE stock SET qty = 0, updated_at = ? WHERE id = ?', nowIso(), s.id) : null,
       s && s.qty > 0 ? movementStmt(ctx, { clientId: l.client_id, productId: l.product_id, qty: s.qty, from: s.location_id, lot: s.lot, expiry: s.expiry, reason: 'return', refType: 'return', refId: l.rid,
         note: `${l.number}: ${l.decision}` }) : null,

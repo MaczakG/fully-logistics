@@ -118,3 +118,14 @@ test('VR6: the sellable return is put away like any piece item', async () => {
   ok(await op.post(`/api/putaway/${it.id}/store`, { location: 'A-01-01', qty: 1, confirm: true }));
   assert.equal((await srv.query('SELECT status FROM putaway_items WHERE id = ?', it.id))[0].status, 'stored');
 });
+
+test('Számlázás: the return, its lines and the decision carried out leave their fees (VR1, VR4, VR7)', async () => {
+  const rows = await srv.query("SELECT item, qty, ref_number, auto_key FROM billing_entries WHERE ref_type = 'return' ORDER BY id");
+  const returns = await srv.query('SELECT id, number, client_id FROM returns WHERE client_id IS NOT NULL ORDER BY id');
+  assert.deepEqual(rows.filter((r) => r.item === 'return_package').map((r) => r.ref_number), returns.map((r) => r.number), 'once its client is known');
+  const lines = (await srv.query('SELECT COUNT(*) AS n FROM return_lines'))[0].n;
+  assert.equal(rows.filter((r) => r.item === 'return_line').length, lines);
+  const done = (await srv.query('SELECT COUNT(*) AS n FROM return_lines WHERE executed_at IS NOT NULL'))[0].n;
+  assert.equal(rows.filter((r) => r.item === 'return_decision').length, done);
+  assert.ok(done > 0);
+});

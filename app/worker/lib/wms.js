@@ -95,6 +95,14 @@ export async function queueEmail(ctx, { clientId, subject, body, attachments = [
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, clientId, to, subject, body, JSON.stringify(attachments), to ? 'queued' : 'skipped', refType, refId);
 }
 
+/* ------------------------------------------------------------ one client per location */
+// Egy hely egy ügyfélé (2. BT3, 7. SZ3, 12.: the storage fee is per location): another client's
+// stock on the location keeps this client's goods off it.
+export async function otherClientOn(db, locationId, clientId) {
+  return !!(await first(db, 'SELECT id FROM stock WHERE location_id = ? AND client_id <> ? AND qty > 0 LIMIT 1', locationId, clientId));
+}
+export const otherClientMessage = (code) => `A(z) ${code} helyen másik ügyfél áruja van: egy helyen csak egy ügyfél áruja lehet.`;
+
 /* ------------------------------------------------------------ rules */
 export async function rules(db) {
   const r = await getSetting(db, 'rules', {});

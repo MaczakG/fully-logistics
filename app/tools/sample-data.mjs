@@ -62,9 +62,10 @@ const step = (t) => console.log(`· ${t}`);
 
 /* ------------------------------------------------------------------ master data */
 const CLIENTS = [
-  { code: 'KUTYA', name: 'Kutyabarát Webshop Kft.', email: 'raktar@kutyabarat.example', track_lot: true, track_expiry: true },
-  { code: 'KONYHA', name: 'Konyhagép Zrt.', email: 'logisztika@konyhagep.example' },
-  { code: 'DIVAT', name: 'Divat Kuckó Bt.', email: 'info@divatkucko.example' },
+  { code: 'KUTYA', name: 'Kutyabarát Webshop Kft.', email: 'raktar@kutyabarat.example', track_lot: true, track_expiry: true,
+    tax_number: '12345678-2-13', zip: '1111', city: 'Budapest', address: 'Minta utca 1.', billing_email: 'szamla@kutyabarat.example' },
+  { code: 'KONYHA', name: 'Konyhagép Zrt.', email: 'logisztika@konyhagep.example', tax_number: '23456789-2-41', zip: '6720', city: 'Szeged', address: 'Gép utca 12.' },
+  { code: 'DIVAT', name: 'Divat Kuckó Bt.', email: 'info@divatkucko.example', tax_number: '34567890-1-05', zip: '9021', city: 'Győr', address: 'Divat tér 3.' },
 ];
 // [client, sku, name, mode, weight g, full pallet, pick face min, refill, EAN base or null]
 const PRODUCTS = [
@@ -128,14 +129,23 @@ for (let i = 1; i <= 20; i++) await one(`T-${String(i).padStart(3, '0')}`, 'tote
 
 step('Csomagolóanyagok');
 const packaging = [
-  { kind: 'box', name: 'Doboz S', size: '20x15x10', weight_g: 120 }, { kind: 'box', name: 'Doboz M', size: '30x20x15', weight_g: 220 },
-  { kind: 'box', name: 'Doboz L', size: '40x30x20', weight_g: 350 }, { kind: 'envelope', name: 'Boríték A4', size: '32x23', weight_g: 40 },
-  { kind: 'filler', name: 'Papír töltőanyag', size: '', weight_g: 30 },
+  { kind: 'box', name: 'Doboz S', size: '20x15x10', weight_g: 120, list_price: 140 }, { kind: 'box', name: 'Doboz M', size: '30x20x15', weight_g: 220, list_price: 190 },
+  { kind: 'box', name: 'Doboz L', size: '40x30x20', weight_g: 350, list_price: 260 }, { kind: 'envelope', name: 'Boríték A4', size: '32x23', weight_g: 40, list_price: 70 },
+  { kind: 'filler', name: 'Papír töltőanyag', size: '', weight_g: 30, list_price: 25 },
 ];
 for (const [i, p] of packaging.entries()) {
   const row = await admin.post('/api/packaging', p);
   await admin.put(`/api/packaging/${row.id}/stock`, { location_id: material[i], qty: 500 });
 }
+
+step('Díjtábla, számlázás');
+// the price table of the specification (12.), the same for the three sample clients from 1 January
+const PRICES = { storage_pallet: 150, storage_shelf: 90, storage_pickface: 45, inbound_pallet: 1800, inbound_box: 350, inbound_piece: 30, order_base: 690,
+  extra_piece: 80, return_package: 450, return_line: 120, return_decision: 900, inventory: 400, custom_work: 6500, minimum_monthly: 60000 };
+for (const id of Object.values(clientId)) {
+  for (const [item, price] of Object.entries(PRICES)) await admin.post(`/api/clients/${id}/prices`, { item, price, currency: 'HUF', valid_from: `${new Date().getFullYear()}-01-01` });
+}
+await admin.put('/api/billing-settings', { vat_pct: 27, due_days: 8, courier_costs: { gls: 1150, dpd: 1250, foxpost: 890, mpl: 1100 } });
 
 /* ------------------------------------------------------------------ receiving */
 const op = client('Kézi 1');
