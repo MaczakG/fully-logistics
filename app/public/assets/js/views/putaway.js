@@ -4,7 +4,8 @@
    by the unit chosen at receiving: pallet or box → BT2 label (pieces typed in, more articles may
    share a unit), BT3 scan the label, BT4 scan the suggested location; piece → BT5/BT7 the article
    (EAN or search) or BT6 its own pick face with a location label, BT8 scan the pick face.
-   Asztali nézet (#/betarolas): the same list for the shift lead, with the deadlines. */
+   Asztali nézet (#/betarolas): one list for the shift lead (labelled units and items still to label
+   or store, the deadline first), with a column showing which are labelled. */
 (() => {
   'use strict';
   const FL = window.FL;
@@ -243,22 +244,34 @@
       const client = ctx.query.get('client_id') || '';
       const q = ctx.query.get('q') || '';
       const [d, clients] = await Promise.all([api.get('/api/putaway', { client_id: client, q }), ui.clientOptions()]);
+      // one list: labelled units waiting for their place, and the items still to label or store
+      const uniq = (list) => [...new Set(list.filter(Boolean))];
+      const rows = [
+        ...d.units.map((u) => ({
+          deadline_at: u.deadline_at, client_code: u.client_code, label: u.code,
+          article: u.contents.map((c) => `${c.sku} ${c.name}`).join(', '),
+          left: `1 ${u.type === 'pallet' ? 'raklap' : 'doboz'}, ${fmt.int(u.contents.reduce((a, c) => a + c.qty, 0))} db`,
+          lot: uniq(u.contents.map((c) => c.lot)).join(', '), expiry: uniq(u.contents.map((c) => c.expiry)).sort()[0] || '',
+          source_number: uniq(u.contents.map((c) => c.source_number)).join(', '), weight_ok: u.contents.every((c) => c.weight_g),
+          weight_g: u.contents.length === 1 ? u.contents[0].weight_g : null,
+        })),
+        ...d.items.map((x) => ({
+          deadline_at: x.deadline_at, client_code: x.client_code, label: x.unit_type === 'piece' ? null : '',
+          article: `${x.sku} ${x.name}`, left: `${fmt.int(x.remaining)} ${unitLabel(x.unit_type)}`, lot: x.lot, expiry: x.expiry,
+          source_number: x.source_number, weight_ok: !!x.weight_g, weight_g: x.weight_g,
+        })),
+      ].sort((a, b) => String(a.deadline_at).localeCompare(String(b.deadline_at)));
       const columns = [
         { key: 'deadline_at', label: 'Határidő', render: (x) => deadline(x.deadline_at) },
         { key: 'client_code', label: 'Ügyfél' },
-        { key: 'name', label: 'Cikk', render: (x) => `${x.sku} ${x.name}` },
-        { key: 'remaining', label: 'Hátra van', align: 'num', render: (x) => `${fmt.int(x.remaining)} ${unitLabel(x.unit_type)}` },
+        { key: 'article', label: 'Cikk' },
+        { key: 'left', label: 'Hátra van', align: 'num' },
         { key: 'lot', label: 'LOT' },
         { key: 'expiry', label: 'Lejárat', render: (x) => fmt.date(x.expiry) },
         { key: 'source_number', label: 'Átvétel' },
-        { key: 'weight_g', label: 'Súly', render: (x) => (x.weight_g ? `${fmt.int(x.weight_g)} g` : html`<span class="chip" data-tone="warn">Hiányzik</span>`) },
-      ];
-      const unitCols = [
-        { key: 'deadline_at', label: 'Határidő', render: (u) => deadline(u.deadline_at) },
-        { key: 'code', label: 'Egység' },
-        { key: 'client_name', label: 'Ügyfél' },
-        { key: 'contents', label: 'Tartalom', render: (u) => contentsText(u) },
-        { key: 'created_at', label: 'Címkézve', render: (u) => fmt.dateTime(u.created_at) },
+        { key: 'weight_g', label: 'Súly', render: (x) => (!x.weight_ok ? html`<span class="chip" data-tone="warn">Hiányzik</span>` : x.weight_g ? `${fmt.int(x.weight_g)} g` : 'Megvan') },
+        // pallets and boxes get a unit label (BT2); pieces go to a pick face without one
+        { key: 'label', label: 'Felcímkézve', render: (x) => (x.label ? html`<span class="chip" data-tone="ok">Igen: ${x.label}</span>` : x.label === null ? 'Nem kell' : 'Nem') },
       ];
       root.innerHTML = String(html`
         ${ui.pageHead({ title: 'Betárolás', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
@@ -267,13 +280,12 @@
           ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
           ${ui.searchButtons(q || client ? { href: '#/betarolas' } : {})}
         </form>
-        ${d.units.length ? html`<h2 class="list-title">Felcímkézett egységek, helyre várnak</h2>${ui.table({ caption: 'Egységek', rows: d.units, columns: unitCols })}` : ''}
-        ${ui.table({ caption: 'Betárolásra váró tételek', rows: d.items, columns, empty: 'Nincs betárolásra váró tétel.' })}`);
+        ${ui.table({ caption: 'Betárolásra vár', rows, columns, empty: 'Nincs betárolásra váró tétel.' })}`);
       root.querySelector('[data-filters]').addEventListener('submit', (e) => {
         e.preventDefault();
         FL.go(`#/betarolas${FL.qs({ q: e.target.q.value.trim(), client_id: e.target.client_id.value })}`);
       });
-      ui.bind(root, { export: () => ui.exportCsv('betarolas', columns, d.items) });
+      ui.bind(root, { export: () => ui.exportCsv('betarolas', columns, rows) });
       return null;
     },
   });

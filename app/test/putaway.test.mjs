@@ -96,6 +96,9 @@ test('boxes: a mixed unit, a shelf first, then the shelf where the article alrea
   assert.ok(mixed.contents.every((c) => c.status === 'putaway'));
   const list = ok(await op.get('/api/putaway'));
   assert.deepEqual(list.units.map((u) => u.code), [mixed.code], 'labelled, waiting on the putaway zone');
+  assert.deepEqual(ok(await op.get(`/api/putaway?q=${mixed.code}`)).units.map((u) => u.code), [mixed.code], 'the search finds it by its label');
+  assert.deepEqual(ok(await op.get('/api/putaway?q=nincs-ilyen')).units, [], 'and leaves it out otherwise');
+  assert.deepEqual([list.units[0].client_code, list.units[0].contents[0].source_number.slice(0, 3)], ['KUTYA', 'AT-']);
   assert.ok(!list.items.some((i) => i.id === b.id), 'B2 has no unit left to label');
 
   assert.equal(ok(await op.post('/api/units/scan', { code: mixed.code })).suggestion.code, 'B-01-01', 'box: an empty shelf first');

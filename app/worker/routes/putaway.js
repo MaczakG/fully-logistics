@@ -60,12 +60,15 @@ function finishStmts(db, items) {
 }
 
 async function unitDetail(db, unitId) {
-  const u = await first(db, `SELECT u.*, l.code AS location, l.kind AS location_kind, c.name AS client_name FROM units u
+  const u = await first(db, `SELECT u.*, l.code AS location, l.kind AS location_kind, c.name AS client_name, c.code AS client_code FROM units u
     LEFT JOIN locations l ON l.id = u.location_id JOIN clients c ON c.id = u.client_id WHERE u.id = ?`, unitId);
   if (!u) throw notFound('Az egység nem található.');
   const contents = await all(db, `SELECT s.id AS stock_id, s.product_id, s.qty, s.lot, s.expiry, s.serial, s.status, s.putaway_item_id,
-      p.sku, p.name, p.photo_id, p.storage_mode, p.pallet_qty, pi.deadline_at
-    FROM stock s JOIN products p ON p.id = s.product_id LEFT JOIN putaway_items pi ON pi.id = s.putaway_item_id WHERE s.unit_id = ? AND s.qty > 0 ORDER BY s.id`, unitId);
+      p.sku, p.name, p.photo_id, p.storage_mode, p.pallet_qty, p.weight_g, pi.deadline_at, COALESCE(r.number, rt.number, '') AS source_number
+    FROM stock s JOIN products p ON p.id = s.product_id LEFT JOIN putaway_items pi ON pi.id = s.putaway_item_id
+    LEFT JOIN receipt_lines rl ON pi.source_type = 'receipt' AND rl.id = pi.source_id LEFT JOIN receipts r ON r.id = rl.receipt_id
+    LEFT JOIN return_lines xl ON pi.source_type = 'return' AND xl.id = pi.source_id LEFT JOIN returns rt ON rt.id = xl.return_id
+    WHERE s.unit_id = ? AND s.qty > 0 ORDER BY s.id`, unitId);
   return { ...u, contents, deadline_at: contents.map((c) => c.deadline_at).filter(Boolean).sort()[0] || null };
 }
 
@@ -82,7 +85,12 @@ export function register(r) {
     const unitRows = await all(db, `SELECT u.id FROM units u JOIN locations l ON l.id = u.location_id WHERE l.kind = 'putaway'
       ${client > 0 ? 'AND u.client_id = ?' : ''} ORDER BY u.id`, ...(client > 0 ? [client] : []));
     const units = [];
-    for (const u of unitRows) units.push(await unitDetail(db, u.id));
+    const needle = q.toLowerCase();
+    for (const u of unitRows) {
+      const unit = await unitDetail(db, u.id);
+      // the search covers the labelled units too: their code, articles and receipt
+      if (!needle || [unit.code, ...unit.contents.flatMap((c) => [c.sku, c.name, c.source_number])].some((t) => String(t).toLowerCase().includes(needle))) units.push(unit);
+    }
     return {
       items: items.map((it) => ({ ...it, has_barcode: !!it.has_barcode, remaining: it.qty - it.done_qty })),
       units: units.sort((a, b) => String(a.deadline_at).localeCompare(String(b.deadline_at))),
