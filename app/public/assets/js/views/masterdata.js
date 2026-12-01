@@ -183,7 +183,7 @@
   }
 
   // Értesítések: one row per notification: on or off, how often, in which format, at what hour,
-  // the threshold where there is one, to whom (empty: the client's notification e-mail); a report
+  // to whom (empty: the client's notification e-mail); a report
   // can be downloaded as a sample or sent right away.
   function notificationTab(c, d) {
     const meta = FL.state.meta;
@@ -197,8 +197,6 @@
         : sel(`${s.kind}.frequency`, s.frequency, s.def.frequencies.map((f) => [f, meta.frequencies[f]]))) },
       { key: 'format', label: 'Formátum', cls: 'nt-field nt-narrow', render: (s) => (s.def.event ? 'E-mail' : sel(`${s.kind}.format`, s.format, s.def.formats.map((f) => [f, meta.reportFormats[f]]))) },
       { key: 'hour', label: 'Időpont', cls: 'nt-field nt-narrow', render: (s) => (s.def.event ? '' : sel(`${s.kind}.hour`, s.hour, hours)) },
-      { key: 'threshold', label: 'Küszöb', cls: 'nt-field nt-narrow', render: (s) => (s.def.threshold ? html`<input class="input input--num" type="number" min="1" step="1" name="${s.kind}.threshold" value="${s.threshold ?? ''}"
-        ${s.def.threshold.optional ? FL.raw('placeholder="csak cikk"') : ''} aria-label="${s.def.threshold.label}" title="${s.def.threshold.label}${s.def.threshold.optional ? ': üresen csak a cikknél beállított küszöb számít' : ''}">` : '') },
       { key: 'recipients', label: 'Címzettek', cls: 'nt-field', render: (s) => html`<input type="hidden" name="${s.kind}.recipients" value="${s.recipients}">
         <button class="btn btn--sm" type="button" data-action="recipients" data-kind="${s.kind}" title="${s.recipients || `Az ügyfél címe: ${d.client_email || 'nincs megadva'}`}">${FL.icon('gear-six')}Beállítás</button>` },
       { key: 'act', label: '', cls: 'w-actions', render: (s) => (s.def.event ? '' : html`<a class="btn btn--sm" href="/api/clients/${c.id}/notifications/${s.kind}/sample" title="A jelentés, ahogy most kimenne">${FL.icon('download-simple')}Minta</a>
@@ -218,7 +216,6 @@
       frequency: get(n.kind, 'frequency') ? get(n.kind, 'frequency').value : undefined,
       format: get(n.kind, 'format') ? get(n.kind, 'format').value : undefined,
       hour: get(n.kind, 'hour') ? Number(get(n.kind, 'hour').value) : undefined,
-      threshold: get(n.kind, 'threshold') ? (get(n.kind, 'threshold').value === '' ? null : Number(get(n.kind, 'threshold').value)) : undefined,
       recipients: get(n.kind, 'recipients').value,
     }));
     form.addEventListener('submit', async (e) => {
@@ -321,15 +318,13 @@
         ${ui.field({ name: 'pallet_qty', label: 'Teli raklap (db/raklap)', type: 'number', int: true, min: 1, optional: true, value: p ? p.pallet_qty : '' })}
         ${ui.field({ name: 'pickface_min', label: 'Kispolc minimum (db)', type: 'number', int: true, min: 0, optional: true, value: p ? p.pickface_min : '' })}
         ${ui.field({ name: 'pickface_refill', label: 'Kispolc feltöltési mennyiség (db)', type: 'number', int: true, min: 1, optional: true, value: p ? p.pickface_refill : '', hint: 'Ha nincs megadva, nincs automatikus utántöltés.' })}
-        ${ui.field({ name: 'alert_qty', label: 'Értesítés, ha a szabad készlet ez alá esik (db)', type: 'number', int: true, min: 1, optional: true, value: p ? p.alert_qty : '',
-          hint: 'Az ügyfél akkor kap értesítőt, ha be van kapcsolva neki a Fogyó készlet értesítés. Üresen az ügyfél alap küszöbe számít.' })}
         ${p ? '' : ui.field({ name: 'barcode', label: 'Vonalkód (EAN)', optional: true, hint: 'Üresen: EAN nélküli cikk, saját kispolcra kerül.' })}
         ${p ? '' : ui.field({ name: 'barcode_type', label: 'Kódtípus', type: 'select', value: 'EAN-13', options: meta.barcodeTypes.map((t) => [t, t]) })}
         ${ui.field({ name: 'active', label: 'Aktív', type: 'checkbox', value: p ? p.active : true, span: 'all' })}
       </div>`,
       onSubmit: async (form) => {
         const v = ui.formValues(form);
-        for (const k of ['weight_g', 'pallet_qty', 'pickface_min', 'pickface_refill', 'alert_qty']) if (v[k] === undefined) v[k] = null;
+        for (const k of ['weight_g', 'pallet_qty', 'pickface_min', 'pickface_refill']) if (v[k] === undefined) v[k] = null;
         if (p) { await api.patch(`/api/products/${p.id}`, v); FL.reload(); }
         else {
           v.client_id = Number(v.client_id);
@@ -338,6 +333,30 @@
           FL.go(`${BASE}/cikkek/${made.id}`);
         }
         ui.toast('Cikk mentve.', 'ok');
+      },
+    });
+  }
+
+  // Készletjelzések: the article's low stock threshold and how many days before a batch's expiry the
+  // client is told; set only here, on the article's page (the gear beside them). The client gets
+  // them if Fogyó készlet / Lejáró készlet is on in its Értesítések tab.
+  const gear = (label) => html` <button class="btn btn--ghost btn--icon btn--xs" type="button" data-action="alerts" aria-label="${label}" title="${label}">${FL.icon('gear-six')}</button>`;
+  function alertsDialog(p) {
+    ui.dialog({
+      title: 'Készletjelzések',
+      submitLabel: 'Mentés',
+      body: html`<p class="small muted">${p.sku} ${p.name}</p>
+        ${ui.field({ name: 'alert_qty', label: 'Fogyó készlet: jelzés, ha a szabad készlet ez alá esik (db)', type: 'number', int: true, min: 1, optional: true, value: p.alert_qty ?? '',
+          hint: 'Üresen erről a cikkről nem megy fogyó készlet jelzés.' })}
+        ${ui.field({ name: 'expiry_alert_days', label: 'Lejárati jelzés: ennyi nappal a lejárat előtt', type: 'number', int: true, min: 1, max: 3650, optional: true, value: p.expiry_alert_days ?? '',
+          hint: 'A tételek, amelyek lejárata ennél közelebb van, a Lejáró készlet listába kerülnek. Üresen ez a cikk nem kerül bele.' })}
+        <p class="small muted">Az ügyfél akkor kapja meg, ha az ügyfél Értesítések fülén be van kapcsolva a Fogyó készlet, illetve a Lejáró készlet értesítés.
+          ${p.client_id ? html`<a href="${BASE}/ugyfelek/${p.client_id}/ertesitesek">Az ügyfél értesítései</a>` : ''}</p>`,
+      onSubmit: async (form) => {
+        const v = ui.formValues(form);
+        await api.patch(`/api/products/${p.id}`, { alert_qty: v.alert_qty ?? null, expiry_alert_days: v.expiry_alert_days ?? null });
+        ui.toast('Készletjelzések mentve.', 'ok');
+        FL.reload();
       },
     });
   }
@@ -400,7 +419,8 @@
             { label: 'Kispolc', value: p.pickfaces.length ? html`<span class="mono">${p.pickfaces.map((l) => l.code).join(', ')}</span>` : '' },
             { label: 'Kispolc minimum', value: p.pickface_min == null ? '' : `${fmt.int(p.pickface_min)} db` },
             { label: 'Feltöltési mennyiség', value: p.pickface_refill == null ? 'nincs automatikus utántöltés' : `${fmt.int(p.pickface_refill)} db` },
-            { label: 'Fogyó készlet értesítés', value: p.alert_qty == null ? 'az ügyfél alap küszöbe' : `${fmt.int(p.alert_qty)} db alatt` },
+            { label: 'Fogyó készlet jelzés', value: html`${p.alert_qty == null ? html`<span class="muted">nincs beállítva</span>` : `${fmt.int(p.alert_qty)} db szabad készlet alatt`}${gear('Fogyó készlet jelzés beállítása')}` },
+            { label: 'Lejárati jelzés', value: html`${p.expiry_alert_days == null ? html`<span class="muted">nincs beállítva</span>` : `${fmt.int(p.expiry_alert_days)} nappal a lejárat előtt`}${gear('Lejárati jelzés beállítása')}` },
             { label: 'Készlet', value: `${fmt.int(total)} db` },
             { label: 'Foglalt', value: `${fmt.int(reserved)} db` },
           ])}
@@ -436,6 +456,7 @@
     });
     ui.bind(root, {
       edit: () => productDialog(p.id),
+      alerts: () => alertsDialog(p),
       photo: () => file.click(),
       'del-code': async (el) => {
         if (!(await ui.confirm({ title: 'Kód törlése', text: 'Törlöd ezt a kódot a cikkről?', confirmLabel: 'Törlés', tone: 'danger' }))) return;

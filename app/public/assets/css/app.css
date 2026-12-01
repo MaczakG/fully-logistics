@@ -198,6 +198,9 @@ img, svg { max-width: 100%; }
 .btn--lg { min-height: 2.5rem; padding: 0 1rem; font-size: 0.875rem; }
 .btn--icon { min-width: 2rem; padding: 0; }
 .btn--sm.btn--icon { min-width: 1.625rem; }
+/* a small gear beside a value, e.g. the article's stock alerts */
+.btn--xs { min-height: 1.375rem; min-width: 1.375rem; margin: -0.25rem 0 -0.25rem 0.25rem; color: var(--text-2); vertical-align: middle; }
+.btn--xs:hover { color: var(--text); }
 .btn[disabled], .btn[aria-disabled="true"] { opacity: 0.45; cursor: default; pointer-events: none; }
 .btn[aria-busy="true"] { cursor: progress; opacity: 0.7; }
 .link-btn { padding: 0; font: inherit; color: var(--accent); background: none; border: 0; cursor: pointer; }
@@ -260,12 +263,12 @@ img, svg { max-width: 100%; }
 .nt-table { table-layout: fixed; }
 .nt-table th:nth-child(1) { width: 2.5rem; }
 .nt-table th:nth-child(3) { width: 10.5rem; }
-.nt-table th:nth-child(4), .nt-table th:nth-child(5), .nt-table th:nth-child(6) { width: 6.75rem; }
-.nt-table th:nth-child(7) { width: 7.5rem; }
+.nt-table th:nth-child(4), .nt-table th:nth-child(5) { width: 6.75rem; }
+.nt-table th:nth-child(6) { width: 7.5rem; }
 .recip-list { display: grid; gap: 0.5rem; }
 .recip-row { display: flex; gap: 0.25rem; align-items: center; }
 .recip-row .input { flex: 1; }
-.nt-table th:nth-child(8) { width: 8.75rem; }
+.nt-table th:nth-child(7) { width: 8.75rem; }
 .nt-table td.nt-field { padding-block: 0.25rem; }
 .nt-table .select, .nt-table .input { width: 100%; min-height: 1.75rem; }
 .table td.w-price .input { width: 100%; min-height: 1.75rem; }

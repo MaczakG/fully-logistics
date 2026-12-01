@@ -72,6 +72,7 @@ const PRODUCT = {
   pickface_min: { type: 'int', min: 0, max: 1000000, nullable: true },
   pickface_refill: { type: 'int', min: 1, max: 1000000, nullable: true },
   alert_qty: { type: 'int', min: 1, max: 1000000, nullable: true },
+  expiry_alert_days: { type: 'int', min: 1, max: 3650, nullable: true },
   active: { type: 'bool', default: true },
 };
 const PRODUCT_SELECT = `SELECT p.*, c.code AS client_code, c.name AS client_name,

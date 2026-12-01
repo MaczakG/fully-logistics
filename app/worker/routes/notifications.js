@@ -3,7 +3,7 @@
 // downloaded or sent right away.
 //
 //   GET  /api/clients/:id/notifications                 every notification with its setting
-//   PUT  /api/clients/:id/notifications                 { items: [{ kind, enabled, frequency, format, hour, threshold, recipients }] }
+//   PUT  /api/clients/:id/notifications                 { items: [{ kind, enabled, frequency, format, hour, recipients }] }
 //   GET  /api/clients/:id/notifications/:kind/sample    the report as it would go out now (download)
 //   POST /api/clients/:id/notifications/:kind/send      into the e-mail queue now
 
@@ -33,18 +33,12 @@ function checked(item) {
   const n = notificationOf(item.kind);
   if (!n) throw badRequest(`Ismeretlen értesítés: ${item.kind}.`);
   const errors = {};
-  const out = { kind: n.kind, enabled: !!item.enabled, frequency: 'immediate', format: '', hour: null, threshold: null, recipients: '' };
+  const out = { kind: n.kind, enabled: !!item.enabled, frequency: 'immediate', format: '', hour: null, recipients: '' };
   if (!n.event) {
     out.frequency = n.frequencies.includes(item.frequency) ? item.frequency : (errors.frequency = 'Válassz gyakoriságot.', n.defaults.frequency);
     out.format = n.formats.includes(item.format) ? item.format : (errors.format = 'Válassz formátumot.', n.defaults.format);
     const hour = Number(item.hour);
     out.hour = Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : (errors.hour = 'Óra 0 és 23 között.', n.defaults.hour);
-  }
-  if (n.threshold) {
-    const empty = item.threshold == null || item.threshold === '';
-    const t = Number(item.threshold);
-    if (empty && n.threshold.optional) out.threshold = null;
-    else out.threshold = Number.isInteger(t) && t >= 1 && t <= 100000 ? t : (errors.threshold = 'Pozitív egész szám.', n.threshold.default);
   }
   const list = String(item.recipients || '').split(/[\s,;]+/).filter(Boolean);
   if (list.some((a) => !EMAIL.test(a))) errors.recipients = 'Érvénytelen e-mail cím.';
@@ -70,11 +64,12 @@ export function register(r) {
       return out;
     });
     if (Object.keys(fields).length) throw badRequest('Ellenőrizd a megjelölt beállításokat.', fields);
+    // the thresholds are the article's (alert_qty, expiry_alert_days): the old column stays empty
     await batch(db, rows.map((x) => stmt(db, `INSERT INTO client_notifications (client_id, kind, enabled, frequency, format, hour, threshold, recipients, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)
       ON CONFLICT (client_id, kind) DO UPDATE SET enabled = excluded.enabled, frequency = excluded.frequency, format = excluded.format,
-        hour = excluded.hour, threshold = excluded.threshold, recipients = excluded.recipients, updated_at = excluded.updated_at`,
-    c.id, x.kind, x.enabled ? 1 : 0, x.frequency, x.format, x.hour, x.threshold, x.recipients, nowIso())));
+        hour = excluded.hour, threshold = NULL, recipients = excluded.recipients, updated_at = excluded.updated_at`,
+    c.id, x.kind, x.enabled ? 1 : 0, x.frequency, x.format, x.hour, x.recipients, nowIso())));
     await audit(ctx, { module: 'clients', action: 'notifications', entity: 'client', entityId: c.id, summary: `Értesítések beállítva: ${c.name}`,
       details: rows.filter((x) => x.enabled).map((x) => x.kind) });
     return { client_email: c.email || '', items: await notificationSettings(db, c.id) };

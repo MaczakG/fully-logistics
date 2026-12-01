@@ -108,13 +108,14 @@ export async function shippedList(db, client, { format = 'xlsx', day = budapestD
 }
 
 /* ------------------------------------------------------------ low stock, expiring stock */
-export async function lowStock(db, client, { format = 'xlsx', threshold = null, day = budapestDate() } = {}) {
+// Fogyó készlet: the articles whose free stock is below the threshold set on the article's page.
+export async function lowStock(db, client, { format = 'xlsx', day = budapestDate() } = {}) {
   const rows = (await all(db, `SELECT p.sku, p.name, p.alert_qty,
       (SELECT COALESCE(SUM(s.qty), 0) FROM stock s WHERE s.product_id = p.id AND s.status = 'available') AS available,
       (SELECT COALESCE(SUM(r.qty), 0) FROM reservations r JOIN stock s ON s.id = r.stock_id WHERE s.product_id = p.id) AS reserved,
       (SELECT COALESCE(SUM(s.qty), 0) FROM stock s WHERE s.product_id = p.id AND s.status = 'putaway') AS incoming
     FROM products p WHERE p.client_id = ? AND p.active = 1 ORDER BY p.sku`, client.id))
-    .map((p) => ({ ...p, free: Math.max(0, p.available - p.reserved), limit: p.alert_qty ?? threshold }))
+    .map((p) => ({ ...p, free: Math.max(0, p.available - p.reserved), limit: p.alert_qty }))
     .filter((p) => p.limit != null && p.free < p.limit);
   const file = table(format, `fogyo-keszlet-${slug(client.code)}-${day}`, [{ name: 'Fogyó készlet', rows, columns: [
     { label: 'Cikkszám', width: 14, value: (p) => p.sku },
@@ -127,11 +128,12 @@ export async function lowStock(db, client, { format = 'xlsx', threshold = null, 
   return { ...file, empty: !rows.length, subject: `Fogyó készlet: ${client.name}, ${rows.length} cikk`, text: `${rows.length} cikk szabad készlete a küszöb alá esett. A listát a melléklet tartalmazza.` };
 }
 
-export async function expiringStock(db, client, { format = 'xlsx', threshold = 60, day = budapestDate() } = {}) {
-  const until = addDays(day, threshold);
-  const rows = await all(db, `SELECT s.qty, s.lot, s.expiry, s.status, l.code AS location, p.sku, p.name
+// Lejáró készlet: the batches whose expiry is nearer than the days set on the article's page.
+export async function expiringStock(db, client, { format = 'xlsx', day = budapestDate() } = {}) {
+  const rows = (await all(db, `SELECT s.qty, s.lot, s.expiry, s.status, l.code AS location, p.sku, p.name, p.expiry_alert_days
     FROM stock s JOIN products p ON p.id = s.product_id JOIN locations l ON l.id = s.location_id
-    WHERE s.client_id = ? AND s.qty > 0 AND s.expiry <> '' AND s.expiry <= ? ORDER BY s.expiry, p.sku`, client.id, until);
+    WHERE s.client_id = ? AND s.qty > 0 AND s.expiry <> '' AND p.expiry_alert_days IS NOT NULL ORDER BY s.expiry, p.sku`, client.id))
+    .filter((s) => s.expiry <= addDays(day, s.expiry_alert_days));
   const file = table(format, `lejaro-keszlet-${slug(client.code)}-${day}`, [{ name: 'Lejáró készlet', rows, columns: [
     { label: 'Lejárat', value: (s) => s.expiry },
     { label: 'Hátra (nap)', value: (s) => Math.round((Date.parse(s.expiry) - Date.parse(day)) / 86400000) },
@@ -140,9 +142,10 @@ export async function expiringStock(db, client, { format = 'xlsx', threshold = 6
     { label: 'LOT', value: (s) => s.lot },
     { label: 'Hely', value: (s) => s.location },
     { label: 'Mennyiség (db)', width: 15, value: (s) => s.qty },
+    { label: 'Figyelés (nap)', width: 15, value: (s) => s.expiry_alert_days },
     { label: 'Állapot', width: 22, value: (s) => (STATUSES.stock[s.status] || {}).label || s.status },
   ] }]);
-  return { ...file, empty: !rows.length, subject: `Lejáró készlet: ${client.name}, ${rows.length} tétel`, text: `${rows.length} készlettétel jár le ${threshold} napon belül (${huDate(until)}-ig). A listát a melléklet tartalmazza.` };
+  return { ...file, empty: !rows.length, subject: `Lejáró készlet: ${client.name}, ${rows.length} tétel`, text: `${rows.length} készlettétel lejárata közeleg (a cikkeknél beállított napszámon belül). A listát a melléklet tartalmazza.` };
 }
 
 /* ------------------------------------------------------------ PDF pieces */
@@ -336,7 +339,7 @@ export async function monthlySummary(db, client, { period } = {}) {
 
 // The report of a notification kind for a client. -> the builder's result
 export async function buildReport(db, client, setting, { day = budapestDate() } = {}) {
-  const opts = { format: setting.format, threshold: setting.threshold, day };
+  const opts = { format: setting.format, day };
   switch (setting.kind) {
     case 'stock_list': return stockList(db, client, opts);
     case 'daily_report': return dailyReport(db, client, opts);

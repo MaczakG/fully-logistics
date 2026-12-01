@@ -18,7 +18,6 @@ export const defaultsOf = (n) => ({
   frequency: n.event ? 'immediate' : n.defaults.frequency,
   format: n.event ? '' : n.defaults.format,
   hour: n.event ? null : n.defaults.hour,
-  threshold: n.threshold ? n.threshold.default : null,
   recipients: '',
   last_sent_on: null,
 });
@@ -28,7 +27,7 @@ export async function notificationSettings(db, clientId) {
   const saved = Object.fromEntries((await all(db, 'SELECT * FROM client_notifications WHERE client_id = ?', clientId)).map((r) => [r.kind, r]));
   return NOTIFICATIONS.map((n) => {
     const s = saved[n.kind];
-    return s ? { ...defaultsOf(n), ...s, enabled: !!s.enabled, client_id: undefined, updated_at: undefined } : defaultsOf(n);
+    return s ? { ...defaultsOf(n), ...s, enabled: !!s.enabled, client_id: undefined, threshold: undefined, updated_at: undefined } : defaultsOf(n);
   });
 }
 
@@ -56,8 +55,8 @@ export async function sendReport(ctx, client, setting, { day = budapestDate(), f
 }
 
 // Fogyó készlet, at once: after a reservation (MR4) or an arrival (BT9) the articles are checked;
-// the first time an article's free stock is below its threshold (its own, else the client's
-// default), the client gets a notice if it asked for it at once. alert_low remembers the notice
+// the first time an article's free stock is below the threshold set on its page, the client gets a
+// notice if it asked for it at once. alert_low remembers the notice
 // until the free stock is back at the threshold.
 export async function lowStockAlert(ctx, productIds) {
   const db = ctx.env.DB;
@@ -72,7 +71,7 @@ export async function lowStockAlert(ctx, productIds) {
   for (const p of products) {
     if (!settings.has(p.client_id)) settings.set(p.client_id, await notificationSetting(db, p.client_id, 'low_stock'));
     const s = settings.get(p.client_id);
-    const limit = p.alert_qty ?? s.threshold;
+    const limit = p.alert_qty;
     if (limit == null) continue;
     const low = Math.max(0, p.free) < limit;
     if (!low) {
