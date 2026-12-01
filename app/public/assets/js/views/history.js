@@ -96,6 +96,7 @@
           { label: 'Határidő', value: when(d.deadline_at) },
           { label: 'Létrehozva', value: when(d.created_at) },
         ])}</section>
+        ${d.unit_type === 'piece' ? '' : FL.putawayUnits(d, s.units)}
         ${panel('Mozgások', ui.table({ caption: 'Mozgások', rows: s.movements, columns: moveCols, empty: 'Még nincs betárolva.' }))}`);
     } else if (type === 'K') {
       const itemStatus = { open: 'Nyitott', done: 'Kész', short: 'Hiány' };

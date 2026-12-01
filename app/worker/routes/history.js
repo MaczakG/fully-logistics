@@ -9,6 +9,7 @@
 import { all, first } from '../lib/db.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { LEADS, clientScope } from '../lib/perm.js';
+import { unitsOfItem } from './putaway.js';
 
 export const DOC_TYPES = { AT: 'Átvétel', BT: 'Betárolás', R: 'Rendelés', K: 'Kiszedés', FA: 'Futárátadás', VR: 'Visszáru', ATT: 'Áttárolás' };
 
@@ -62,7 +63,11 @@ async function sheet(db, type, id) {
       LEFT JOIN return_lines xl ON pi.source_type = 'return' AND xl.id = pi.source_id LEFT JOIN returns rt ON rt.id = xl.return_id
       WHERE pi.id = ?`, id);
     if (!doc) return null;
-    return { doc, movements: await all(db, `${MOVES_SQL} WHERE m.ref_type = 'putaway_item' AND m.ref_id = ? ORDER BY m.id`, id) };
+    return {
+      doc,
+      units: doc.unit_type === 'piece' ? [] : await unitsOfItem(db, id),
+      movements: await all(db, `${MOVES_SQL} WHERE m.ref_type = 'putaway_item' AND m.ref_id = ? ORDER BY m.id`, id),
+    };
   }
   if (type === 'K') {
     const doc = await first(db, 'SELECT t.*, u.name AS user_name FROM pick_tasks t LEFT JOIN users u ON u.id = t.user_id WHERE t.id = ?', id);

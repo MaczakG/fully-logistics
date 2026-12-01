@@ -101,6 +101,9 @@ test('boxes: a mixed unit, a shelf first, then the shelf where the article alrea
   assert.deepEqual(ok(await op.get('/api/putaway?q=nincs-ilyen')).units, [], 'and leaves it out otherwise');
   assert.deepEqual([list.units[0].client_code, list.units[0].contents[0].source_number.slice(0, 3)], ['KUTYA', 'AT-']);
   assert.ok(!list.items.some((i) => i.id === b.id), 'B2 has no unit left to label');
+  // the item's boxes so far, one row each: labelled, waiting for its place
+  const boxes = ok(await op.get(`/api/putaway/${a.id}`)).units;
+  assert.deepEqual(boxes.map((u) => [u.code, u.waiting_qty, u.stored_at, u.location]), [[mixed.code, 20, null, 'BETAROLAS']]);
 
   assert.equal(ok(await op.post('/api/units/scan', { code: mixed.code })).suggestion.code, 'B-01-01', 'box: an empty shelf first');
   ok(await op.post(`/api/units/${mixed.id}/store`, { location: 'B-01-01' }));
@@ -111,6 +114,11 @@ test('boxes: a mixed unit, a shelf first, then the shelf where the article alrea
   assert.equal(ok(await op.post('/api/units/scan', { code: second.code })).suggestion.code, 'B-01-01', 'where the article already is');
   ok(await op.post(`/api/units/${second.id}/store`, { location: 'B-01-01' }));
   assert.equal((await srv.query('SELECT status FROM putaway_items WHERE id = ?', a.id))[0].status, 'stored');
+  // the BT sheet: every box with its pieces, where it went, when
+  const sheet = ok(await admin.get(`/api/history/bt/${a.id}`));
+  assert.deepEqual(sheet.units.map((u) => [u.code, u.stored_qty, u.stored_to, u.waiting_qty]), [[mixed.code, 20, 'B-01-01', 0], [second.code, 20, 'B-01-01', 0]]);
+  assert.ok(sheet.units.every((u) => u.stored_at && u.stored_by));
+  assert.deepEqual(ok(await admin.get(`/api/history/bt/${b.id}`)).units.map((u) => [u.code, u.stored_qty]), [[mixed.code, 10]], 'a mixed box: the pieces of this item');
 });
 
 test('BT5-BT8: pieces with EAN to the pick face where the article is, in parts', async () => {

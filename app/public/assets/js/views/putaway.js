@@ -25,6 +25,29 @@
   const contentsText = (u) => u.contents.map((c) => `${c.sku} ${fmt.int(c.qty)} db`).join(', ');
   const unitLabels = (u) => [{ code: u.code, title: u.client_name, lines: u.contents.map((c) => `${c.sku} ${c.name}: ${fmt.int(c.qty)} db${c.lot ? `, LOT ${c.lot}` : ''}`) }];
 
+  // Every pallet or box of an item as a row, labelled or not: #, label, pieces, state, location,
+  // stored when and by whom. Shown on the BT sheet (Rendeléstörténet) and under the BT2 form.
+  FL.putawayUnits = (it, units, { compact = false } = {}) => {
+    const rows = units.map((u, i) => ({ ...u, n: i + 1, qty: u.stored_qty ?? u.waiting_qty, state: u.stored_at ? 'stored' : 'labelled' }));
+    for (let n = rows.length + 1; n <= it.qty; n++) rows.push({ n, state: 'pending' });
+    const STATE = { pending: ['Címkére vár', 'neutral'], labelled: ['Felcímkézve, helyére vár', 'info'], stored: ['Betárolva', 'ok'] };
+    const stored = rows.filter((r) => r.state === 'stored').length;
+    const name = it.unit_type === 'pallet' ? 'Raklapok' : 'Dobozok';
+    const columns = [
+      { key: 'n', label: '#', align: 'num' },
+      { key: 'code', label: 'Egységcímke', render: (r) => (r.code ? html`<span class="mono">${r.code}</span>` : '') },
+      { key: 'qty', label: 'Darab', align: 'num', render: (r) => (r.qty == null ? '' : fmt.int(r.qty)) },
+      { key: 'state', label: 'Állapot', render: (r) => html`<span class="chip" data-tone="${STATE[r.state][1]}">${STATE[r.state][0]}</span>` },
+      { key: 'location', label: 'Hely', render: (r) => (r.state === 'pending' ? '' : html`<span class="mono">${r.state === 'stored' ? r.location || r.stored_to : r.location}</span>`) },
+      ...(compact ? [] : [
+        { key: 'stored_at', label: 'Betárolva', render: (r) => (r.stored_at ? fmt.dateTime(r.stored_at) : '') },
+        { key: 'user', label: 'Felhasználó', render: (r) => r.stored_by || r.created_by_name || '' },
+      ]),
+    ];
+    return html`<section class="panel"><h2>${name} <span class="muted small">${fmt.int(stored)} / ${fmt.int(it.qty)} betárolva</span></h2>
+      ${ui.table({ caption: name, rows, columns, cls: 'unit-table' })}</section>`;
+  };
+
   // A location scan with a confirmation when it is not the suggested place (BT4, BT8).
   async function storeWithConfirm(send) {
     try {
@@ -127,7 +150,8 @@
             <button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="drop" data-i="${i}" aria-label="Kivétel">${FL.icon('x')}</button></div>
             ${ui.field({ name: `qty_${i}`, label: 'Darab ebben az egységben', type: 'number', int: true, min: 1, required: true, value: x.qty || '', attrs: 'inputmode="numeric"' })}</div>`)}
           ${it.others.length ? html`<button class="btn" type="button" data-action="add">${FL.icon('plus')}Másik cikk ugyanebbe az egységbe</button>` : ''}
-          <div class="hh-actions"><a class="btn" href="${HH}">Vissza</a><button class="btn btn--primary" type="submit">${FL.icon('printer')}Címke nyomtatása</button></div></form>`,
+          <div class="hh-actions"><a class="btn" href="${HH}">Vissza</a><button class="btn btn--primary" type="submit">${FL.icon('printer')}Címke nyomtatása</button></div></form>
+          ${FL.putawayUnits(it, it.units, { compact: true })}`,
       }));
       const form = root.querySelector('[data-unit]');
       form.qty.focus();

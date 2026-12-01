@@ -3,6 +3,7 @@
 //   GET  /api/putaway?client_id=&q=                       the list: items still to label or store, labelled units
 //                                                         on the putaway zone; the deadline (24 h from arrival) first
 //   GET  /api/putaway/:id                                 one item, with the pick face suggestion for pieces (BT6, BT7)
+//                                                         and its units so far (one row per pallet or box)
 //   POST /api/putaway/:id/units  { contents: [{ item_id, qty }] }    BT2: a pallet or box unit, E-000123, with what is
 //                                                         in it (pieces typed in; more articles may share a unit)
 //   POST /api/units/scan         { code }                 BT3: the unit by its label, its contents, the suggested location
@@ -72,6 +73,20 @@ async function unitDetail(db, unitId) {
   return { ...u, contents, deadline_at: contents.map((c) => c.deadline_at).filter(Boolean).sort()[0] || null };
 }
 
+// The pallets or boxes of an item labelled so far, in order: the label, the pieces of the item in
+// it, where it is, and when and by whom it was stored (its putaway movement).
+export async function unitsOfItem(db, itemId) {
+  return all(db, `SELECT u.id, u.code, u.type, u.created_at, l.code AS location, l.kind AS location_kind, cb.name AS created_by_name,
+      (SELECT COALESCE(SUM(s.qty), 0) FROM stock s WHERE s.unit_id = u.id AND s.putaway_item_id = ? AND s.status = 'putaway') AS waiting_qty,
+      m.qty AS stored_qty, m.at AS stored_at, mu.name AS stored_by, ml.code AS stored_to
+    FROM units u LEFT JOIN locations l ON l.id = u.location_id LEFT JOIN users cb ON cb.id = u.created_by
+    LEFT JOIN movements m ON m.id = (SELECT MIN(x.id) FROM movements x WHERE x.unit_id = u.id AND x.reason = 'putaway' AND x.ref_type = 'putaway_item' AND x.ref_id = ?)
+    LEFT JOIN users mu ON mu.id = m.user_id LEFT JOIN locations ml ON ml.id = m.to_location_id
+    WHERE u.id IN (SELECT unit_id FROM stock WHERE putaway_item_id = ? AND unit_id IS NOT NULL
+      UNION SELECT unit_id FROM movements WHERE ref_type = 'putaway_item' AND ref_id = ? AND unit_id IS NOT NULL)
+    ORDER BY u.id`, itemId, itemId, itemId, itemId);
+}
+
 export function register(r) {
   r.get('/api/putaway', async (ctx) => {
     const db = ctx.env.DB;
@@ -104,7 +119,8 @@ export function register(r) {
     // other waiting items of the same client and unit type, for a mixed unit (BT2)
     const others = it.unit_type === 'piece' ? [] : await all(ctx.env.DB, `${ITEM_SQL} WHERE pi.status = 'waiting' AND pi.done_qty < pi.qty AND pi.client_id = ?
       AND pi.unit_type = ? AND pi.id <> ? ORDER BY pi.deadline_at LIMIT 100`, it.client_id, it.unit_type, it.id);
-    return { ...it, suggestion, others: others.map((o) => ({ ...o, has_barcode: !!o.has_barcode, remaining: o.qty - o.done_qty })) };
+    return { ...it, suggestion, others: others.map((o) => ({ ...o, has_barcode: !!o.has_barcode, remaining: o.qty - o.done_qty })),
+      units: it.unit_type === 'piece' ? [] : await unitsOfItem(ctx.env.DB, it.id) };
   }, { roles: STAFF });
 
   /* ---------------- BT2: a unit and its label */
