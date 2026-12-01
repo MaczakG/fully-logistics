@@ -253,7 +253,7 @@ async function deploy() {
   const current = tryAws('lambda', 'get-function-configuration', { 'function-name': NAME });
   const old = (current && current.Environment && current.Environment.Variables) || {};
   const env = {
-    DB_PATH: '/mnt/data/app.sqlite', SQLITE_JOURNAL_MODE: 'DELETE', S3_BUCKET: conf.bucket, S3_REGION: REGION,
+    DB_PATH: '/mnt/data/wms.sqlite', SQLITE_JOURNAL_MODE: 'DELETE', S3_BUCKET: conf.bucket, S3_REGION: REGION,
     EGRESS_FUNCTION: `${NAME}-egress`, NODE_OPTIONS: '--disable-warning=ExperimentalWarning',
     // made once, then kept: a new ENCRYPTION_KEY would make the stored courier and webshop passwords unreadable
     ENCRYPTION_KEY: old.ENCRYPTION_KEY || randomBytes(32).toString('base64'),

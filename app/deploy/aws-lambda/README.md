@@ -9,12 +9,11 @@ díjas változat a [../aws/README.md](../aws/README.md) (Lightsail).
 | AWS Lambda (`fully-wms`) | az alkalmazás, egy függvénycímen (function URL), HTTPS-sel | kérésenként; havi 1 millió kérés és 400 000 GB-másodperc ingyenes |
 | EFS (`fully-wms`) | az adatbázis (SQLite fájl) hálózati lemezen | a tárolt méret után, kb. 0,36 USD / GB / hó; kis adatbázisnál pár cent |
 | S3 (`fully-wms-…`) | a feltöltött fájlok és az óránkénti adatbázis-mentések | pár cent |
-| `fully-wms-egress` | kimenő hívások (futárok, számlázó, webshopok, címkeresés) | kérésenként, a fenti ingyenes kereten belül |
+| `fully-wms-egress` | kimenő hívások (futárok, webshopok) | kérésenként, a fenti ingyenes kereten belül |
 | VPC, IPv6 kijárat, S3 végpont, időzítések | hálózat és ütemezés | ingyenes |
 
 Használat nélkül a havi költség jellemzően 1 USD alatt marad. Az ütemezett feladatok (webshop-
-rendelések letöltése tízpercenként, óránként tárolási pillanatkép, kézbesítések és mentés) az
-ingyenes kereten belül futnak.
+rendelések letöltése tízpercenként, óránként mentés) az ingyenes kereten belül futnak.
 
 **Mire számíts:**
 - Hosszabb szünet után az első kérés 3-6 másodperc (a Lambda „felébred”), utána gyors.
@@ -27,11 +26,13 @@ ingyenes kereten belül futnak.
 
 - **Hálózat:** saját VPC (`fully-wms`), két alhálózattal. Az internetet IPv6-on éri el egy ingyenes
   kimenő átjárón; IPv4-es NAT nincs, mert az óradíjas. Az S3-at ingyenes végponton át éri el.
-- **Kimenő hívások:** a csak IPv4-en elérhető szolgáltatásokat (pl. Foxpost, GLS, Számlázz.hu) a
+- **Kimenő hívások:** a csak IPv4-en elérhető szolgáltatásokat (pl. Foxpost, GLS) a
   `fully-wms-egress` függvény hívja meg helyette. Az a VPC-n kívül fut, és csak az alkalmazás
   hívhatja.
-- **Adatbázis:** `/mnt/data/app.sqlite` az EFS-en, `SQLITE_JOURNAL_MODE=DELETE` (hálózati lemezen
-  nincs WAL). Az adatbázis-frissítések (migrációk) az első kéréskor maguktól lefutnak.
+- **Adatbázis:** `/mnt/data/wms.sqlite` az EFS-en, `SQLITE_JOURNAL_MODE=DELETE` (hálózati lemezen
+  nincs WAL). Az adatbázis-frissítések (migrációk) az első kéréskor maguktól lefutnak. A folyamat-
+  specifikáció szerinti újraépítés (2026. december) új adatbázissal indult; a korábbi verzió
+  adatbázisa érintetlenül megmaradt: `/mnt/data/app.sqlite`.
 - **Mentés:** óránként az S3-ba (`backups/db/`): az utolsó 48 óra minden mentése, utána 60 napig
   napi egy.
 - **Titkok:** az `ENCRYPTION_KEY` és a `SETUP_TOKEN` csak a függvény beállításai között van
@@ -52,6 +53,19 @@ beállításokat frissíti. Az első futás végén kiírja a címet és a **tel
 belépéskor ezzel hozod létre az első adminisztrátort.
 
 A `config.json` a nem titkos azonosítókat őrzi (tárhely, hálózat, cím); ezt commitold.
+
+## Mintaadatok
+
+Új, üres példányra (az első adminisztrátor létrehozása előtt) mintaadatok tölthetők: három ügyfél
+cikkekkel, helyek, csomagolóanyagok, felhasználók, és a folyamatok egy-egy lefutása (átvétel,
+betárolás, rendelések, kiszedés, csomagolás, átadás, visszáru), néhány lépés szándékosan nyitva
+hagyva, hogy legyen mit kipróbálni a kézi eszközön.
+
+```bash
+SETUP_TOKEN=… node tools/sample-data.mjs https://….lambda-url.eu-central-1.on.aws
+```
+
+A végén kiírja a felhasználókat és a jelszavukat.
 
 ## Feladatok
 
