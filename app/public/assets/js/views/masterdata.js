@@ -323,15 +323,13 @@
         ${ui.field({ name: 'storage_mode', label: 'Tárolási mód', type: 'select', value: p ? p.storage_mode : 'piece', options: Object.entries(meta.storageModes) })}
         ${ui.field({ name: 'weight_g', label: 'Súly (g/db)', type: 'number', int: true, min: 1, optional: true, value: p ? p.weight_g : '', hint: 'Ha üres, betárolás előtt le kell mérni.' })}
         ${ui.field({ name: 'pallet_qty', label: 'Teli raklap (db/raklap)', type: 'number', int: true, min: 1, optional: true, value: p ? p.pallet_qty : '' })}
-        ${ui.field({ name: 'pickface_min', label: 'Kispolc minimum (db)', type: 'number', int: true, min: 0, optional: true, value: p ? p.pickface_min : '' })}
-        ${ui.field({ name: 'pickface_refill', label: 'Kispolc feltöltési mennyiség (db)', type: 'number', int: true, min: 1, optional: true, value: p ? p.pickface_refill : '', hint: 'Ha nincs megadva, nincs automatikus utántöltés.' })}
         ${p ? '' : ui.field({ name: 'barcode', label: 'Vonalkód (EAN)', optional: true, hint: 'Üresen: EAN nélküli cikk, saját kispolcra kerül.' })}
         ${p ? '' : ui.field({ name: 'barcode_type', label: 'Kódtípus', type: 'select', value: 'EAN-13', options: meta.barcodeTypes.map((t) => [t, t]) })}
         ${ui.field({ name: 'active', label: 'Aktív', type: 'checkbox', value: p ? p.active : true, span: 'all' })}
       </div>`,
       onSubmit: async (form) => {
         const v = ui.formValues(form);
-        for (const k of ['weight_g', 'pallet_qty', 'pickface_min', 'pickface_refill']) if (v[k] === undefined) v[k] = null;
+        for (const k of ['weight_g', 'pallet_qty']) if (v[k] === undefined) v[k] = null;
         if (p) { await api.patch(`/api/products/${p.id}`, v); FL.reload(); }
         else {
           v.client_id = Number(v.client_id);
@@ -424,8 +422,6 @@
             { label: 'Vonalkód', value: p.barcodes.length ? html`<span class="mono">${p.barcodes.map((b) => b.code).join(', ')}</span>` : 'nincs, saját kispolcra kerül' },
             { label: 'Teli raklap', value: p.pallet_qty ? `${fmt.int(p.pallet_qty)} db` : '' },
             { label: 'Kispolc', value: p.pickfaces.length ? html`<span class="mono">${p.pickfaces.map((l) => l.code).join(', ')}</span>` : '' },
-            { label: 'Kispolc minimum', value: p.pickface_min == null ? '' : `${fmt.int(p.pickface_min)} db` },
-            { label: 'Feltöltési mennyiség', value: p.pickface_refill == null ? 'nincs automatikus utántöltés' : `${fmt.int(p.pickface_refill)} db` },
             { label: 'Fogyó készlet jelzés', value: html`${p.alert_qty == null ? html`<span class="muted">nincs beállítva</span>` : `${fmt.int(p.alert_qty)} db szabad készlet alatt`}${gear('Fogyó készlet jelzés beállítása')}` },
             { label: 'Lejárati jelzés', value: html`${p.expiry_alert_days == null ? html`<span class="muted">nincs beállítva</span>` : `${fmt.int(p.expiry_alert_days)} nappal a lejárat előtt`}${gear('Lejárati jelzés beállítása')}` },
             { label: 'Készlet', value: `${fmt.int(total)} db` },
@@ -487,8 +483,6 @@
       { key: 'storage_mode', label: 'Tárolási mód', render: (p) => modes[p.storage_mode] },
       { key: 'weight_g', label: 'Súly', align: 'r', cls: 'num', render: (p) => (p.weight_g == null ? html`<span class="chip" data-tone="warn">nincs</span>` : gram(p.weight_g)) },
       { key: 'pallet_qty', label: 'Teli raklap', align: 'r', cls: 'num', render: (p) => (p.pallet_qty ? fmt.int(p.pallet_qty) : '') },
-      { key: 'pickface_min', label: 'Kispolc min.', align: 'r', cls: 'num', render: (p) => (p.pickface_min == null ? '' : fmt.int(p.pickface_min)) },
-      { key: 'pickface_refill', label: 'Feltöltés', align: 'r', cls: 'num', render: (p) => (p.pickface_refill == null ? '' : fmt.int(p.pickface_refill)) },
       { key: 'on_hand', label: 'Készlet', align: 'r', cls: 'num', render: (p) => fmt.int(p.on_hand) },
       { key: 'active', label: 'Állapot', render: (p) => (p.active ? 'Aktív' : 'Inaktív') },
     ];

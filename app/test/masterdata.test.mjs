@@ -39,7 +39,6 @@ test('articles: codes per client, check digit, find by code or name', async () =
   assert.deepEqual(ok(await op.get('/api/products/find?client_id=101&code=5990000010015')).items.map((x) => x.sku), ['KB-1001']);
   assert.deepEqual(ok(await op.get('/api/products/find?client_id=102&q=edényfogó')).items.map((x) => x.sku), ['KG-2003'], 'an article without a code, by name');
   assert.equal((await admin.post('/api/products', { client_id: 102, sku: 'KG-3001', name: 'x' })).status, 409);
-  assert.equal((await admin.post('/api/products', { client_id: 102, sku: 'KG-3002', name: 'x', pickface_min: 10, pickface_refill: 5 })).status, 400);
 });
 
 test('weight: measured once by the operator closes the "Súly hiányzik" to-do', async () => {

@@ -1,18 +1,11 @@
-// Moving stock between locations (ÁTT replenishment, SZ free transfer) and the replenishment check.
+// Moving stock between locations (SZ free transfer, and the ÁTT tasks still open from before).
 //
 // Stock under picking (reserved by an order already in a picking round) does not move (SZ3). Other
 // reservations follow the stock to its new location (SZ, ÁTT: "a foglalás átkerül az új helyre"),
-// so picking uses the new place.
-//
-// ÁTT1-ÁTT2: after every stock movement off a pick face (picking, transfer, correction) the article's
-// pick face stock is checked against its minimum (Cikk: kispolc minimum, feltöltési mennyiség); below
-// it a transfer task is made: from a pallet place or shelf (FEFO / FIFO) to the article's pick face,
-// the refill quantity but at most what is on the source. One open task per article. A reservation
-// that had to go to a pallet place because the pick face was short makes the task urgent.
+// so picking uses the new place. The pick face is not replenished: no transfer task is made.
 
-import { all, first, nextNumber, run } from './db.js';
+import { all, first, run } from './db.js';
 import { movementStmt } from './wms.js';
-import { suggestForPieces } from './slotting.js';
 import { nowIso } from './time.js';
 
 // What of a stock row is held by orders already being picked.
@@ -79,10 +72,7 @@ export async function moveRows(ctx, rows, qty, target, m) {
   return qty - left;
 }
 
-/* ------------------------------------------------------------ ÁTT1-ÁTT2 */
-const PICKFACE_QTY = `SELECT COALESCE(SUM(s.qty), 0) AS n FROM stock s JOIN locations l ON l.id = s.location_id
-  WHERE s.product_id = ? AND s.status = 'available' AND l.kind = 'pickface'`;
-
+/* ------------------------------------------------------------ ÁTT6 */
 // The source of a replenishment: a pallet place or shelf with the article, FEFO / FIFO, not one
 // found short and under review.
 export async function replenishSource(db, productId, exceptLocationId = null) {
@@ -96,30 +86,4 @@ export async function replenishSource(db, productId, exceptLocationId = null) {
     if (r.movable > 0) return r;
   }
   return null;
-}
-
-// Makes the transfer task when the pick face is below its minimum (or marks the open one urgent).
-export async function checkReplenish(ctx, productIds, { urgent = false, orderId = null } = {}) {
-  const db = ctx.env.DB;
-  const made = [];
-  for (const id of [...new Set(productIds.filter(Boolean))]) {
-    const p = await first(db, `SELECT p.id, p.sku, p.pickface_min, p.pickface_refill, EXISTS (SELECT 1 FROM barcodes b WHERE b.product_id = p.id) AS has_barcode
-      FROM products p WHERE p.id = ?`, id);
-    if (!p || p.pickface_min == null || !p.pickface_refill) continue;
-    const openTask = await first(db, "SELECT id, urgent FROM transfer_tasks WHERE product_id = ? AND status IN ('open', 'in_progress')", id);
-    if (openTask) {
-      if (urgent && !openTask.urgent) await run(db, 'UPDATE transfer_tasks SET urgent = 1, order_id = COALESCE(order_id, ?) WHERE id = ?', orderId, openTask.id);
-      continue;
-    }
-    const onFace = (await first(db, PICKFACE_QTY, id)).n;
-    if (!urgent && onFace >= p.pickface_min) continue;
-    const target = await suggestForPieces(db, { id, has_barcode: !!p.has_barcode });
-    const source = await replenishSource(db, id);
-    if (!target || !source) continue;
-    const number = await nextNumber(db, 'ATT');
-    await run(db, `INSERT INTO transfer_tasks (number, product_id, from_location_id, to_location_id, qty, urgent, order_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      number, id, source.location_id, target.id, Math.min(p.pickface_refill, source.movable), urgent ? 1 : 0, orderId);
-    made.push(number);
-  }
-  return made;
 }

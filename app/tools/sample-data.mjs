@@ -3,7 +3,7 @@
 // orders, a picking round, packing, a handover and a return. Some work is left open on purpose,
 // so that every handheld process has something to try:
 //   Átvétel: an open receipt with a pending item · Betárolás: a pallet to label, an article to weigh
-//   Kiszedés: an order waiting · Csomagolás: picked orders · Áttár: an urgent task
+//   Kiszedés: an order waiting · Csomagolás: picked orders
 //   Visszáru: a decision on the client portal, an unknown parcel for the shift lead.
 //
 //   SETUP_TOKEN=... node tools/sample-data.mjs https://wms.example        (a fresh instance: makes the first admin)
@@ -67,21 +67,21 @@ const CLIENTS = [
   { code: 'KONYHA', name: 'Konyhagép Zrt.', email: 'logisztika@konyhagep.example', tax_number: '23456789-2-41', zip: '6720', city: 'Szeged', address: 'Gép utca 12.' },
   { code: 'DIVAT', name: 'Divat Kuckó Bt.', email: 'info@divatkucko.example', tax_number: '34567890-1-05', zip: '9021', city: 'Győr', address: 'Divat tér 3.' },
 ];
-// [client, sku, name, mode, weight g, full pallet, pick face min, refill, EAN base or null]
+// [client, sku, name, mode, weight g, full pallet, EAN base or null]
 const PRODUCTS = [
-  ['KUTYA', 'KB-1001', 'Prémium kutyatáp 12 kg', 'pallet', 12100, 48, 4, 12, '599000001001'],
-  ['KUTYA', 'KB-1002', 'Macskaalom 10 l', 'box', 6000, 60, 5, 20, '599000001002'],
-  ['KUTYA', 'KB-1003', 'Rágócsont, 3 db', 'piece', null, null, 20, 100, '599000001003'],
-  ['KUTYA', 'KB-1004', 'Kutyapóráz, piros', 'piece', 150, null, 10, 40, '599000001004'],
-  ['KUTYA', 'KB-1005', 'Jutalomfalat 200 g', 'piece', null, null, 30, 120, '599000001005'],
-  ['KONYHA', 'KG-2001', 'Konyhai robotgép KR-500', 'box', 7500, 24, 2, 6, '599000002001'],
-  ['KONYHA', 'KG-2002', 'Botmixer BM-200', 'piece', 1200, null, 5, 30, '599000002002'],
-  ['KONYHA', 'KG-2003', 'Kézzel kötött edényfogó', 'piece', 80, null, null, null, null],
-  ['KONYHA', 'KG-2004', 'Kávéfőző KF-9', 'box', 2100, 40, 3, 10, '599000002004'],
-  ['DIVAT', 'DK-3001', 'Pamut póló, fehér, M', 'piece', 180, null, 10, 50, '599000003001'],
-  ['DIVAT', 'DK-3002', 'Pamut póló, fekete, L', 'piece', 190, null, 10, 50, '599000003002'],
-  ['DIVAT', 'DK-3003', 'Farmernadrág 32/32', 'piece', 650, null, 5, 20, '599000003003'],
-  ['DIVAT', 'DK-3004', 'Téli sál, szürke', 'piece', 220, null, 5, 20, '599000003004'],
+  ['KUTYA', 'KB-1001', 'Prémium kutyatáp 12 kg', 'pallet', 12100, 48, '599000001001'],
+  ['KUTYA', 'KB-1002', 'Macskaalom 10 l', 'box', 6000, 60, '599000001002'],
+  ['KUTYA', 'KB-1003', 'Rágócsont, 3 db', 'piece', null, null, '599000001003'],
+  ['KUTYA', 'KB-1004', 'Kutyapóráz, piros', 'piece', 150, null, '599000001004'],
+  ['KUTYA', 'KB-1005', 'Jutalomfalat 200 g', 'piece', null, null, '599000001005'],
+  ['KONYHA', 'KG-2001', 'Konyhai robotgép KR-500', 'box', 7500, 24, '599000002001'],
+  ['KONYHA', 'KG-2002', 'Botmixer BM-200', 'piece', 1200, null, '599000002002'],
+  ['KONYHA', 'KG-2003', 'Kézzel kötött edényfogó', 'piece', 80, null, null],
+  ['KONYHA', 'KG-2004', 'Kávéfőző KF-9', 'box', 2100, 40, '599000002004'],
+  ['DIVAT', 'DK-3001', 'Pamut póló, fehér, M', 'piece', 180, null, '599000003001'],
+  ['DIVAT', 'DK-3002', 'Pamut póló, fekete, L', 'piece', 190, null, '599000003002'],
+  ['DIVAT', 'DK-3003', 'Farmernadrág 32/32', 'piece', 650, null, '599000003003'],
+  ['DIVAT', 'DK-3004', 'Téli sál, szürke', 'piece', 220, null, '599000003004'],
 ];
 
 const admin = client('Asztali gép');
@@ -105,8 +105,8 @@ for (const c of CLIENTS) clientId[c.code] = (await admin.post('/api/clients', c)
 users.portal = { name: 'Kutyabarát ügyfél', email: 'ugyfel@kutyabarat.example', role: 'client', client_id: clientId.KUTYA };
 users.portal.password = (await admin.post('/api/users', { ...users.portal, active: true })).password;
 const product = {};
-for (const [c, sku, name, mode, weight, pallet, min, refill, base] of PRODUCTS) {
-  const p = await admin.post('/api/products', { client_id: clientId[c], sku, name, storage_mode: mode, weight_g: weight, pallet_qty: pallet, pickface_min: min, pickface_refill: refill,
+for (const [c, sku, name, mode, weight, pallet, base] of PRODUCTS) {
+  const p = await admin.post('/api/products', { client_id: clientId[c], sku, name, storage_mode: mode, weight_g: weight, pallet_qty: pallet,
     ...(base ? { barcode: ean13(base), barcode_type: 'EAN-13' } : {}) });
   product[sku] = { id: p.id, ean: base ? ean13(base) : null, client: c };
 }

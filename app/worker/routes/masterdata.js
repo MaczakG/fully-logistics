@@ -83,8 +83,6 @@ const PRODUCT = {
   storage_mode: { type: 'enum', values: Object.keys(STORAGE_MODES), default: 'piece' },
   weight_g: { type: 'int', min: 1, max: 2000000, nullable: true },
   pallet_qty: { type: 'int', min: 1, max: 1000000, nullable: true },
-  pickface_min: { type: 'int', min: 0, max: 1000000, nullable: true },
-  pickface_refill: { type: 'int', min: 1, max: 1000000, nullable: true },
   alert_qty: { type: 'int', min: 1, max: 1000000, nullable: true },
   expiry_alert_days: { type: 'int', min: 1, max: 3650, nullable: true },
   active: { type: 'bool', default: true },
@@ -100,11 +98,6 @@ async function productRow(db, id) {
   p.barcodes = await all(db, 'SELECT id, code, type, created_at FROM barcodes WHERE product_id = ? ORDER BY id', id);
   p.pickfaces = await all(db, "SELECT id, code FROM locations WHERE product_id = ? AND kind = 'pickface'", id);
   return p;
-}
-function checkPickface(d) {
-  if (d.pickface_min != null && d.pickface_refill != null && d.pickface_refill <= d.pickface_min) {
-    throw badRequest('A feltöltési mennyiség legyen nagyobb a minimumnál.', { pickface_refill: 'Nagyobb legyen a minimumnál.' });
-  }
 }
 // EAN-13 / EAN-8 / ITF-14 check digit (GS1).
 export function gs1Valid(code) {
@@ -249,11 +242,10 @@ export function register(r) {
     const db = ctx.env.DB;
     const body = await ctx.body();
     const d = validate(body, PRODUCT);
-    checkPickface(d);
     if (!(await first(db, 'SELECT id FROM clients WHERE id = ?', d.client_id))) throw badRequest('Ismeretlen ügyfél.', { client_id: 'Válassz ügyfelet.' });
     if (await first(db, 'SELECT id FROM products WHERE client_id = ? AND sku = ?', d.client_id, d.sku)) throw conflict('Ennél az ügyfélnél már van ilyen cikkszám.', { sku: 'Foglalt cikkszám.' });
-    const res = await run(db, `INSERT INTO products (client_id, sku, name, storage_mode, weight_g, pallet_qty, pickface_min, pickface_refill, alert_qty, active)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.client_id, d.sku, d.name, d.storage_mode, d.weight_g, d.pallet_qty, d.pickface_min, d.pickface_refill, d.alert_qty ?? null, d.active ? 1 : 0);
+    const res = await run(db, `INSERT INTO products (client_id, sku, name, storage_mode, weight_g, pallet_qty, alert_qty, expiry_alert_days, active)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.client_id, d.sku, d.name, d.storage_mode, d.weight_g, d.pallet_qty, d.alert_qty ?? null, d.expiry_alert_days ?? null, d.active ? 1 : 0);
     const product = { id: res.meta.last_row_id, client_id: d.client_id, sku: d.sku };
     if (body.barcode) await addBarcode(ctx, product, body.barcode, body.barcode_type || 'EAN-13');
     await audit(ctx, { module: 'products', action: 'create', entity: 'product', entityId: product.id, summary: `Új cikk: ${d.sku} ${d.name}` });
@@ -265,7 +257,6 @@ export function register(r) {
     const p = await productRow(db, id);
     const d = validate(await ctx.body(), PRODUCT, { partial: true });
     delete d.client_id; // an article stays with its client
-    checkPickface({ pickface_min: d.pickface_min !== undefined ? d.pickface_min : p.pickface_min, pickface_refill: d.pickface_refill !== undefined ? d.pickface_refill : p.pickface_refill });
     if (d.sku && await first(db, 'SELECT id FROM products WHERE client_id = ? AND sku = ? AND id <> ?', p.client_id, d.sku, id)) throw conflict('Ennél az ügyfélnél már van ilyen cikkszám.', { sku: 'Foglalt cikkszám.' });
     await update(db, 'products', id, d);
     await audit(ctx, { module: 'products', action: 'edit', entity: 'product', entityId: id, summary: `Cikk módosítva: ${p.sku}`, details: d });
