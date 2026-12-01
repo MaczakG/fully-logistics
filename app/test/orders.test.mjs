@@ -73,4 +73,6 @@ test('cancel: before picking the reservation is released; a shipped order cannot
 
   const list = ok(await lead.get('/api/orders?status=open')).items;
   assert.ok(!list.some((x) => [o.id, s.id].includes(x.id)), 'cancelled and shipped are not open');
+  const every = ok(await lead.get('/api/orders?status=all')).items;
+  assert.ok([o.id, s.id].every((id) => every.some((x) => x.id === id)), '"Mind": every status');
 });

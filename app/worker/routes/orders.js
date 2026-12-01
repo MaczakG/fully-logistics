@@ -90,7 +90,7 @@ export function register(r) {
     const args = [];
     const status = ctx.query.get('status');
     if (status === 'open') where.push("o.status NOT IN ('shipped', 'cancelled')");
-    else if (status) { where.push('o.status = ?'); args.push(status); }
+    else if (status && status !== 'all') { where.push('o.status = ?'); args.push(status); }
     const client = Number(ctx.query.get('client_id'));
     if (client > 0) { where.push('o.client_id = ?'); args.push(client); }
     const day = ctx.query.get('ship_date');
