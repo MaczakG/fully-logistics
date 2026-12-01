@@ -1,5 +1,5 @@
 // Sample data for a fresh WMS instance, through its own API (as the warehouse would work):
-// three clients with articles and codes, locations, packaging, users, then receipts, putaway,
+// three clients with articles, codes and photos (tools/sample-photos), locations, packaging, users, then receipts, putaway,
 // orders, a picking round, packing, a handover and a return. Some work is left open on purpose,
 // so that every handheld process has something to try:
 //   Átvétel: an open receipt with a pending item · Betárolás: a pallet to label, an article to weigh
@@ -10,6 +10,8 @@
 //
 // Prints the users and their passwords at the end (the shift lead's is temporary: changed at the
 // first login). Only for a fresh instance: it refuses when the instance is already set up.
+
+import { uploadPhotos } from './product-photos.mjs';
 
 const BASE = (process.argv[2] || '').replace(/\/+$/, '');
 const TOKEN = process.env.SETUP_TOKEN || '';
@@ -107,6 +109,9 @@ for (const [c, sku, name, mode, weight, pallet, min, refill, base] of PRODUCTS) 
     ...(base ? { barcode: ean13(base), barcode_type: 'EAN-13' } : {}) });
   product[sku] = { id: p.id, ean: base ? ean13(base) : null, client: c };
 }
+
+step('Cikkfotók');
+await uploadPhotos((method, path, { form } = {}) => (method === 'GET' ? admin.get(path) : admin.post(path, undefined, { form })));
 
 step('Helyek');
 const one = async (code, kind, extra = {}) => (await admin.post('/api/locations', { code, kind, ...extra })).id;
