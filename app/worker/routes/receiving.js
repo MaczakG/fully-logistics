@@ -356,7 +356,7 @@ export function register(r) {
       ${full.issues.length ? `<p><b>Eltérések</b> (jegyzőkönyv: ${esc(protocol.number)}):</p><ul>${full.issues.map((i) => `<li>${esc(i.sku || 'Függőben')}: ${esc(ISSUE_TYPES[i.type])}, ${i.qty} db. ${esc(i.description)}</li>`).join('')}</ul>` : '<p>Eltérés nem volt.</p>'}`;
     await queueEmail(ctx, {
       clientId: rc.client_id, subject: `Átvételi értesítő: ${rc.number}${protocol.number ? `, jegyzőkönyv ${protocol.number}` : ''}`, body: body2,
-      attachments: [...(protocol.id ? [protocol.id] : []), ...full.issues.flatMap((i) => i.photos)], refType: 'receipt', refId: rc.id,
+      attachments: [...(protocol.id ? [protocol.id] : []), ...full.issues.flatMap((i) => i.photos)], refType: 'receipt', refId: rc.id, kind: 'receipt_notice',
     });
     await audit(ctx, { module: 'receiving', action: 'close', entity: 'receipt', entityId: rc.id, summary: `${rc.number} lezárva${protocol.number ? `, jegyzőkönyv: ${protocol.number}` : ''}` });
     return detail(ctx, rc.id);

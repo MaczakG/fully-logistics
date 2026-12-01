@@ -4,6 +4,7 @@
 import { all, first, getSetting, run, stmt } from './db.js';
 import { badRequest } from './http.js';
 import { budapestDate, nowIso } from './time.js';
+import { notificationSetting } from './notify.js';
 
 /* ------------------------------------------------------------ scans (0. Naplózás) */
 // Records a scan: who, when, which device, the code, where, accepted or not.
@@ -80,9 +81,16 @@ export function closeTodosStmt(ctx, { kind, refType, refId, decision }) {
 
 /* ------------------------------------------------------------ e-mails (ÁT9, VR8) */
 // Queues an e-mail to the client's notification address; the sender job sends it when set up.
-export async function queueEmail(ctx, { clientId, subject, body, attachments = [], refType = '', refId = null }) {
+// kind: the client's notification it belongs to (Értesítések tab): not queued when switched off,
+// and sent to the addresses set there (else the client's notification e-mail).
+export async function queueEmail(ctx, { clientId, subject, body, attachments = [], refType = '', refId = null, kind = '' }) {
   const client = await first(ctx.env.DB, 'SELECT email FROM clients WHERE id = ?', clientId);
-  const to = client ? client.email : '';
+  let to = client ? client.email : '';
+  if (kind) {
+    const setting = await notificationSetting(ctx.env.DB, clientId, kind);
+    if (setting && !setting.enabled) return null;
+    if (setting && setting.recipients) to = setting.recipients;
+  }
   await run(ctx.env.DB, `INSERT INTO emails (client_id, to_address, subject, body, attachments, status, ref_type, ref_id)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, clientId, to, subject, body, JSON.stringify(attachments), to ? 'queued' : 'skipped', refType, refId);
 }

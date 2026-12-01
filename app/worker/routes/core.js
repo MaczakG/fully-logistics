@@ -149,6 +149,9 @@ export function register(r) {
     movementReasons: C.MOVEMENT_REASONS,
     tariffs: C.TARIFFS,
     tariffItemKinds: C.TARIFF_ITEM_KINDS,
+    notifications: C.NOTIFICATIONS,
+    frequencies: C.FREQUENCIES,
+    reportFormats: C.REPORT_FORMATS,
     todoKinds: C.TODO_KINDS,
     returnReasons: C.RETURN_REASONS,
   }), { roles: EVERYONE });

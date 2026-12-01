@@ -14,6 +14,7 @@ import { closeTodosStmt, openTodo, queueEmail, rules } from './wms.js';
 import { CARRIERS } from './constants.js';
 import { TZ, nowIso } from './time.js';
 import { checkReplenish } from './stockmove.js';
+import { lowStockAlert } from './notify.js';
 
 export const BEFORE_PICKING = ['received', 'shortage', 'pickable'];
 export const STORAGE_KINDS = ['pallet', 'shelf', 'pickface'];
@@ -154,10 +155,11 @@ export async function allocate(ctx, orderId) {
       ]);
       await openTodo(ctx, { kind: 'order_shortage', clientId: o.client_id, title: `Készlethiány: ${o.number} (${o.client_name})`,
         details: { text: `${text}. Amikor készlet érkezik, a rendszer magától újra ellenőrzi és lefoglalja.` }, refType: 'order', refId: o.id });
-      await queueEmail(ctx, { clientId: o.client_id, subject: `Készlethiány: ${o.external_number || o.number}`, refType: 'order', refId: o.id,
+      await queueEmail(ctx, { clientId: o.client_id, subject: `Készlethiány: ${o.external_number || o.number}`, refType: 'order', refId: o.id, kind: 'shortage_notice',
         body: `<p>Tisztelt ${o.client_name}!</p><p>A(z) ${o.external_number || o.number} rendelés (${o.customer_name}) nem teljesíthető, mert nincs elég készlet:</p>
           <ul>${short.map((x) => `<li>${x.sku} ${x.name}: ${x.missing} db hiányzik</li>`).join('')}</ul><p>Amint a készlet megérkezik, a rendelést kiszedjük.</p>` });
     }
+    await lowStockAlert(ctx, lines.map((l) => l.product_id));
     return 'shortage';
   }
   const where = plan.map((p) => `${p.line.sku} ${p.qty} db: ${p.stock.location}${p.stock.lot ? ` (LOT ${p.stock.lot})` : ''}`).join('; ');
@@ -170,6 +172,7 @@ export async function allocate(ctx, orderId) {
     closeTodosStmt(ctx, { kind: 'order_shortage', refType: 'order', refId: o.id, decision: 'Készlet érkezett, a rendelés lefoglalva.' }),
   ]);
   if (urgent.length) await checkReplenish(ctx, urgent, { urgent: true, orderId: o.id });
+  await lowStockAlert(ctx, lines.map((l) => l.product_id));
   return 'pickable';
 }
 
@@ -178,6 +181,7 @@ export async function allocate(ctx, orderId) {
 export async function recheckShortages(ctx, productIds) {
   const ids = [...new Set(productIds.filter(Boolean))];
   if (!ids.length) return 0;
+  await lowStockAlert(ctx, ids); // stock arrived: an article back at its threshold may warn again later
   const orders = await all(ctx.env.DB, `SELECT DISTINCT o.id FROM orders o JOIN order_lines l ON l.order_id = o.id
     WHERE o.status = 'shortage' AND l.product_id IN (${ids.map(() => '?').join(', ')}) ORDER BY o.ship_date, o.created_at, o.id`, ...ids);
   let n = 0;

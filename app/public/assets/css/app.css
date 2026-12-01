@@ -257,6 +257,14 @@ img, svg { max-width: 100%; }
 .tariff-table th:nth-child(2) { width: 10rem; }
 .tariff-table th:nth-child(3) { width: 16rem; }
 .table td.w-price { padding-block: 0.25rem; }
+.nt-table { table-layout: fixed; }
+.nt-table th:nth-child(1) { width: 2.5rem; }
+.nt-table th:nth-child(3) { width: 10.5rem; }
+.nt-table th:nth-child(4), .nt-table th:nth-child(5), .nt-table th:nth-child(6) { width: 6.75rem; }
+.nt-table th:nth-child(7) { width: 13.5rem; }
+.nt-table th:nth-child(8) { width: 8.75rem; }
+.nt-table td.nt-field { padding-block: 0.25rem; }
+.nt-table .select, .nt-table .input { width: 100%; min-height: 1.75rem; }
 .table td.w-price .input { width: 100%; min-height: 1.75rem; }
 @media (max-width: 640px) {
   .profile { grid-template-columns: minmax(0, 1fr); }

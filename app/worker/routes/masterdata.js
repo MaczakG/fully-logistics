@@ -62,6 +62,7 @@ const PRODUCT = {
   pallet_qty: { type: 'int', min: 1, max: 1000000, nullable: true },
   pickface_min: { type: 'int', min: 0, max: 1000000, nullable: true },
   pickface_refill: { type: 'int', min: 1, max: 1000000, nullable: true },
+  alert_qty: { type: 'int', min: 1, max: 1000000, nullable: true },
   active: { type: 'bool', default: true },
 };
 const PRODUCT_SELECT = `SELECT p.*, c.code AS client_code, c.name AS client_name,
@@ -272,8 +273,8 @@ export function register(r) {
     checkPickface(d);
     if (!(await first(db, 'SELECT id FROM clients WHERE id = ?', d.client_id))) throw badRequest('Ismeretlen ügyfél.', { client_id: 'Válassz ügyfelet.' });
     if (await first(db, 'SELECT id FROM products WHERE client_id = ? AND sku = ?', d.client_id, d.sku)) throw conflict('Ennél az ügyfélnél már van ilyen cikkszám.', { sku: 'Foglalt cikkszám.' });
-    const res = await run(db, `INSERT INTO products (client_id, sku, name, storage_mode, weight_g, pallet_qty, pickface_min, pickface_refill, active)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.client_id, d.sku, d.name, d.storage_mode, d.weight_g, d.pallet_qty, d.pickface_min, d.pickface_refill, d.active ? 1 : 0);
+    const res = await run(db, `INSERT INTO products (client_id, sku, name, storage_mode, weight_g, pallet_qty, pickface_min, pickface_refill, alert_qty, active)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.client_id, d.sku, d.name, d.storage_mode, d.weight_g, d.pallet_qty, d.pickface_min, d.pickface_refill, d.alert_qty ?? null, d.active ? 1 : 0);
     const product = { id: res.meta.last_row_id, client_id: d.client_id, sku: d.sku };
     if (body.barcode) await addBarcode(ctx, product, body.barcode, body.barcode_type || 'EAN-13');
     await audit(ctx, { module: 'products', action: 'create', entity: 'product', entityId: product.id, summary: `Új cikk: ${d.sku} ${d.name}` });

@@ -109,6 +109,29 @@ export const TARIFFS = [
   { key: 'vat_pct', label: 'ÁFA', unit: '%', group: 'Kedvezmény és ÁFA', pct: true },
 ];
 export const TARIFF_ITEM_KINDS = { per_unit: 'Egységár', monthly: 'Havi díj' };
+
+// What a client can get from us (Értesítések tab of the client's page). Reports go out on their
+// schedule (frequencies, hour) as an attachment (formats); events when they happen. threshold: the
+// one number a report needs. Defaults: the events on, the reports off until switched on.
+export const NOTIFICATIONS = [
+  { kind: 'stock_list', label: 'Készletlista', text: 'A teljes készlet cikkenként és helyenként, LOT-tal, lejárattal, foglalt és szabad mennyiséggel.',
+    frequencies: ['daily', 'weekly', 'monthly'], formats: ['xlsx', 'csv'], defaults: { frequency: 'weekly', format: 'xlsx', hour: 6 } },
+  { kind: 'daily_report', label: 'Napi záró jelentés', text: 'A nap összesítése: beérkezett és feladott rendelések csomagszámmal, nyitott és készlethiányos rendelések, átvételek, visszáruk.',
+    frequencies: ['daily'], formats: ['pdf'], defaults: { frequency: 'daily', format: 'pdf', hour: 18 } },
+  { kind: 'shipped_list', label: 'Feladási lista csomagszámokkal', text: 'A nap feladott rendelései futárral és csomagszámmal: az ügyfélszolgálatnak, vagy betöltéshez a webshopba.',
+    frequencies: ['daily'], formats: ['xlsx', 'csv'], defaults: { frequency: 'daily', format: 'xlsx', hour: 18 } },
+  { kind: 'low_stock', label: 'Fogyó készlet', text: 'Ha egy cikk szabad készlete a küszöb alá esik (a cikknél beállított, vagy az itt megadott alap), hogy időben rendelhessen. Azonnal cikkenként, vagy naponta, hetente listában.',
+    frequencies: ['immediate', 'daily', 'weekly'], formats: ['xlsx', 'csv'], threshold: { label: 'Alap küszöb (db)', default: 10, optional: true }, defaults: { frequency: 'daily', format: 'xlsx', hour: 7 } },
+  { kind: 'expiry', label: 'Lejáró készlet', text: 'A megadott napon belül lejáró tételek helyenként, hogy akciózhasson vagy visszakérhesse. Csak ha van ilyen.',
+    frequencies: ['weekly', 'monthly'], formats: ['xlsx', 'csv'], threshold: { label: 'Napon belül', default: 60 }, defaults: { frequency: 'weekly', format: 'xlsx', hour: 7 } },
+  { kind: 'monthly_summary', label: 'Havi forgalmi kimutatás', text: 'Az előző hónap számai napi bontásban: rendelések, darabok, csomagok, átvételek, visszáruk. A számla ellenőrzéséhez.',
+    frequencies: ['monthly'], formats: ['pdf'], defaults: { frequency: 'monthly', format: 'pdf', hour: 7 } },
+  { kind: 'receipt_notice', label: 'Átvételi értesítő', text: 'Az átvétel lezárásakor: a tételek, az eltérések, a jegyzőkönyv PDF-ben és a fotók (ÁT9).', event: true },
+  { kind: 'return_notice', label: 'Visszáru értesítő', text: 'A visszáru feldolgozásakor: a tételek, a fotók és a nem értékesíthető áru döntésének kérése (VR8).', event: true },
+  { kind: 'shortage_notice', label: 'Készlethiány egy rendelésnél', text: 'Ha egy rendelés készlethiány miatt nem szedhető ki; amikor készlet érkezik, magától folytatódik.', event: true },
+];
+export const FREQUENCIES = { daily: 'Naponta', weekly: 'Hetente (hétfő)', monthly: 'Havonta (1-jén)', immediate: 'Azonnal' };
+export const REPORT_FORMATS = { xlsx: 'Excel', csv: 'CSV', pdf: 'PDF' };
 export const STORAGE_MODES = { pallet: 'Raklap', box: 'Doboz', piece: 'Darabos' };
 export const BARCODE_TYPES = ['EAN-13', 'EAN-8', 'ITF-14', 'egyéb'];
 export const ISSUE_TYPES = { shortage: 'Hiány', surplus: 'Többlet', damaged: 'Sérült', wrong_item: 'Rossz cikk', other: 'Egyéb' };

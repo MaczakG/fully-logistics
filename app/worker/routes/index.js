@@ -13,8 +13,9 @@ import * as couriers from './couriers.js';
 import * as returns from './returns.js';
 import * as transfers from './transfers.js';
 import * as history from './history.js';
+import * as notifications from './notifications.js';
 
-const MODULES = [core, users, masterdata, admin, receiving, putaway, orders, picking, packing, couriers, returns, transfers, history];
+const MODULES = [core, users, masterdata, admin, receiving, putaway, orders, picking, packing, couriers, returns, transfers, history, notifications];
 
 export function registerAll(router) {
   for (const m of MODULES) m.register(router);

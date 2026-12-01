@@ -269,7 +269,7 @@ export function register(r) {
     }
     const portal = `${new URL(ctx.req.url).origin}/#/teendok`;
     await queueEmail(ctx, {
-      clientId: rt.client_id, refType: 'return', refId: rt.id, attachments: rt.lines.flatMap((l) => l.photos),
+      clientId: rt.client_id, refType: 'return', refId: rt.id, attachments: rt.lines.flatMap((l) => l.photos), kind: 'return_notice',
       subject: `Visszáru értesítő: ${rt.external_number || rt.order_number} (${rt.number})`,
       body: `<p>Tisztelt ${esc(rt.client_name)}!</p><p>A(z) ${esc(rt.external_number || rt.order_number)} rendelés visszárujét (${esc(rt.customer_name)}) feldolgoztuk:</p>
         <table border="1" cellpadding="4" cellspacing="0"><tr><th>Cikk</th><th>Mennyiség</th><th>Állapot</th></tr>

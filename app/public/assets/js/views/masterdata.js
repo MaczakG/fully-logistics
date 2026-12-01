@@ -77,9 +77,10 @@
   // The client's page: the header (its code as its mark, the name, the state), under it two tabs:
   // Adatok (its settings, edited in place) and Tarifák (its prices and its own items).
   async function clientPage(root, id, tab) {
-    const [c, tariffs] = await Promise.all([api.get(`/api/clients/${id}`), tab === 'tarifak' ? api.get(`/api/clients/${id}/tariffs`) : null]);
+    const [c, extra] = await Promise.all([api.get(`/api/clients/${id}`),
+      tab === 'tarifak' ? api.get(`/api/clients/${id}/tariffs`) : tab === 'ertesitesek' ? api.get(`/api/clients/${id}/notifications`) : null]);
     const href = `${BASE}/ugyfelek/${id}`;
-    const formId = tab === 'tarifak' ? 'tf-form' : 'cl-form';
+    const formId = { tarifak: 'tf-form', ertesitesek: 'nt-form' }[tab] || 'cl-form';
     root.innerHTML = String(html`
       ${ui.pageHead({ title: c.name, crumb: { href: `${BASE}/ugyfelek`, label: 'Ügyfelek' }, actions: html`
         ${tab === 'tarifak' ? html`<button class="btn" type="button" data-action="new-item">${FL.icon('plus')}Egyedi tétel</button>` : ''}
@@ -91,9 +92,11 @@
           <p class="muted small">${[c.email, c.phone, `${fmt.int(c.products)} cikk`].filter(Boolean).join(' · ')}</p>
         </div>
       </section>
-      ${ui.tabs([{ key: 'adatok', label: 'Adatok', href }, { key: 'tarifak', label: 'Tarifák', href: `${href}/tarifak` }], tab, 'Az ügyfél adatai')}
-      ${tab === 'tarifak' ? tariffTab(c, tariffs) : html`<form class="form" id="cl-form" novalidate>${clientFields(c)}</form>`}`);
+      ${ui.tabs([{ key: 'adatok', label: 'Adatok', href }, { key: 'tarifak', label: 'Tarifák', href: `${href}/tarifak` },
+        { key: 'ertesitesek', label: 'Értesítések', href: `${href}/ertesitesek` }], tab, 'Az ügyfél adatai')}
+      ${tab === 'tarifak' ? tariffTab(c, extra) : tab === 'ertesitesek' ? notificationTab(c, extra) : html`<form class="form" id="cl-form" novalidate>${clientFields(c)}</form>`}`);
     if (tab === 'tarifak') return bindTariffs(root, c);
+    if (tab === 'ertesitesek') return bindNotifications(root, c);
     const form = root.querySelector('#cl-form');
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -130,6 +133,67 @@
         ${groups.map((g) => html`<section class="panel"><h2>${g}</h2>${ui.table({ caption: g, rows: meta.tariffs.filter((x) => x.group === g), columns: priceCols, cls: 'tariff-table' })}</section>`)}
       </form>
       <section class="panel"><h2>Egyedi tételek</h2>${ui.table({ caption: 'Egyedi tételek', rows: t.items, columns: itemCols, empty: 'Nincs egyedi tétel. Az Egyedi tétel gombbal vehetsz fel havi díjat vagy egységáras munkát.' })}</section>`;
+  }
+
+  // Értesítések: one row per notification: on or off, how often, in which format, at what hour,
+  // the threshold where there is one, to whom (empty: the client's notification e-mail); a report
+  // can be downloaded as a sample or sent right away.
+  function notificationTab(c, d) {
+    const meta = FL.state.meta;
+    const hours = Array.from({ length: 24 }, (_, h) => [h, `${String(h).padStart(2, '0')}:00`]);
+    const sel = (name, value, options) => html`<select class="select" name="${name}">${ui.options(options, value)}</select>`;
+    const rows = d.items.map((s) => ({ ...s, def: meta.notifications.find((n) => n.kind === s.kind) }));
+    const columns = [
+      { key: 'enabled', label: 'Be', cls: 'w-check', render: (s) => html`<input type="checkbox" name="${s.kind}.enabled" aria-label="${s.def.label}" ${s.enabled ? FL.raw('checked') : ''}>` },
+      { key: 'label', label: 'Értesítés', cls: 'nt-what', render: (s) => html`<b>${s.def.label}</b> <span class="muted">${s.def.text}</span>` },
+      { key: 'frequency', label: 'Gyakoriság', cls: 'nt-field', render: (s) => (s.def.event ? 'Azonnal'
+        : sel(`${s.kind}.frequency`, s.frequency, s.def.frequencies.map((f) => [f, meta.frequencies[f]]))) },
+      { key: 'format', label: 'Formátum', cls: 'nt-field nt-narrow', render: (s) => (s.def.event ? 'E-mail' : sel(`${s.kind}.format`, s.format, s.def.formats.map((f) => [f, meta.reportFormats[f]]))) },
+      { key: 'hour', label: 'Időpont', cls: 'nt-field nt-narrow', render: (s) => (s.def.event ? '' : sel(`${s.kind}.hour`, s.hour, hours)) },
+      { key: 'threshold', label: 'Küszöb', cls: 'nt-field nt-narrow', render: (s) => (s.def.threshold ? html`<input class="input input--num" type="number" min="1" step="1" name="${s.kind}.threshold" value="${s.threshold ?? ''}"
+        ${s.def.threshold.optional ? FL.raw('placeholder="csak cikk"') : ''} aria-label="${s.def.threshold.label}" title="${s.def.threshold.label}${s.def.threshold.optional ? ': üresen csak a cikknél beállított küszöb számít' : ''}">` : '') },
+      { key: 'recipients', label: 'Címzettek', cls: 'nt-field nt-wide', render: (s) => html`<input class="input" type="text" name="${s.kind}.recipients" value="${s.recipients}" placeholder="${d.client_email || 'nincs e-mail cím'}" aria-label="Címzettek: ${s.def.label}">` },
+      { key: 'act', label: '', cls: 'w-actions', render: (s) => (s.def.event ? '' : html`<a class="btn btn--sm" href="/api/clients/${c.id}/notifications/${s.kind}/sample" title="A jelentés, ahogy most kimenne">${FL.icon('download-simple')}Minta</a>
+        <button class="btn btn--sm btn--icon" type="button" data-action="send-now" data-kind="${s.kind}" aria-label="Küldés most" title="Küldés most">${FL.icon('paper-plane-tilt')}</button>`) },
+    ];
+    return html`${d.client_email ? '' : ui.notice('Az ügyfélnek nincs értesítési e-mail címe: add meg az Adatok fülön, vagy írj címzettet az értesítéshez.', 'warn')}
+      <p class="small muted">A jelentések a megadott órában (budapesti idő) mennek ki: naponta, hetente hétfőn, havonta 1-jén; az üres jelentés (például ha nem volt feladás) nem megy ki. A címzett üresen az ügyfél értesítési e-mail címe (${d.client_email || 'nincs megadva'}); több címet vesszővel válassz el.</p>
+      <form id="nt-form" novalidate>${ui.table({ caption: 'Értesítések', rows, columns, cls: 'nt-table' })}</form>`;
+  }
+
+  function bindNotifications(root, c) {
+    const form = root.querySelector('#nt-form');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = root.querySelector('[form="nt-form"]');
+      const get = (kind, k) => form.elements[`${kind}.${k}`];
+      const items = FL.state.meta.notifications.map((n) => ({
+        kind: n.kind,
+        enabled: get(n.kind, 'enabled').checked,
+        frequency: get(n.kind, 'frequency') ? get(n.kind, 'frequency').value : undefined,
+        format: get(n.kind, 'format') ? get(n.kind, 'format').value : undefined,
+        hour: get(n.kind, 'hour') ? Number(get(n.kind, 'hour').value) : undefined,
+        threshold: get(n.kind, 'threshold') ? (get(n.kind, 'threshold').value === '' ? null : Number(get(n.kind, 'threshold').value)) : undefined,
+        recipients: get(n.kind, 'recipients').value,
+      }));
+      btn.setAttribute('aria-busy', 'true');
+      try {
+        await api.put(`/api/clients/${c.id}/notifications`, { items });
+        ui.toast('Értesítések mentve.', 'ok');
+        FL.reload();
+      } catch (err) { ui.showErrors(form, err); } finally { btn.removeAttribute('aria-busy'); }
+    });
+    ui.bind(root, {
+      'send-now': async (el) => {
+        const n = FL.state.meta.notifications.find((x) => x.kind === el.dataset.kind);
+        if (!(await ui.confirm({ title: 'Küldés most', text: `A(z) ${n.label} most a kimenő e-mailek közé kerül a mentett beállításokkal.`, confirmLabel: 'Küldés' }))) return;
+        await ui.run(el, async () => {
+          const r = await api.post(`/api/clients/${c.id}/notifications/${n.kind}/send`, {});
+          ui.toast(r.sent ? 'A jelentés a kimenő e-mailek közé került.' : 'Nincs címzett: a jelentés elkészült, de nem megy ki.', r.sent ? 'ok' : 'warn');
+        });
+      },
+    });
+    return null;
   }
 
   function bindTariffs(root, c) {
@@ -204,13 +268,15 @@
         ${ui.field({ name: 'pallet_qty', label: 'Teli raklap (db/raklap)', type: 'number', int: true, min: 1, optional: true, value: p ? p.pallet_qty : '' })}
         ${ui.field({ name: 'pickface_min', label: 'Kispolc minimum (db)', type: 'number', int: true, min: 0, optional: true, value: p ? p.pickface_min : '' })}
         ${ui.field({ name: 'pickface_refill', label: 'Kispolc feltöltési mennyiség (db)', type: 'number', int: true, min: 1, optional: true, value: p ? p.pickface_refill : '', hint: 'Ha nincs megadva, nincs automatikus utántöltés.' })}
+        ${ui.field({ name: 'alert_qty', label: 'Értesítés, ha a szabad készlet ez alá esik (db)', type: 'number', int: true, min: 1, optional: true, value: p ? p.alert_qty : '',
+          hint: 'Az ügyfél akkor kap értesítőt, ha be van kapcsolva neki a Fogyó készlet értesítés. Üresen az ügyfél alap küszöbe számít.' })}
         ${p ? '' : ui.field({ name: 'barcode', label: 'Vonalkód (EAN)', optional: true, hint: 'Üresen: EAN nélküli cikk, saját kispolcra kerül.' })}
         ${p ? '' : ui.field({ name: 'barcode_type', label: 'Kódtípus', type: 'select', value: 'EAN-13', options: meta.barcodeTypes.map((t) => [t, t]) })}
         ${ui.field({ name: 'active', label: 'Aktív', type: 'checkbox', value: p ? p.active : true, span: 'all' })}
       </div>`,
       onSubmit: async (form) => {
         const v = ui.formValues(form);
-        for (const k of ['weight_g', 'pallet_qty', 'pickface_min', 'pickface_refill']) if (v[k] === undefined) v[k] = null;
+        for (const k of ['weight_g', 'pallet_qty', 'pickface_min', 'pickface_refill', 'alert_qty']) if (v[k] === undefined) v[k] = null;
         if (p) { await api.patch(`/api/products/${p.id}`, v); FL.reload(); }
         else {
           v.client_id = Number(v.client_id);
@@ -281,6 +347,7 @@
             { label: 'Kispolc', value: p.pickfaces.length ? html`<span class="mono">${p.pickfaces.map((l) => l.code).join(', ')}</span>` : '' },
             { label: 'Kispolc minimum', value: p.pickface_min == null ? '' : `${fmt.int(p.pickface_min)} db` },
             { label: 'Feltöltési mennyiség', value: p.pickface_refill == null ? 'nincs automatikus utántöltés' : `${fmt.int(p.pickface_refill)} db` },
+            { label: 'Fogyó készlet értesítés', value: p.alert_qty == null ? 'az ügyfél alap küszöbe' : `${fmt.int(p.alert_qty)} db alatt` },
             { label: 'Készlet', value: `${fmt.int(total)} db` },
             { label: 'Foglalt', value: `${fmt.int(reserved)} db` },
           ])}
@@ -510,7 +577,7 @@
     async render(root, ctx) {
       const [section, id] = ctx.params;
       if (section === 'cikkek' && id) return productPage(root, Number(id));
-      if (section === 'ugyfelek' && id) return clientPage(root, Number(id), ctx.params[2] === 'tarifak' ? 'tarifak' : 'adatok');
+      if (section === 'ugyfelek' && id) return clientPage(root, Number(id), ['tarifak', 'ertesitesek'].includes(ctx.params[2]) ? ctx.params[2] : 'adatok');
       root.classList.add('list-page');
       if (section === 'cikkek') return products(root, ctx);
       if (section === 'helyek') return locations(root, ctx);
