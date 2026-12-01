@@ -25,13 +25,16 @@
     </form>`;
   const bindPicker = (root, base) => root.querySelector('[data-filters]').addEventListener('submit', (e) => { e.preventDefault(); FL.go(`${base}${FL.qs({ period: e.target.period.value })}`); });
 
+  // a line priced in another currency than the client's shows its own price under the converted one
+  const orig = (l) => (l.orig ? html`<br><span class="small muted" title="Átváltva">${money(l.orig.price, l.orig.currency)}</span>` : '');
   const lineColumns = [
     { key: 'name', label: 'Díjtétel' },
     { key: 'qty', label: 'Mennyiség', align: 'num', render: (l) => qtyText(l.qty) },
     { key: 'unit', label: 'Egység' },
-    { key: 'price', label: 'Nettó egységár', align: 'num', render: (l) => (l.price == null ? html`<span class="chip" data-tone="warn">nincs ár</span>` : money(l.price, l.currency)) },
+    { key: 'price', label: 'Nettó egységár', align: 'num', render: (l) => (l.price == null ? html`<span class="chip" data-tone="warn">${l.orig ? 'nincs árfolyam' : 'nincs ár'}</span>` : html`${money(l.price, l.currency)}${orig(l)}`) },
     { key: 'amount', label: 'Összeg', align: 'num', render: (l) => money(l.amount, l.currency) },
   ];
+  const rateText = (fx) => (fx.rate ? `1 ${fx.rate_currency} = ${fmt.num(fx.rate, 2)} Ft (${fx.label}, ${fmt.date(fx.day)})` : 'még nincs lekérve');
 
   /* ---------------------------------------------------------------- the month of every client */
   async function list(root, ctx) {
@@ -47,16 +50,19 @@
       { key: 'invoice_number', label: 'Számla', render: (x) => x.invoice_number || (x.invoice_error ? html`<span class="chip" data-tone="danger">hiba</span>` : '') },
       { key: 'order_fees', label: 'Rendelés alapdíj', align: 'num', render: (x) => money(x.order_fees) },
       { key: 'courier_cost', label: 'Futárköltség (belső)', align: 'num', render: (x) => (x.parcels ? money(x.courier_cost) : '') },
-      { key: 'margin', label: 'Fedezet (belső)', align: 'num', render: (x) => (x.parcels ? money(x.margin) : '') },
+      { key: 'margin', label: 'Fedezet (belső)', align: 'num', render: (x) => (x.parcels && x.margin != null ? money(x.margin) : '') },
     ];
-    const total = d.items.reduce((a, x) => a + (x.currency === 'HUF' ? x.net : 0), 0);
+    // the total by currency: forints first
+    const totals = {};
+    for (const x of d.items) totals[x.currency] = (totals[x.currency] || 0) + (x.net || 0);
+    const total = Object.entries(totals).sort(([a], [b]) => (a === 'HUF' ? -1 : b === 'HUF' ? 1 : a.localeCompare(b))).map(([c, n]) => money(Math.round(n * 100) / 100, c)).join(' + ') || money(0);
     root.innerHTML = String(html`
       ${ui.pageHead({ title: `Számlázás: ${monthLabel(period)}`, actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>
         ${FL.role() === 'admin' ? html`<a class="btn" href="${BASE}/beallitasok">${FL.icon('gear-six')}Beállítások</a>` : ''}` })}
       ${monthPicker(period, BASE)}
       ${d.billingo ? '' : ui.notice(html`A Billingo még nincs beállítva: az elszámolások elkészülnek, de számla nem állítható ki. ${FL.role() === 'admin' ? html`<a href="${BASE}/beallitasok">Beállítás</a>` : ''}`, 'warn')}
       ${ui.table({ caption: 'Ügyfelek elszámolása', rows: d.items, columns, rowHref: (x) => `${BASE}/${x.client_id}${FL.qs({ period })}`, empty: 'Nincs ügyfél.',
-        footer: html`<tr><td>Összesen</td><td></td><td class="num">${fmt.int(d.items.reduce((a, x) => a + x.entries, 0))}</td><td class="num">${money(total)}</td><td colspan="5"></td></tr>` })}`);
+        footer: html`<tr><td>Összesen</td><td></td><td class="num">${fmt.int(d.items.reduce((a, x) => a + x.entries, 0))}</td><td class="num">${total}</td><td colspan="5"></td></tr>` })}`);
     bindPicker(root, BASE);
     ui.bind(root, { export: () => ui.exportCsv(`szamlazas-${period}`, columns, d.items) });
   }
@@ -69,6 +75,8 @@
     const st = m.statement;
     const href = `${BASE}/${clientId}`;
     const orderFees = m.lines.filter((l) => l.item === 'order_base').reduce((a, l) => a + (l.amount || 0), 0);
+    const fx = m.fx;
+    const waitRate = fx.needed && !fx.fixed && !fx.invoice_open;
     const entryCols = [
       { key: 'day', label: 'Nap', render: (e) => fmt.date(e.day) },
       { key: 'item', label: 'Díjtétel', render: (e) => e.label || itemLabel(e.item) },
@@ -85,7 +93,8 @@
       ${m.status === 'open' ? html`<button class="btn" type="button" data-action="entry">${FL.icon('plus')}Tétel rögzítése</button>` : ''}
       ${admin && m.status === 'open' ? html`<button class="btn btn--primary" type="button" data-action="approve" ${m.month_over && !m.missing.length ? '' : FL.raw('disabled')}>${FL.icon('check')}Jóváhagyás</button>` : ''}
       ${admin && m.status === 'approved' && !(st && st.invoice_attempted) ? html`<button class="btn" type="button" data-action="reopen">Újranyitás</button>` : ''}
-      ${admin && m.status === 'approved' ? html`<button class="btn btn--primary" type="button" data-action="invoice" ${m.billingo ? '' : FL.raw('disabled')}>${FL.icon('invoice')}Számla kiállítása</button>` : ''}
+      ${admin && m.status === 'approved' ? html`<button class="btn btn--primary" type="button" data-action="invoice" ${m.billingo && !waitRate ? '' : FL.raw('disabled')}
+        ${waitRate ? FL.raw(`title="Devizás számla ${fx.invoice_hour}:00 után"`) : ''}>${FL.icon('invoice')}Számla kiállítása</button>` : ''}
       ${st && st.invoice_document_id ? html`<a class="btn" href="${api.documentUrl(st.invoice_document_id, true)}" target="_blank" rel="noopener">${FL.icon('file-text')}Számla PDF</a>` : ''}`;
     root.innerHTML = String(html`
       ${ui.pageHead({ title: `${m.client.name} · ${monthLabel(period)}`, crumb: { href: `${BASE}${FL.qs({ period })}`, label: 'Számlázás' }, actions })}
@@ -93,14 +102,17 @@
       ${m.missing.length ? ui.notice(html`Nincs ár ezekre: <b>${m.missing.join(', ')}</b>. Add meg az ügyfél <a href="#/torzsadatok/ugyfelek/${clientId}/dijtabla">díjtáblájában</a>; addig a hónap nem hagyható jóvá.`, 'warn') : ''}
       ${m.status === 'open' && !m.month_over ? ui.notice('A hónap még tart: az összeg menet közben nő, jóváhagyni a hónap vége után lehet.', 'info') : ''}
       ${st && st.invoice_error ? ui.notice(`Billingo: ${st.invoice_error}`, st.status === 'invoiced' ? 'warn' : 'danger') : ''}
+      ${fx.needed && !fx.fixed ? ui.notice(html`Devizás elszámolás: a számla ${fx.invoice_hour}:00 után állítható ki, a kiállítás napi MNB árfolyamával (${fx.label}). Addig az összegek a legutóbbi árfolyammal látszanak${m.lines.some((l) => l.orig) ? ', az átváltott tételek a számlán még változhatnak' : ''}.`, waitRate && m.status === 'approved' ? 'warn' : 'info') : ''}
       <section class="panel">${ui.facts([
         { label: 'Állapot', value: state(m.status) },
         { label: 'Nettó összeg', value: html`<b>${money(m.net, m.currency)}</b>` },
+        { label: 'Pénznem', value: m.currency === 'HUF' && !fx.needed ? 'HUF' : html`${m.currency}, ${fx.label}` },
+        ...(fx.needed ? [{ label: fx.fixed ? 'A számla árfolyama' : 'Legutóbbi MNB árfolyam', value: rateText(fx) }] : []),
         { label: 'Díjtételek', value: `${fmt.int(m.entries.length)} sor a naplóban` },
         { label: 'Számla', value: st && st.invoice_number ? st.invoice_number : '' },
         { label: 'Jóváhagyva', value: st && st.approved_at ? fmt.dateTime(st.approved_at) : '' },
         { label: 'Futárköltség (belső)', value: m.margin.parcels ? `${money(m.margin.courier_cost)} (${fmt.int(m.margin.parcels)} csomag)` : '' },
-        { label: 'Fedezet a rendelés alapdíjon (belső)', value: m.margin.parcels ? money(orderFees - m.margin.courier_cost) : '' },
+        { label: 'Fedezet a rendelés alapdíjon (belső)', value: m.margin.parcels && m.huf_rate != null ? money(Math.round((orderFees * m.huf_rate - m.margin.courier_cost) * 100) / 100) : '' },
       ])}</section>
       <section class="panel"><h2>Elszámolás</h2>${ui.table({ caption: 'Elszámolás', rows: m.lines, columns: lineColumns, empty: 'Ebben a hónapban nincs díjtétel.',
         footer: m.lines.length ? html`<tr><td>Összesen (nettó)</td><td colspan="3"></td><td class="num">${money(m.net, m.currency)}</td></tr>` : '' })}</section>
@@ -108,7 +120,7 @@
     bindPicker(root, href);
     const after = () => FL.reload();
     ui.bind(root, {
-      entry: () => entryDialog(clientId, period, after),
+      entry: () => entryDialog(clientId, period, after, m.currency),
       approve: async (el) => {
         if (!(await ui.confirm({ title: 'Jóváhagyás', text: `${m.client.name}, ${monthLabel(period)}: ${money(m.net, m.currency)} nettó. A sorok rögzülnek, és kiállítható a számla.`, confirmLabel: 'Jóváhagyás' }))) return;
         await ui.run(el, async () => { await api.post(`/api/billing/${clientId}/${period}/approve`, {}); ui.toast('Jóváhagyva.', 'ok'); after(); });
@@ -135,7 +147,7 @@
 
   // A hand-made row: custom work and extra inventory (shift lead, administrator), correction
   // (administrator, with a reason, its amount may be negative).
-  function entryDialog(clientId, period, done) {
+  function entryDialog(clientId, period, done, currency = 'HUF') {
     const role = FL.role();
     const items = [...FL.state.meta.feeItems.filter((f) => f.manual && f.manual.includes(role)), ...(FL.state.meta.correction.manual.includes(role) ? [FL.state.meta.correction] : [])];
     const today = new Date().toISOString().slice(0, 10);
@@ -147,7 +159,7 @@
         ${ui.field({ name: 'item', label: 'Díjtétel', type: 'select', options: items.map((f) => [f.key, `${f.label} (${f.unit})`]), span: 'all' })}
         ${ui.field({ name: 'day', label: 'Nap', type: 'date', value: today.startsWith(period) ? today : `${period}-01`, required: true })}
         ${ui.field({ name: 'qty', label: 'Mennyiség', type: 'number', min: 0, value: 1, hint: 'Óra, illetve leltárnál a leltározott tárhelyek száma.' })}
-        ${ui.field({ name: 'amount', label: 'Összeg (nettó, lehet negatív)', type: 'number' })}
+        ${ui.field({ name: 'amount', label: `Összeg (nettó ${currency === 'HUF' ? 'Ft' : currency}, lehet negatív)`, type: 'number' })}
         ${ui.field({ name: 'note', label: 'Megjegyzés, indoklás', type: 'textarea', rows: 2, optional: true, span: 'all' })}
       </div>`,
       onSubmit: async (form) => {
@@ -172,8 +184,16 @@
   /* ---------------------------------------------------------------- settings */
   async function settings(root) {
     if (FL.role() !== 'admin') { root.innerHTML = String(ui.empty('A számlázás beállításai az adminisztrátoré.', 'lock-simple')); return; }
-    const d = await api.get('/api/billing-settings');
+    const [d, rates] = await Promise.all([api.get('/api/billing-settings'), api.get('/api/fx-rates')]);
     const s = d.settings;
+    const rateCols = [
+      { key: 'currency', label: 'Pénznem' },
+      { key: 'mid', label: 'MNB középárfolyam (Ft)', align: 'num', render: (r) => fmt.num(r.mid, 2) },
+      { key: 'buy', label: 'Vételi', align: 'num', render: (r) => (rates.spread > 0 ? fmt.num(r.mid * (1 - rates.spread / 100), 2) : '') },
+      { key: 'sell', label: 'Eladási', align: 'num', render: (r) => (rates.spread > 0 ? fmt.num(r.mid * (1 + rates.spread / 100), 2) : '') },
+      { key: 'day', label: 'Nap', render: (r) => fmt.date(r.day) },
+      { key: 'fetched_at', label: 'Lekérve', render: (r) => fmt.dateTime(r.fetched_at) },
+    ];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Számlázás beállításai', crumb: { href: BASE, label: 'Számlázás' }, actions: html`
         <button class="btn" type="button" data-action="test">${FL.icon('plugs-connected')}Kapcsolat tesztje</button>
@@ -191,6 +211,14 @@
           ${ui.field({ name: 'e_invoice', label: 'E-számla', type: 'checkbox', value: s.e_invoice, span: 'all' })}
           ${ui.field({ name: 'send_email', label: 'A Billingo e-mailben küldje a számlát az ügyfél számlázási címére', type: 'checkbox', value: s.send_email, span: 'all' })}
         </div></section>
+        <section class="panel"><h2>Árfolyam (MNB)</h2>
+          <p class="small muted">Devizás ügyfélnél (pénznem és árfolyam az ügyfél Adatok fülén) a számla ${rates.invoice_hour}:00 után állítható ki, a kiállítás napján érvényes MNB árfolyammal.
+            Az MNB naponta egy hivatalos árfolyamot tesz közzé, a középárfolyamot; a vételi árfolyam ennél az eltéréssel kisebb, az eladási ennyivel nagyobb. Az árfolyamot a rendszer munkanapokon délben magától lekéri.</p>
+          <div class="form-grid">${ui.field({ name: 'fx_spread_pct', label: 'Vételi és eladási eltérés a középárfolyamtól (%)', type: 'number', min: 0, max: 20, optional: true, value: s.fx_spread_pct ?? '',
+            hint: 'Üresen csak a középárfolyam választható.' })}</div>
+          ${ui.table({ caption: 'Legutóbbi MNB árfolyamok', rows: rates.items, columns: rateCols, empty: 'Még nincs lekért árfolyam.' })}
+          <div class="actions"><button class="btn" type="button" data-action="fx-refresh">${FL.icon('arrow-clockwise')}Árfolyam lekérése most</button></div>
+        </section>
         <section class="panel"><h2>Futár valós költsége (belső)</h2>
           <p class="small muted">Csomagonként, nettó Ft. A futárcímke elkészültekor a csomaghoz rögzül; a havi elszámolásban a rendelés alapdíjjal együtt mutatja a fedezetet. Az ügyfél nem látja.</p>
           <div class="form-grid">${Object.entries(d.carriers).map(([k, name]) => ui.field({ name: `cost_${k}`, label: name, type: 'number', min: 0, optional: true, value: s.courier_costs[k] ?? '' }))}</div>
@@ -204,6 +232,8 @@
       for (const k of Object.keys(d.carriers)) delete body[`cost_${k}`];
       if (body.block_id === undefined) body.block_id = null;
       if (body.bank_account_id === undefined) body.bank_account_id = null;
+      if (body.fx_spread_pct === undefined || body.fx_spread_pct === '') body.fx_spread_pct = null;
+      else body.fx_spread_pct = Number(body.fx_spread_pct);
       const btn = root.querySelector('[form="bs-form"]');
       btn.setAttribute('aria-busy', 'true');
       try {
@@ -216,6 +246,11 @@
       test: async (el) => ui.run(el, async () => {
         const r = await api.post('/api/billing-settings/test', {});
         ui.toast(r.message, r.ok ? 'ok' : 'error');
+      }),
+      'fx-refresh': async (el) => ui.run(el, async () => {
+        const r = await api.post('/api/fx-rates/refresh', {});
+        ui.toast(`MNB árfolyam lekérve (${fmt.int(r.fetched)} árfolyam).`, 'ok');
+        FL.reload();
       }),
     });
   }

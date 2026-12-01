@@ -150,6 +150,8 @@ export function register(r) {
     feeItems: C.FEE_ITEMS,
     correction: C.CORRECTION,
     currencies: C.CURRENCIES,
+    fxRateTypes: C.FX_RATE_TYPES,
+    fxInvoiceHour: C.FX_INVOICE_HOUR,
     notifications: C.NOTIFICATIONS,
     frequencies: C.FREQUENCIES,
     reportFormats: C.REPORT_FORMATS,

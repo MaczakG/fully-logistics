@@ -11,11 +11,12 @@
 // Staff may read; the shift lead and the administrator change master data.
 
 import { all, batch, first, run, stmt } from '../lib/db.js';
-import { badRequest, conflict, notFound } from '../lib/http.js';
+import { badRequest, conflict, forbidden, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
 import { LEADS, STAFF } from '../lib/perm.js';
-import { BARCODE_TYPES, LOCATION_KINDS, PACKAGING_KINDS, STORAGE_MODES } from '../lib/constants.js';
+import { BARCODE_TYPES, CURRENCIES, FX_RATE_TYPES, LOCATION_KINDS, PACKAGING_KINDS, STORAGE_MODES } from '../lib/constants.js';
+import { spreadOf } from '../lib/fx.js';
 import { readUpload, storeFile } from '../lib/files.js';
 import { normCode, productByCode, searchProducts } from '../lib/wms.js';
 import { nowIso } from '../lib/time.js';
@@ -54,7 +55,20 @@ const CLIENT = {
   city: { type: 'str', max: 80, default: '' },
   address: { type: 'str', max: 200, default: '' },
   billing_email: { type: 'str', max: 300, default: '' },
+  // the currency of its prices and its invoice, and the rate it is billed at (administrator)
+  currency: { type: 'enum', values: CURRENCIES, default: 'HUF' },
+  fx_rate_type: { type: 'enum', values: Object.keys(FX_RATE_TYPES), default: 'mid' },
 };
+// The currency and the kind of rate are the administrator's (like the prices); buying or selling
+// needs the spread of the billing settings.
+async function checkCurrency(ctx, d, current = { currency: 'HUF', fx_rate_type: 'mid' }) {
+  const changed = (d.currency !== undefined && d.currency !== current.currency) || (d.fx_rate_type !== undefined && d.fx_rate_type !== current.fx_rate_type);
+  if (!changed) return;
+  if (ctx.user.role_key !== 'admin') throw forbidden('A számlázási pénznemet és az árfolyamot az adminisztrátor állítja be.');
+  if (d.fx_rate_type && d.fx_rate_type !== 'mid' && !((await spreadOf(ctx.env.DB)) > 0)) {
+    throw badRequest('A vételi és az eladási árfolyamhoz előbb add meg az eltérést a Számlázás beállításaiban.', { fx_rate_type: 'Nincs beállítva az eltérés.' });
+  }
+}
 const clientRow = async (db, id) => {
   const c = await first(db, `SELECT c.*, (SELECT COUNT(*) FROM products WHERE client_id = c.id) AS products FROM clients c WHERE c.id = ?`, id);
   if (!c) throw notFound('Az ügyfél nem található.');
@@ -173,17 +187,19 @@ export function register(r) {
     const d = validate(await ctx.body(), CLIENT);
     d.code = d.code.toUpperCase();
     if (await first(ctx.env.DB, 'SELECT id FROM clients WHERE code = ?', d.code)) throw conflict('Ez az ügyfélkód már foglalt.', { code: 'Foglalt kód.' });
+    await checkCurrency(ctx, d);
     const res = await run(ctx.env.DB, `INSERT INTO clients (code, name, email, phone, track_lot, track_expiry, track_serial, active, notes,
-        billing_name, tax_number, eu_vat_number, country, zip, city, address, billing_email)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.code, d.name, d.email, d.phone, d.track_lot ? 1 : 0, d.track_expiry ? 1 : 0, d.track_serial ? 1 : 0, d.active ? 1 : 0, d.notes,
-    d.billing_name, d.tax_number, d.eu_vat_number, (d.country || 'HU').toUpperCase(), d.zip, d.city, d.address, d.billing_email);
+        billing_name, tax_number, eu_vat_number, country, zip, city, address, billing_email, currency, fx_rate_type)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.code, d.name, d.email, d.phone, d.track_lot ? 1 : 0, d.track_expiry ? 1 : 0, d.track_serial ? 1 : 0, d.active ? 1 : 0, d.notes,
+    d.billing_name, d.tax_number, d.eu_vat_number, (d.country || 'HU').toUpperCase(), d.zip, d.city, d.address, d.billing_email, d.currency || 'HUF', d.fx_rate_type || 'mid');
     await audit(ctx, { module: 'clients', action: 'create', entity: 'client', entityId: res.meta.last_row_id, summary: `Új ügyfél: ${d.name}` });
     return clientRow(ctx.env.DB, res.meta.last_row_id);
   }, { roles: LEADS });
   r.patch('/api/clients/:id', async (ctx) => {
     const id = idOf(ctx, 'Az ügyfél');
-    await clientRow(ctx.env.DB, id);
+    const current = await clientRow(ctx.env.DB, id);
     const d = validate(await ctx.body(), CLIENT, { partial: true });
+    await checkCurrency(ctx, d, current);
     if (d.code) {
       d.code = d.code.toUpperCase();
       if (await first(ctx.env.DB, 'SELECT id FROM clients WHERE code = ? AND id <> ?', d.code, id)) throw conflict('Ez az ügyfélkód már foglalt.', { code: 'Foglalt kód.' });

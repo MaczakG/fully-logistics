@@ -108,7 +108,13 @@ export const FEE_ITEMS = [
 ];
 // A correction is a ledger row with an amount, by the administrator, with a reason.
 export const CORRECTION = { key: 'correction', label: 'Korrekció', unit: 'tétel', step: 'Kézi', manual: ['admin'] };
-export const CURRENCIES = ['HUF', 'EUR'];
+// The currencies a client can be priced and invoiced in (each has an MNB official rate).
+export const CURRENCIES = ['HUF', 'EUR', 'USD', 'GBP', 'CHF', 'CZK', 'PLN', 'RON'];
+// The rate a client in another currency is billed at: the MNB official (middle) rate, or the
+// buying or selling rate (the middle rate less or plus the spread set in Beállítások > Számlázás).
+export const FX_RATE_TYPES = { mid: 'MNB középárfolyam', buy: 'Vételi árfolyam (MNB közép − eltérés)', sell: 'Eladási árfolyam (MNB közép + eltérés)' };
+// A foreign-currency invoice is made from this hour (Budapest), with the MNB rate of that day.
+export const FX_INVOICE_HOUR = 15;
 
 // What a client can get from us (Értesítések tab of the client's page). Reports go out on their
 // schedule (frequencies, hour) as an attachment (formats); events when they happen. threshold: the

@@ -12,6 +12,8 @@ import { decryptJson, encryptJson } from './crypto.js';
 import { storeFile } from './files.js';
 import { conflict, HttpError, notFound } from './http.js';
 import { integrationLog } from './audit.js';
+import { convertLines, fxFor, invoiceOpen, needsRate, rateCurrencies, rateTypeLabel, refreshRates, spreadOf } from './fx.js';
+import { FX_INVOICE_HOUR } from './constants.js';
 import * as billingo from '../integrations/invoicing/billingo.js';
 
 // A storage fee of a location type (Helytípusok): 'storage_type:<id>', priced like the others.
@@ -45,6 +47,13 @@ export function roundHuf(x) {
   return r === 0 ? 0 : n < 0 ? -r : r;
 }
 const round2 = (x) => Math.round((Number(x) || 0) * 100) / 100;
+// An invoice amount: whole forints, cents of a foreign currency.
+export function roundAmount(x, currency = 'HUF') {
+  if (currency === 'HUF') return roundHuf(x);
+  const n = Number(x) || 0;
+  const r = Math.round(Math.round(Math.abs(n) * 10000) / 100) / 100;
+  return r === 0 ? 0 : n < 0 ? -r : r;
+}
 
 /* ------------------------------------------------------------ the ledger */
 // One automatic row; key makes it once only (a step done twice, a retried request).
@@ -131,9 +140,14 @@ export function priceOn(prices, item, day) {
 }
 
 /* ------------------------------------------------------------ the statement of a month */
-// -> { period, lines: [{ item, name, unit, qty, price, currency, amount }], net, currency, currencies, missing: [labels], entries }
-export async function computeStatement(db, clientId, period) {
+// The month's lines in the currency of their prices (raw), then in the client's currency at the
+// client's kind of rate (fx: the latest rates when not given; the invoice gives the day's).
+// -> { period, lines: [{ item, name, unit, qty, price, currency, amount, orig? }], raw, net, currency,
+//      fx, fx_needed, missing: [labels], entries }
+export async function computeStatement(db, clientId, period, { fx } = {}) {
   const { from, to } = monthRange(period);
+  const client = (await first(db, 'SELECT currency, fx_rate_type FROM clients WHERE id = ?', clientId)) || {};
+  const target = client.currency || 'HUF';
   const entries = await all(db, `SELECT e.*, u.name AS created_by_name FROM billing_entries e LEFT JOIN users u ON u.id = e.created_by
     WHERE e.client_id = ? AND e.day >= ? AND e.day <= ? ORDER BY e.day, e.id`, clientId, from, to);
   const prices = await pricesOf(db, clientId);
@@ -145,7 +159,7 @@ export async function computeStatement(db, clientId, period) {
     e.label = f.label;
     let price = null;
     let currency = 'HUF';
-    if (e.unit_price != null) price = e.unit_price;
+    if (e.unit_price != null) { price = e.unit_price; currency = e.currency || 'HUF'; }
     else {
       const p = priceOn(prices, e.item, e.day);
       if (p) { price = p.price; currency = p.currency; } else missing.add(f.label);
@@ -163,17 +177,13 @@ export async function computeStatement(db, clientId, period) {
   }
   const lines = [...groups.values()].sort((a, b) => (a.order < 0 ? 99 : a.order) - (b.order < 0 ? 99 : b.order) || a.name.localeCompare(b.name, 'hu'));
   for (const l of lines) { if (l.price == null) l.amount = null; delete l.order; }
-  const subtotal = round2(lines.reduce((a, l) => a + (l.amount || 0), 0));
   const min = priceOn(prices, 'minimum_monthly', to);
-  if (min && subtotal < min.price) {
-    lines.push({ item: 'minimum_monthly', name: 'Minimum havi díj kiegészítés', unit: 'hó', qty: 1, price: round2(min.price - subtotal), currency: min.currency, amount: round2(min.price - subtotal),
-      note: `A havi díjak összege (${subtotal}) a minimum (${min.price}) alatt maradt.` });
-  }
-  const currencies = [...new Set(lines.filter((l) => l.currency).map((l) => l.currency))];
+  const raw = { lines, minimum: min ? { price: min.price, currency: min.currency } : null };
+  const rate = fx || await fxFor(db, { type: client.fx_rate_type || 'mid', currencies: rateCurrencies(raw, target) });
+  const out = convertLines(raw, target, rate);
   return {
-    period, lines, entries, missing: [...missing],
-    net: round2(lines.reduce((a, l) => a + (l.amount || 0), 0)),
-    currency: currencies[0] || 'HUF', currencies,
+    period, lines: out.lines, raw, entries, missing: [...missing, ...out.missing],
+    net: out.net, currency: target, fx: rate, fx_needed: needsRate(raw, target),
   };
 }
 
@@ -197,7 +207,7 @@ export const monthOver = (period, today = budapestDate()) => monthRange(period).
 /* ------------------------------------------------------------ settings (Beállítások > Számlázás) */
 const SETTINGS_KEY = 'billing';
 const SECRET_KEY = 'billing_secret';
-export const BILLING_DEFAULTS = { block_id: '', bank_account_id: '', e_invoice: false, language: 'hu', fulfillment_date: 'period_end', send_email: false, due_days: 8, vat_pct: 27, courier_costs: {} };
+export const BILLING_DEFAULTS = { block_id: '', bank_account_id: '', e_invoice: false, language: 'hu', fulfillment_date: 'period_end', send_email: false, due_days: 8, vat_pct: 27, fx_spread_pct: null, courier_costs: {} };
 
 export async function billingSettings(env) {
   const s = { ...BILLING_DEFAULTS, ...((await getSetting(env.DB, SETTINGS_KEY, {})) || {}) };
@@ -229,13 +239,14 @@ const plain = (n) => String(round2(n)).replace('.', ',').replace(/\B(?=(\d{3})+(
 // Statement lines -> invoice items. An item's net is the line's rounded amount; its unit price
 // (2 decimals for Billingo) times its quantity must round to exactly that, otherwise the item is
 // "1 tétel" at the line amount with the quantity in the comment.
-export function invoiceItems(lines, vatPct, decimals = 2) {
+export function invoiceItems(lines, vatPct, decimals = 2, currency = 'HUF') {
   const scale = 10 ** decimals;
-  return lines.filter((l) => roundHuf(l.amount) !== 0).map((l) => {
-    const amount = roundHuf(l.amount);
+  const round = (x) => roundAmount(x, currency);
+  return lines.filter((l) => round(l.amount) !== 0).map((l) => {
+    const amount = round(l.amount);
     const qty = Number(l.qty);
     const unitPrice = Math.round(Number(l.price) * scale) / scale;
-    const exact = qty > 0 && roundHuf(qty * unitPrice) === amount;
+    const exact = qty > 0 && round(qty * unitPrice) === amount;
     return {
       name: l.name,
       qty: exact ? qty : 1,
@@ -256,22 +267,59 @@ export function fulfillmentDate(mode, { periodEnd, issueDate, dueDate }) {
   return dueDate > latest ? latest : dueDate;
 }
 
+// The lines of an approved month before conversion (a month approved before 0009: its lines).
+const sourceOf = (st) => (st.source ? JSON.parse(st.source) : { lines: JSON.parse(st.lines || '[]'), minimum: null });
+
+// A month in a foreign currency, or with lines priced in one, is invoiced from FX_INVOICE_HOUR with
+// the MNB rate of the day (fetched now; the stored one of today if the MNB does not answer). Its
+// lines are converted again at that rate and frozen with it.
+async function rateTheInvoice(ctx, st, client, { fetch, now }) {
+  const db = ctx.env.DB;
+  const raw = sourceOf(st);
+  const target = st.currency || 'HUF';
+  if (!needsRate(raw, target)) return { st, rate: null };
+  if (!invoiceOpen(now)) throw conflict(`Devizás számla ${FX_INVOICE_HOUR}:00 után állítható ki, a napi MNB árfolyammal.`);
+  const day = budapestDate(now);
+  const currencies = rateCurrencies(raw, target);
+  try {
+    await refreshRates(ctx.env, { day, currencies, fetch });
+  } catch (err) {
+    const stored = await first(db, `SELECT COUNT(*) AS n FROM fx_rates WHERE day = ? AND currency IN (${currencies.map(() => '?').join(', ')})`, day, ...currencies);
+    if (stored.n < currencies.length) throw conflict(`Nem sikerült lekérni a mai MNB árfolyamot: ${err.message}`);
+  }
+  const fx = await fxFor(db, { type: client.fx_rate_type || 'mid', day, currencies });
+  const out = convertLines(raw, target, fx);
+  if (out.missing.length) throw conflict(`Hiányzik: ${out.missing.join(', ')}.`);
+  const fxCurrency = target !== 'HUF' ? target : currencies[0];
+  await run(db, 'UPDATE statements SET lines = ?, net = ?, fx_currency = ?, fx_rate = ?, fx_day = ?, fx_type = ? WHERE id = ?',
+    JSON.stringify(out.lines), out.net, fxCurrency, fx.rates[fxCurrency], fx.days[fxCurrency], fx.type, st.id);
+  return {
+    st: { ...st, lines: JSON.stringify(out.lines), net: out.net },
+    rate: { currency: fxCurrency, rate: fx.rates[fxCurrency], day: fx.days[fxCurrency], label: rateTypeLabel(fx.type, fx.spread) },
+  };
+}
+
 // Creates the invoice of an approved statement in Billingo, stores its PDF. A previous attempt
 // that ended without an answer is looked up by its reference first (no double invoice).
-export async function issueInvoice(ctx, statementId, { fetch } = {}) {
+export async function issueInvoice(ctx, statementId, { fetch, rateFetch, now: at = new Date() } = {}) {
   const db = ctx.env.DB;
-  const st = await first(db, 'SELECT * FROM statements WHERE id = ?', statementId);
+  const now = new Date(at);
+  let st = await first(db, 'SELECT * FROM statements WHERE id = ?', statementId);
   if (!st) throw notFound('Az elszámolás nem található.');
   if (st.status === 'invoiced' && st.invoice_document_id) throw conflict(`Ez a hónap már számlázva: ${st.invoice_number}.`);
   const client = await first(db, 'SELECT * FROM clients WHERE id = ?', st.client_id);
   const { settings, credentials, configured } = await billingSettings(ctx.env);
   if (!configured) throw conflict('A Billingo nincs beállítva (Beállítások > Számlázás).');
+  const currency = st.currency || 'HUF';
+  let rate = null;
+  if (!st.invoice_attempted) ({ st, rate } = await rateTheInvoice(ctx, st, client, { fetch: rateFetch, now }));
+  else if (st.fx_rate) rate = { currency: st.fx_currency, rate: st.fx_rate, day: st.fx_day, label: rateTypeLabel(st.fx_type || 'mid', await spreadOf(db)) };
   const lines = JSON.parse(st.lines || '[]');
-  const items = invoiceItems(lines, settings.vat_pct);
+  const items = invoiceItems(lines, settings.vat_pct, 2, currency);
   if (!items.length) throw conflict('Nincs számlázható tétel.');
-  const net = items.reduce((a, i) => a + i.net, 0);
-  const vat = items.reduce((a, i) => a + roundHuf((i.net * i.vatPct) / 100), 0);
-  const today = budapestDate();
+  const net = roundAmount(items.reduce((a, i) => a + i.net, 0), currency);
+  const vat = roundAmount(items.reduce((a, i) => a + roundAmount((i.net * i.vatPct) / 100, currency), 0), currency);
+  const today = budapestDate(now);
   const due = addDays(today, Number(settings.due_days) || 8);
   const periodEnd = monthRange(st.period).to;
   const pick = (a, b) => String(a || '').trim() || String(b || '').trim();
@@ -282,15 +330,17 @@ export async function issueInvoice(ctx, statementId, { fetch } = {}) {
     issueDate: today,
     fulfillmentDate: fulfillmentDate(settings.fulfillment_date, { periodEnd, issueDate: today, dueDate: due }),
     dueDate: due,
-    currency: st.currency,
+    currency,
+    conversionRate: currency !== 'HUF' && rate ? rate.rate : 1,
     language: settings.language || 'hu',
-    comment: `Raktári és logisztikai szolgáltatások, ${periodLabel(st.period)}.`,
+    comment: `Raktári és logisztikai szolgáltatások, ${periodLabel(st.period)}.${currency !== 'HUF' && rate
+      ? ` Árfolyam: 1 ${currency} = ${String(rate.rate).replace('.', ',')} Ft (${rate.label}, ${rate.day}).` : ''}`,
     buyer: {
       name: pick(client.billing_name, client.name), country: (client.country || 'HU').toUpperCase(), zip: client.zip, city: client.city, address: client.address,
       email: pick(client.billing_email, client.email), taxNumber: client.tax_number, euVatNumber: client.eu_vat_number,
     },
     items,
-    totals: { net, vat, gross: net + vat },
+    totals: { net, vat, gross: roundAmount(net + vat, currency) },
   };
   if (!doc.buyer.zip || !doc.buyer.city || !doc.buyer.address) throw conflict('Hiányzik az ügyfél számlázási címe (ügyfél adatlapja, Adatok fül).');
   await run(db, 'UPDATE statements SET invoice_attempted = 1, invoice_error = NULL WHERE id = ?', st.id);

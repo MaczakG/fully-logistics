@@ -71,6 +71,10 @@
     ${ui.field({ name: 'city', label: 'Város', optional: true, value: c.city })}
     ${ui.field({ name: 'address', label: 'Cím', optional: true, value: c.address, span: 2 })}
     ${ui.field({ name: 'billing_email', label: 'Számlázási e-mail', optional: true, value: c.billing_email, hint: 'Ide küldi a Billingo a számlát, ha be van kapcsolva. Üresen az értesítési e-mail.', span: 2 })}
+    ${ui.field({ name: 'currency', label: 'Pénznem (díjtábla és számla)', type: 'select', value: c.currency || 'HUF', options: FL.state.meta.currencies.map((x) => [x, x === 'HUF' ? 'HUF (forint)' : x]),
+    hint: 'A díjtábla árai és a számla ebben a pénznemben vannak. Csak az adminisztrátor módosíthatja.' })}
+    ${ui.field({ name: 'fx_rate_type', label: 'Árfolyam', type: 'select', value: c.fx_rate_type || 'mid', options: Object.entries(FL.state.meta.fxRateTypes),
+    hint: `Devizás számlánál: a számla ${FL.state.meta.fxInvoiceHour}:00 után készül, a kiállítás napi MNB árfolyamával. A vételi és az eladási eltérés a Számlázás beállításaiban.`, span: 2 })}
   </div></section>`;
 
   function clientDialog() {
@@ -129,6 +133,7 @@
   function priceTab(c, d) {
     const admin = FL.role() === 'admin';
     const money = (p) => (p ? `${fmt.num(p.price, Number.isInteger(p.price) ? 0 : 2)} ${p.currency === 'HUF' ? 'Ft' : p.currency}` : '');
+    const cur = d.currency === 'HUF' ? 'forint' : d.currency;
     const columns = [
       { key: 'label', label: 'Díjtétel', render: (f) => html`<b>${f.label}</b>` },
       { key: 'unit', label: 'Egység', render: (f) => f.unit },
@@ -139,7 +144,9 @@
       { key: 'note', label: 'Megjegyzés', cls: 'muted', render: (f) => f.note || '' },
       { key: 'act', label: '', cls: 'w-actions', render: (f) => (f.listPrice ? '' : html`<button class="btn btn--sm" type="button" data-action="price" data-item="${f.key}" ${admin ? FL.raw('data-row-open') : ''}>${admin ? 'Új ár' : 'Előzmények'}</button>`) },
     ];
-    return html`<p class="small muted">A díjtételek a meglévő szkennelésekből keletkeznek (Számlázás). Egy napra az a nettó egységár érvényes, amelyik legkésőbb attól a naptól érvényes; árat az adminisztrátor állít be.</p>
+    return html`<p class="small muted">A díjtételek a meglévő szkennelésekből keletkeznek (Számlázás). Egy napra az a nettó egységár érvényes, amelyik legkésőbb attól a naptól érvényes; árat az adminisztrátor állít be.
+        Pénznem: <b>${cur}</b>${d.currency === 'HUF' ? '' : html`, árfolyam: ${d.fx_label}`} (az Adatok fülön állítható).</p>
+      ${d.other_currency ? ui.notice(html`${fmt.int(d.other_currency)} ár más pénznemben van megadva, mint az ügyfélé (${d.currency}). A számlán a kiállítás napi MNB árfolyamon ${d.currency}-ra váltjuk; ha a díjtábla szerint ${d.currency}-ban kell, adj meg új árat.`, 'warn') : ''}
       ${ui.table({ caption: 'Díjtábla', rows: d.items, columns })}`;
   }
 
@@ -160,14 +167,13 @@
           hideSubmit: !admin,
           submitLabel: 'Ár mentése',
           body: html`${admin ? html`<div class="form-grid">
-              ${ui.field({ name: 'price', label: 'Nettó egységár', type: 'number', min: 0, required: true, value: f.current ? f.current.price : '' })}
-              ${ui.field({ name: 'currency', label: 'Pénznem', type: 'select', value: f.current ? f.current.currency : 'HUF', options: FL.state.meta.currencies.map((x) => [x, x]) })}
+              ${ui.field({ name: 'price', label: `Nettó egységár (${d.currency === 'HUF' ? 'Ft' : d.currency})`, type: 'number', min: 0, required: true, value: f.current && f.current.currency === d.currency ? f.current.price : '' })}
               ${ui.field({ name: 'valid_from', label: 'Érvényesség kezdete', type: 'date', required: true, value: f.current ? nextMonth() : `${new Date().getFullYear()}-01-01` })}
             </div>${f.note ? html`<p class="small muted">${f.note}</p>` : ''}` : ''}
             <section class="panel"><h2>Előzmények</h2>${history}</section>`,
           onSubmit: async (form) => {
             const v = ui.formValues(form);
-            await api.post(`/api/clients/${c.id}/prices`, { item: f.key, price: Number(v.price), currency: v.currency, valid_from: v.valid_from });
+            await api.post(`/api/clients/${c.id}/prices`, { item: f.key, price: Number(v.price), valid_from: v.valid_from });
             ui.toast('Ár mentve.', 'ok');
             FL.reload();
           },

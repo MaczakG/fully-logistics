@@ -120,7 +120,8 @@ export function documentBody(doc, partnerId, settings = {}) {
     payment_method: 'wire_transfer',
     language: settings.language || doc.language || 'hu',
     currency: doc.currency,
-    conversion_rate: 1,
+    // forints for 1 unit of a foreign currency (the MNB rate of the day of the client's kind)
+    conversion_rate: doc.currency === 'HUF' ? 1 : Number(doc.conversionRate) || 1,
     electronic: !!settings.e_invoice,
     paid: false,
     items: doc.items.map((it) => {
@@ -215,8 +216,9 @@ export async function issue(doc, { credentials = {}, settings = {}, fetch: f = d
     recovered: false,
     warnings,
   };
-  if (result.gross != null && Math.abs(result.gross - doc.totals.gross) >= 0.5) {
-    warnings.push(`A Billingo bruttó végösszege (${result.gross} Ft) eltér az elszámolásétól (${doc.totals.gross} Ft).`);
+  if (result.gross != null && Math.abs(result.gross - doc.totals.gross) >= (doc.currency === 'HUF' ? 0.5 : 0.005)) {
+    const unit = doc.currency === 'HUF' ? 'Ft' : doc.currency;
+    warnings.push(`A Billingo bruttó végösszege (${result.gross} ${unit}) eltér az elszámolásétól (${doc.totals.gross} ${unit}).`);
   }
   // From here on the invoice exists: problems only become warnings.
   if (settings.send_email && doc.buyer.email) {

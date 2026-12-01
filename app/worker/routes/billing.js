@@ -1,7 +1,7 @@
 // Számlázás (docs/specifikacio.md 12., lib/billing.js).
 //
 //   GET  /api/clients/:id/prices                 the price table: every fee item, its current price and history
-//   POST /api/clients/:id/prices                 { item, price, currency, valid_from }   a price from a day (admin)
+//   POST /api/clients/:id/prices                 { item, price, valid_from }   a price from a day, in the client's currency (admin)
 //   DELETE /api/prices/:id                       a price not used by a closed month (admin)
 //   GET  /api/billing?period=YYYY-MM             the month of every client: amount, missing prices, state, margin
 //   GET  /api/billing/:clientId/:period          a client's month: lines, ledger rows, state
@@ -12,13 +12,14 @@
 //   POST /api/billing/:clientId/:period/invoice  the invoice in Billingo (admin)
 //   GET/PUT /api/billing-settings, POST /api/billing-settings/test   Billingo, VAT, courier costs (admin)
 //   GET  /api/costs?period=                      the client portal: its month so far, item by item
+//   GET  /api/fx-rates, POST /api/fx-rates/refresh   the latest MNB rates; fetch them now (admin)
 
 import { all, first, run } from '../lib/db.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
 import { ADMIN, LEADS } from '../lib/perm.js';
-import { CARRIERS, CORRECTION, CURRENCIES, FEE_ITEMS } from '../lib/constants.js';
+import { CARRIERS, CORRECTION, FEE_ITEMS, FX_INVOICE_HOUR } from '../lib/constants.js';
 import { budapestDate, isDate, monthRange, nowIso } from '../lib/time.js';
 import { maskCredentials } from '../lib/crypto.js';
 import { registerJob } from '../cron.js';
@@ -26,8 +27,10 @@ import {
   BILLING_DEFAULTS, billingSettings, computeStatement, feeItem, feeItemsWithTypes, issueInvoice, locationTypes, marginOf, monthOver, pricesOf, priceOn, saveBillingSettings,
   statementRow, storageSnapshot, testBilling,
 } from '../lib/billing.js';
+import { FOREIGN, fxFor, invoiceOpen, latestRates, rateTypeLabel, ratesJob, refreshRates, spreadOf } from '../lib/fx.js';
 
 registerJob('5 * * * *', 'storage-snapshot', (env) => storageSnapshot(env));
+registerJob('5 * * * *', 'fx-rates', (env) => ratesJob(env));
 
 const PERIOD = /^\d{4}-(0[1-9]|1[0-2])$/;
 const periodOf = (s) => {
@@ -42,19 +45,37 @@ async function clientOf(db, id) {
   return c;
 }
 
-// A client's month: frozen when approved, else computed from the ledger now.
+// A client's month: frozen when approved, else computed from the ledger now. fx: the currency,
+// the kind of rate, the forints of 1 unit (the invoice's once made, else the latest) and whether a
+// rate is needed (then the invoice is made from FX_INVOICE_HOUR with the day's MNB rate).
 async function monthOf(db, client, period) {
   const st = await statementRow(db, client.id, period);
   const live = await computeStatement(db, client.id, period);
+  const currency = st ? st.currency : live.currency;
+  const needed = st ? (currency !== 'HUF' || !!st.fx_rate || (st.source ? JSON.parse(st.source).lines.some((l) => l.currency && l.currency !== currency) : false)) : live.fx_needed;
+  const latest = currency === 'HUF' ? null : await fxFor(db, { type: client.fx_rate_type || 'mid', currencies: [currency] });
+  const fx = {
+    needed,
+    currency,
+    type: st && st.fx_type ? st.fx_type : client.fx_rate_type || 'mid',
+    label: rateTypeLabel(st && st.fx_type ? st.fx_type : client.fx_rate_type || 'mid', await spreadOf(db)),
+    rate: st && st.fx_rate ? st.fx_rate : latest ? latest.rates[currency] ?? null : null,
+    day: st && st.fx_day ? st.fx_day : latest ? latest.days[currency] ?? null : null,
+    rate_currency: st && st.fx_currency ? st.fx_currency : currency,
+    fixed: !!(st && st.fx_rate),
+    invoice_hour: FX_INVOICE_HOUR,
+    invoice_open: invoiceOpen(),
+  };
   return {
     client: { id: client.id, code: client.code, name: client.name },
     period,
     status: st ? st.status : 'open',
-    statement: st ? { ...st, lines: undefined } : null,
+    statement: st ? { ...st, lines: undefined, source: undefined } : null,
     lines: st ? st.lines : live.lines,
     net: st ? st.net : live.net,
-    currency: st ? st.currency : live.currency,
-    currencies: live.currencies,
+    currency,
+    fx,
+    huf_rate: currency === 'HUF' ? 1 : fx.rate,
     missing: st ? [] : live.missing,
     entries: live.entries,
     month_over: monthOver(period),
@@ -69,6 +90,10 @@ export function register(r) {
     const prices = await pricesOf(db, c.id);
     const today = budapestDate();
     return {
+      currency: c.currency || 'HUF',
+      fx_rate_type: c.fx_rate_type || 'mid',
+      fx_label: rateTypeLabel(c.fx_rate_type || 'mid', await spreadOf(db)),
+      other_currency: prices.filter((p) => p.currency !== (c.currency || 'HUF') && (p.valid_from > today || priceOn(prices, p.item, today) === p)).length,
       items: (await feeItemsWithTypes(db)).map((f) => ({
         ...f,
         current: f.listPrice ? null : priceOn(prices, f.key, today),
@@ -85,16 +110,17 @@ export function register(r) {
     const d = validate(await ctx.body(), {
       item: { type: 'enum', values: items, required: true },
       price: { type: 'num', min: 0, max: 100000000, required: true },
-      currency: { type: 'enum', values: CURRENCIES, default: 'HUF' },
       valid_from: { type: 'str', required: true, max: 10 },
     });
+    // the client's currency (its Adatok tab): every price of the client in it
+    d.currency = c.currency || 'HUF';
     if (!isDate(d.valid_from)) throw badRequest('Érvényesség kezdete: dátum.', { valid_from: 'ÉÉÉÉ-HH-NN.' });
     const closed = await first(db, "SELECT period FROM statements WHERE client_id = ? AND period >= ? ORDER BY period LIMIT 1", c.id, d.valid_from.slice(0, 7));
     if (closed) throw conflict(`A(z) ${closed.period} hónap már le van zárva: az ár csak a következő hónaptól érvényes.`, { valid_from: 'Lezárt hónap.' });
     await run(db, `INSERT INTO client_prices (client_id, item, price, currency, valid_from, created_by) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT (client_id, item, valid_from) DO UPDATE SET price = excluded.price, currency = excluded.currency, created_by = excluded.created_by, created_at = excluded.created_at`,
-    c.id, d.item, d.price, d.currency || 'HUF', d.valid_from, ctx.user.id);
-    await audit(ctx, { module: 'billing', action: 'price', entity: 'client', entityId: c.id, summary: `Ár: ${c.name}, ${feeItem(d.item, await locationTypes(db)).label} ${d.price} ${d.currency || 'HUF'} ${d.valid_from}-tól` });
+    c.id, d.item, d.price, d.currency, d.valid_from, ctx.user.id);
+    await audit(ctx, { module: 'billing', action: 'price', entity: 'client', entityId: c.id, summary: `Ár: ${c.name}, ${feeItem(d.item, await locationTypes(db)).label} ${d.price} ${d.currency} ${d.valid_from}-tól` });
     return { ok: true };
   }, { roles: ADMIN });
 
@@ -120,10 +146,13 @@ export function register(r) {
       const m = await monthOf(db, c, period);
       const margin = await marginOf(db, c.id, period);
       const orderFees = m.lines.filter((l) => l.item === 'order_base').reduce((a, l) => a + (l.amount || 0), 0);
+      // the margin in forints: the order fees at the month's rate (the latest while not invoiced)
+      const orderFeesHuf = m.huf_rate == null ? null : Math.round(orderFees * m.huf_rate * 100) / 100;
       items.push({
-        client_id: c.id, client_code: c.code, client_name: c.name, status: m.status, entries: m.entries.length, net: m.net, currency: m.currency,
+        client_id: c.id, client_code: c.code, client_name: c.name, status: m.status, entries: m.entries.length, net: m.net, currency: m.currency, huf_rate: m.huf_rate,
         missing: m.missing, invoice_number: m.statement ? m.statement.invoice_number : null, invoice_error: m.statement ? m.statement.invoice_error : null,
-        order_fees: orderFees, courier_cost: margin.courier_cost, parcels: margin.parcels, margin: Math.round((orderFees - margin.courier_cost) * 100) / 100,
+        order_fees: orderFees, courier_cost: margin.courier_cost, parcels: margin.parcels,
+        margin: orderFeesHuf == null ? null : Math.round((orderFeesHuf - margin.courier_cost) * 100) / 100,
       });
     }
     const conf = await billingSettings(ctx.env);
@@ -162,9 +191,11 @@ export function register(r) {
       qty = 1;
       unitPrice = d.amount;
     } else if (!qty) throw badRequest('Add meg a mennyiséget.', { qty: 'Kötelező.' });
-    const res = await run(db, `INSERT INTO billing_entries (client_id, item, qty, day, step, unit_price, note, manual, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`, c.id, d.item, qty, day, f.step, unitPrice, d.note.trim(), ctx.user.id);
-    await audit(ctx, { module: 'billing', action: 'entry', entity: 'client', entityId: c.id, summary: `${f.label}: ${c.name}, ${unitPrice != null ? `${unitPrice} Ft` : `${qty} ${f.unit}`} (${day})${d.note ? `: ${d.note}` : ''}` });
+    // a correction's amount is in the client's currency
+    const currency = unitPrice != null ? c.currency || 'HUF' : null;
+    const res = await run(db, `INSERT INTO billing_entries (client_id, item, qty, day, step, unit_price, currency, note, manual, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`, c.id, d.item, qty, day, f.step, unitPrice, currency, d.note.trim(), ctx.user.id);
+    await audit(ctx, { module: 'billing', action: 'entry', entity: 'client', entityId: c.id, summary: `${f.label}: ${c.name}, ${unitPrice != null ? `${unitPrice} ${currency}` : `${qty} ${f.unit}`} (${day})${d.note ? `: ${d.note}` : ''}` });
     return { id: res.meta.last_row_id };
   }, { roles: LEADS });
 
@@ -187,10 +218,10 @@ export function register(r) {
     if (!monthOver(period)) throw conflict('A hónap még nem ért véget.');
     if (await statementRow(db, c.id, period)) throw conflict('Ez a hónap már jóvá van hagyva.');
     const live = await computeStatement(db, c.id, period);
-    if (live.missing.length) throw conflict(`Nincs ár ezekre: ${live.missing.join(', ')}. Add meg a díjtáblában.`);
-    if (live.currencies.length > 1) throw conflict(`Egy hónap egy pénznemben számlázható; itt: ${live.currencies.join(', ')}.`);
-    await run(db, `INSERT INTO statements (client_id, period, status, currency, net, lines, approved_by, approved_at) VALUES (?, ?, 'approved', ?, ?, ?, ?, ?)`,
-      c.id, period, live.currency, live.net, JSON.stringify(live.lines), ctx.user.id, nowIso());
+    if (live.missing.length) throw conflict(`Hiányzik: ${live.missing.join(', ')}. Add meg a díjtáblában, illetve a számlázás beállításaiban.`);
+    // the lines at the latest rate; a month that needs a rate is converted again when invoiced
+    await run(db, `INSERT INTO statements (client_id, period, status, currency, net, lines, source, approved_by, approved_at) VALUES (?, ?, 'approved', ?, ?, ?, ?, ?, ?)`,
+      c.id, period, live.currency, live.net, JSON.stringify(live.lines), JSON.stringify(live.raw), ctx.user.id, nowIso());
     await audit(ctx, { module: 'billing', action: 'approve', entity: 'client', entityId: c.id, summary: `Havi zárás: ${c.name} ${period}, ${live.net} ${live.currency}` });
     return monthOf(db, c, period);
   }, { roles: ADMIN });
@@ -235,8 +266,12 @@ export function register(r) {
       fulfillment_date: { type: 'enum', values: ['period_end', 'issue_date', 'due_date'], default: 'period_end' },
       due_days: { type: 'int', min: 0, max: 120, default: 8 },
       vat_pct: { type: 'num', min: 0, max: 27, default: 27 },
+      fx_spread_pct: { type: 'num', min: 0, max: 20, nullable: true },
       api_key: { type: 'str', max: 200, default: '' },
     });
+    if (!(d.fx_spread_pct > 0) && await first(ctx.env.DB, "SELECT id FROM clients WHERE fx_rate_type <> 'mid' LIMIT 1")) {
+      throw badRequest('Van ügyfél vételi vagy eladási árfolyammal: az eltérés nem lehet üres.', { fx_spread_pct: 'Kötelező, amíg ügyfél vételi vagy eladási árfolyamon számláz.' });
+    }
     const costs = {};
     for (const k of Object.keys(CARRIERS)) {
       const v = body.courier_costs && body.courier_costs[k];
@@ -246,13 +281,30 @@ export function register(r) {
       costs[k] = n;
     }
     const { api_key: apiKey, ...settings } = d;
-    await saveBillingSettings(ctx.env, { ...BILLING_DEFAULTS, ...settings, block_id: settings.block_id || '', bank_account_id: settings.bank_account_id || '', courier_costs: costs }, apiKey.trim());
+    await saveBillingSettings(ctx.env, { ...BILLING_DEFAULTS, ...settings, block_id: settings.block_id || '', bank_account_id: settings.bank_account_id || '', fx_spread_pct: settings.fx_spread_pct ?? null, courier_costs: costs }, apiKey.trim());
     await audit(ctx, { module: 'billing', action: 'settings', entity: 'settings', summary: `Számlázási beállítások mentve${apiKey ? ' (új API kulcs)' : ''}` });
     const conf = await billingSettings(ctx.env);
     return { settings: conf.settings, api_key: maskCredentials(conf.credentials).api_key || '', configured: conf.configured, carriers: CARRIERS };
   }, { roles: ADMIN });
 
   r.post('/api/billing-settings/test', async (ctx) => testBilling(ctx.env), { roles: ADMIN });
+
+  /* ---------------- MNB rates */
+  const ratesOut = async (db) => ({
+    items: (await latestRates(db)).map((r) => ({ currency: r.currency, day: r.day, unit: r.unit, rate: r.rate, mid: Math.round((r.rate / (r.unit || 1)) * 10000) / 10000, fetched_at: r.fetched_at })),
+    spread: await spreadOf(db), invoice_hour: FX_INVOICE_HOUR, currencies: FOREIGN,
+  });
+  r.get('/api/fx-rates', async (ctx) => ratesOut(ctx.env.DB), { roles: LEADS });
+  r.post('/api/fx-rates/refresh', async (ctx) => {
+    let fetched;
+    try {
+      fetched = (await refreshRates(ctx.env)).length;
+    } catch (err) {
+      throw conflict(err.message);
+    }
+    await audit(ctx, { module: 'billing', action: 'fx_refresh', entity: 'settings', summary: `MNB árfolyam lekérve: ${fetched} árfolyam` });
+    return { fetched, ...(await ratesOut(ctx.env.DB)) };
+  }, { roles: ADMIN });
 
   /* ---------------- the client portal: its month so far */
   r.get('/api/costs', async (ctx) => {
