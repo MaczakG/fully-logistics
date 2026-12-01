@@ -148,3 +148,11 @@ test('a task left half done goes back to open (shift lead)', async () => {
   const back = ok(await lead.post(`/api/transfers/${task.id}/reset`));
   assert.deepEqual([back.status, back.user_id], ['open', null]);
 });
+
+test('Rendeléstörténet: a transfer task\'s sheet with its movements', async () => {
+  const done = ok(await lead.get('/api/history?type=ATT')).items;
+  assert.ok(done.length && done.every((d) => d.type === 'ATT' && d.closed));
+  const sheet = ok(await lead.get(`/api/history/att/${done[0].id}`));
+  assert.equal(sheet.doc.number, done[0].number);
+  assert.ok(sheet.movements.length && sheet.movements.every((m) => m.to_code === sheet.doc.to_code));
+});

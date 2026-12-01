@@ -1,5 +1,6 @@
-/* Készlet (#/keszlet): stock by location, what waits for putaway; Mozgásnapló (#/keszlet/mozgasok)
-   and Szkennelésnapló (#/keszlet/szkennelesek): every movement and every scan (0. Naplózás). */
+/* Készlet (#/keszlet): stock by location, what waits for putaway; Szkennelésnapló
+   (#/keszlet/szkennelesek): every scan (0. Naplózás). The movements are on their documents
+   (Rendeléstörténet, views/history.js) and on the article's page. */
 (() => {
   'use strict';
   const FL = window.FL;
@@ -24,7 +25,7 @@
       { key: 'location_kind', label: 'Helytípus', render: (s) => FL.state.meta.locationKinds[s.location_kind] },
       { key: 'unit', label: 'Egység', render: (s) => (s.unit ? html`<span class="mono">${s.unit}</span>` : '') },
       { key: 'client_code', label: 'Ügyfél' },
-      { key: 'sku', label: 'Cikkszám', render: (s) => html`<span class="mono">${s.sku}</span>` },
+      { key: 'sku', label: 'Cikkszám', render: (s) => (FL.isLead() ? html`<a class="mono" href="#/torzsadatok/cikkek/${s.product_id}">${s.sku}</a>` : html`<span class="mono">${s.sku}</span>`) },
       { key: 'name', label: 'Megnevezés' },
       { key: 'lot', label: 'LOT' },
       { key: 'expiry', label: 'Lejárat', render: (s) => (s.expiry ? fmt.date(s.expiry) : '') },
@@ -46,37 +47,6 @@
       ${ui.table({ caption: 'Készlet', rows: data.items, columns, empty: 'Nincs a szűrésnek megfelelő készlet.' })}`);
     filterForm(root, '#/keszlet', ['q', 'client_id', 'status', 'kind']);
     ui.bind(root, { export: () => ui.exportCsv('keszlet', columns, data.items) });
-  }
-
-  async function movements(root, ctx) {
-    const q = ctx.query.get('q') || '';
-    const reason = ctx.query.get('reason') || '';
-    const { items } = await api.get('/api/movements', { q, reason });
-    const reasons = FL.state.meta.movementReasons;
-    const columns = [
-      { key: 'at', label: 'Időpont', render: (m) => fmt.dateTime(m.at) },
-      { key: 'reason', label: 'Mozgás', render: (m) => reasons[m.reason] || m.reason },
-      { key: 'sku', label: 'Cikkszám', render: (m) => html`<span class="mono">${m.sku || ''}</span>` },
-      { key: 'product_name', label: 'Megnevezés' },
-      { key: 'qty', label: 'Mennyiség', align: 'r', cls: 'num', render: (m) => fmt.int(m.qty) },
-      { key: 'from_code', label: 'Honnan', render: (m) => html`<span class="mono">${m.from_code || ''}</span>` },
-      { key: 'to_code', label: 'Hova', render: (m) => html`<span class="mono">${m.to_code || ''}</span>` },
-      { key: 'unit', label: 'Egység', render: (m) => html`<span class="mono">${m.unit || ''}</span>` },
-      { key: 'lot', label: 'LOT' },
-      { key: 'user_name', label: 'Felhasználó' },
-      { key: 'device', label: 'Eszköz' },
-      { key: 'note', label: 'Megjegyzés' },
-    ];
-    root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Mozgásnapló', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
-      <form class="toolbar" data-filters role="search">
-        <div class="field field--grow"><label for="mv-q">Keresés</label><input class="input" id="mv-q" name="q" type="search" value="${q}" placeholder="Cikkszám, név, hely" autocomplete="off"></div>
-        ${ui.field({ name: 'reason', label: 'Mozgás', type: 'select', value: reason, placeholder: 'Mind', options: Object.entries(reasons) })}
-        ${ui.searchButtons(q || reason ? { href: '#/keszlet/mozgasok' } : {})}
-      </form>
-      ${ui.table({ caption: 'Mozgásnapló', rows: items, columns, empty: 'Még nincs készletmozgás.' })}`);
-    filterForm(root, '#/keszlet/mozgasok', ['q', 'reason']);
-    ui.bind(root, { export: () => ui.exportCsv('mozgasnaplo', columns, items) });
   }
 
   async function scans(root, ctx) {
@@ -109,7 +79,6 @@
     async render(root, ctx) {
       root.classList.add('list-page');
       const [section] = ctx.params;
-      if (section === 'mozgasok') return movements(root, ctx);
       if (section === 'szkennelesek') return scans(root, ctx);
       return stock(root, ctx);
     },

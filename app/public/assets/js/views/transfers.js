@@ -185,10 +185,9 @@
   FL.view('transfers', {
     async render(root, ctx) {
       root.classList.add('list-page');
-      const status = ctx.query.get('status') || 'active';
-      const { items } = await api.get('/api/transfers', { status });
+      const { items } = await api.get('/api/transfers', { status: 'active' }); // the closed ones are in Rendeléstörténet
       const columns = [
-        { key: 'number', label: 'Feladat' },
+        { key: 'number', label: 'Feladat', render: (t) => html`<a class="mono" href="#/rendelestortenet/att/${t.id}">${t.number}</a>` },
         { key: 'urgent', label: '', render: (t) => urgentChip(t) },
         { key: 'name', label: 'Cikk', render: (t) => `${t.sku} ${t.name}` },
         { key: 'from_code', label: 'Honnan' },
@@ -201,13 +200,8 @@
         { key: 'act', label: '', cls: 'w-actions', render: (t) => (t.status === 'in_progress' ? html`<button class="btn btn--sm" type="button" data-action="reset" data-id="${t.id}">Vissza nyitottra</button>` : '') },
       ];
       root.innerHTML = String(html`
-        ${ui.pageHead({ title: 'Áttárolás', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
-        <form class="toolbar" data-filters role="search">
-          ${ui.field({ name: 'status', label: 'Állapot', type: 'select', value: status, options: [['active', 'Nyitott és folyamatban'], ['done', 'Kész'], ['short', 'Hiánnyal lezárva'], ['all', 'Mind']] })}
-          ${ui.searchButtons(status !== 'active' ? { href: '#/attar' } : {})}
-        </form>
-        ${ui.table({ caption: 'Áttár feladatok', rows: items, columns, empty: 'Nincs ilyen áttár feladat.' })}`);
-      root.querySelector('[data-filters]').addEventListener('submit', (e) => { e.preventDefault(); FL.go(`#/attar${FL.qs({ status: e.target.status.value === 'active' ? '' : e.target.status.value })}`); });
+        ${ui.pageHead({ title: 'Áttárolás', actions: html`<a class="btn" href="#/rendelestortenet?type=ATT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+        ${ui.table({ caption: 'Áttár feladatok', rows: items, columns, rowHref: (t) => `#/rendelestortenet/att/${t.id}`, empty: 'Nincs nyitott áttár feladat.' })}`);
       ui.bind(root, {
         reset: async (el) => {
           if (!(await ui.confirm({ title: 'Vissza nyitottra', text: 'A félbehagyott feladat újra nyitott lesz, és más is megnyithatja.', confirmLabel: 'Visszaállítás' }))) return;

@@ -152,6 +152,18 @@ test('CS5: over the courier\'s weight limit the order goes in more packages', as
   assert.equal((await srv.query('SELECT status FROM orders WHERE id = ?', o.id))[0].status, 'shipped');
 });
 
+test('Rendeléstörténet: the picking rounds and the handovers with their sheets', async () => {
+  const docs = ok(await lead.get('/api/history?state=all')).items;
+  const k = docs.find((d) => d.type === 'K');
+  const fa = docs.find((d) => d.type === 'FA' && d.closed);
+  assert.ok(k && fa);
+  const ks = ok(await lead.get(`/api/history/k/${k.id}`));
+  assert.ok(ks.orders.length && ks.lines.every((l) => l.location && l.sku));
+  const fs = ok(await lead.get(`/api/history/fa/${fa.id}`));
+  assert.ok(fs.packages.length && fs.doc.signature_id);
+  assert.ok(docs.filter((d) => d.type === 'R' && d.status === 'shipped').every((d) => d.closed));
+});
+
 test('courier accounts: required fields to switch on, secrets masked', async () => {
   const list = ok(await lead.get('/api/couriers')).items;
   assert.deepEqual(list.map((c) => c.code), ['gls', 'dpd', 'foxpost', 'mpl', 'dhl']);

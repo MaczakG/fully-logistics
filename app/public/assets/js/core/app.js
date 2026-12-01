@@ -6,15 +6,16 @@
      });
 
    Routes are "#/<route>/<param>/<param>?a=1". MODULES give each route its view and the roles that
-   may open it; MENU is the main menu across the top (desktop). Three faces (docs/UJRAEPITES.md):
-     - desktop: administrator and shift lead (menu across the top);
+   may open it; MENU is the main menu in the sidebar on the left (desktop). Three faces
+   (docs/UJRAEPITES.md):
+     - desktop: administrator and shift lead (menu in the sidebar, the page's own header on the right);
      - handheld (kézi eszköz): the operator always, the shift lead and the administrator on demand
        (button in the user menu), and everyone on a phone: big tiles, one step per screen;
      - client portal: the client's own to-dos and records. */
 (() => {
   'use strict';
   const FL = window.FL;
-  const { html, ui } = FL;
+  const { html, raw, ui } = FL;
 
   const STAFF = ['admin', 'shift_lead', 'operator'];
   const LEADS = ['admin', 'shift_lead'];
@@ -29,6 +30,7 @@
     { key: 'returns', route: 'visszaruk', label: 'Visszáruk', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'transfers', route: 'attar', label: 'Áttárolás', roles: LEADS },
     { key: 'stock', route: 'keszlet', label: 'Készlet', roles: STAFF },
+    { key: 'history', route: 'rendelestortenet', label: 'Rendeléstörténet', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'masterdata', route: 'torzsadatok', label: 'Törzsadatok', roles: LEADS },
     { key: 'settings', route: 'beallitasok', label: 'Beállítások', roles: LEADS },
   ];
@@ -49,7 +51,7 @@
     ] },
     { title: 'Készlet', items: [
       { key: 'stock', path: 'keszlet', label: 'Készlet' },
-      { key: 'stock', path: 'keszlet/mozgasok', label: 'Mozgásnapló', roles: LEADS },
+      { key: 'history', path: 'rendelestortenet', label: 'Rendeléstörténet' },
       { key: 'stock', path: 'keszlet/szkennelesek', label: 'Szkennelésnapló', roles: LEADS },
     ] },
     { title: 'Törzsadatok', items: [
@@ -81,11 +83,21 @@
   const pdaQuery = window.matchMedia('(max-width: 640px)');
   const HH_KEY = 'fl-handheld';
   const hhChosen = () => { try { return localStorage.getItem(HH_KEY) === '1'; } catch { return false; } };
+  // The sidebar can be folded away on the desktop (more room for wide lists); it then opens over
+  // the page with the menu button at the top left.
+  const SIDE_KEY = 'fl-side';
+  const sideFolded = () => { try { return localStorage.getItem(SIDE_KEY) === 'folded'; } catch { return false; } };
+  // The menu's groups open and close on a click; which ones are open is kept in the browser. The
+  // group of the page opened always opens.
+  const NAV_KEY = 'fl-nav-open';
+  const navOpen = () => { try { return new Set(JSON.parse(localStorage.getItem(NAV_KEY) || '[]')); } catch { return new Set(); } };
   FL.handheld = () => FL.role() === 'operator' || (STAFF.includes(FL.role()) && (hhChosen() || pdaQuery.matches));
   FL.pda = FL.handheld;
   FL.app = {};
 
   const appEl = () => document.getElementById('app');
+  // The Fully mark (as on fully.hu): the yellow square with the F.
+  const LOGO = raw('<svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" fill="#E8BE3C"/><path d="M8 7h17v5.5H14v3.5h9v5.5h-9V26H8z" fill="#121518"/></svg>');
 
   /* ------------------------------------------------------------ navigation */
   FL.go = (hash) => {
@@ -111,7 +123,7 @@
     appEl().removeAttribute('aria-busy');
     appEl().innerHTML = String(html`<main class="auth"><div class="auth__card">
       <div class="auth__body">
-        <div class="auth__brand"><div><b>Fully Logistics</b><span>WMS</span></div></div>
+        <div class="auth__brand">${LOGO}<b>Fully Logistics</b><span>WMS</span></div>
         <div><h1>${title}</h1>${sub ? html`<p class="muted">${sub}</p>` : ''}</div>
         ${body}
       </div></div></main>`);
@@ -227,67 +239,131 @@
     return own.length ? { ...own[own.length - 1], matched: false } : null;
   }
   function markNav(entry) {
-    document.querySelectorAll('.topnav__menu a').forEach((a) => (entry && entry.matched && a.dataset.path === entry.path ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
-    document.querySelectorAll('.topnav__btn').forEach((b) => b.classList.toggle('is-current', !!entry && b.dataset.group === entry.group));
+    document.querySelectorAll('.nav__link').forEach((a) => (entry && entry.matched && a.dataset.path === entry.path ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+    for (const g of document.querySelectorAll('.nav__group[data-group]')) {
+      const cur = !!entry && entry.matched && g.dataset.group === entry.group;
+      g.classList.toggle('is-current', cur);
+      if (cur) setGroup(g, true);
+    }
+  }
+  function setGroup(g, open) {
+    g.dataset.open = String(open);
+    g.querySelector('.nav__toggle').setAttribute('aria-expanded', String(open));
+    g.querySelector('ul').hidden = !open;
+    const set = navOpen();
+    if (open) set.add(g.dataset.group); else set.delete(g.dataset.group);
+    try { localStorage.setItem(NAV_KEY, JSON.stringify([...set])); } catch { /* the choice just is not kept */ }
   }
 
+  // The figures next to the menu entries: what waits on the warehouse (GET /api/home), fetched on
+  // navigation at most every 15 seconds and every two minutes meanwhile.
+  const COUNTS = { teendok: 'todos', atvetelek: 'receipts', betarolas: 'putaway', kiszedes: 'picking', atadasok: 'handover', visszaruk: 'returns', attar: 'transfers' };
+  let countsAt = 0;
+  let countsTimer;
+  async function refreshCounts(force) {
+    if (!FL.state.me || FL.handheld() || (!force && Date.now() - countsAt < 15000)) return;
+    countsAt = Date.now();
+    clearTimeout(countsTimer);
+    countsTimer = setTimeout(() => refreshCounts(true), 120000);
+    let counts;
+    try { ({ counts } = await FL.api.get('/api/home')); } catch { return; }
+    for (const el of document.querySelectorAll('.nav__count[data-count]')) {
+      const n = counts[el.dataset.count] || 0;
+      el.dataset.n = String(n);
+      el.textContent = n ? FL.fmt.int(n) : '';
+    }
+    // a closed group shows what waits in it altogether
+    for (const g of document.querySelectorAll('.nav__group[data-group]')) {
+      const n = [...g.querySelectorAll('.nav__count[data-count]')].reduce((a, el) => a + Number(el.dataset.n || 0), 0);
+      g.querySelector('.nav__count[data-group-count]').textContent = n ? FL.fmt.int(n) : '';
+    }
+  }
+  FL.app.refreshCounts = () => refreshCounts(true);
+
+  const userMenu = (me, where) => html`<div class="user-menu user-menu--${where}">
+    <button class="user-menu__btn" type="button" data-action="user" aria-haspopup="true" aria-expanded="false">
+      ${FL.icon('user-circle')}<span class="user-menu__text"><span class="user-menu__name">${me.user.name}</span><span class="user-menu__role">${me.user.role.name}</span></span>${FL.icon(where === 'side' ? 'caret-up' : 'caret-down')}
+    </button>
+    <div class="popover" hidden>
+      <button type="button" data-action="profile">${FL.icon('identification-card')}Profil</button>
+      <button type="button" data-action="password">${FL.icon('key')}Jelszó módosítása</button>
+      ${FL.isLead() ? html`<button type="button" data-action="handheld">${FL.icon(hhChosen() ? 'squares-four' : 'phone')}${hhChosen() ? 'Asztali nézet' : 'Kézi eszköz nézet'}</button>` : ''}
+      <hr>
+      <button type="button" data-action="logout">${FL.icon('sign-out')}Kijelentkezés</button>
+    </div>
+  </div>`;
+
+  /* The page: the sidebar on the left (brand, the menu by groups with the figures waiting, the daily
+     cut-off and the user at the bottom), the content on the right. The handheld face and phones get
+     a slim bar on top instead: back, the page's name, home (handheld) or the menu (phone). */
+  function closePops(keep) {
+    for (const m of document.querySelectorAll('.user-menu')) {
+      if (m === keep) continue;
+      m.querySelector('.popover').hidden = true;
+      m.querySelector('.user-menu__btn').setAttribute('aria-expanded', 'false');
+    }
+  }
+  const setNav = (open) => {
+    appEl().dataset.nav = open ? 'open' : '';
+    const btn = document.querySelector('.topbar__menu');
+    if (btn) btn.setAttribute('aria-expanded', String(open));
+  };
+  const navLink = (i) => html`<li><a class="nav__link" href="#/${i.path}" data-path="${i.path}"><span class="nav__label">${i.label}</span><span class="nav__count" ${COUNTS[i.path] ? raw(`data-count="${COUNTS[i.path]}"`) : ''}></span></a></li>`;
+  let docBound = false;
   function renderShell() {
     const me = FL.state.me;
+    const open = navOpen();
     appEl().removeAttribute('aria-busy');
     appEl().classList.toggle('app--handheld', FL.handheld());
     appEl().classList.toggle('app--portal', FL.role() === 'client');
+    appEl().dataset.side = sideFolded() ? 'folded' : '';
+    appEl().dataset.nav = '';
     appEl().innerHTML = String(html`<div class="shell">
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar__top">
+          <a class="sidebar__brand" href="#/" title="Fully Logistics WMS">${LOGO}Fully Logistics</a>
+          <button class="btn btn--ghost btn--icon sidebar__fold" type="button" data-action="fold" aria-label="${sideFolded() ? 'Menü rögzítése' : 'Menü elrejtése'}" title="${sideFolded() ? 'Menü rögzítése' : 'Menü elrejtése'}">${FL.icon(sideFolded() ? 'caret-right' : 'caret-left')}</button>
+        </div>
+        <nav class="nav" aria-label="Főmenü">
+          ${visibleGroups().map((g, gi) => (g.items.length === 1 && g.items[0].label === g.title
+    ? html`<div class="nav__group nav__group--single"><ul>${navLink(g.items[0])}</ul></div>`
+    : html`<div class="nav__group" data-group="${g.title}" data-open="${String(open.has(g.title))}">
+            <button class="nav__toggle" type="button" data-action="group" aria-expanded="${String(open.has(g.title))}" aria-controls="nav-g${gi}">
+              <span class="nav__label">${g.title}</span><span class="nav__count" data-group-count></span>${FL.icon('caret-down')}
+            </button>
+            <ul id="nav-g${gi}" ${open.has(g.title) ? '' : raw('hidden')}>${g.items.map(navLink)}</ul>
+          </div>`))}
+        </nav>
+        <div class="sidebar__foot">
+          <p class="cutoff" data-cutoff title="Napi rendelési határidő: az eddig beérkező rendelések még aznap feladhatók"></p>
+          ${userMenu(me, 'side')}
+        </div>
+      </aside>
+      <div class="scrim" data-action="nav-close" aria-hidden="true"></div>
+      <button class="btn btn--ghost btn--icon side-open" type="button" data-action="nav" aria-label="Menü" aria-controls="sidebar">${FL.icon('list')}</button>
       <div class="main">
         <header class="topbar">
+          <button class="btn btn--ghost btn--icon topbar__menu" type="button" data-action="nav" aria-label="Menü" aria-controls="sidebar" aria-expanded="false">${FL.icon('list')}</button>
           <a class="btn btn--ghost btn--icon topbar__back" href="#/" aria-label="Vissza">${FL.icon('arrow-left')}</a>
           <p class="topbar__title"></p>
-          <nav class="topnav" aria-label="Főmenü">
-            ${visibleGroups().map((g) => html`<div class="topnav__group">
-              <button class="topnav__btn" type="button" aria-expanded="false" data-group="${g.title}">${g.title}${FL.icon('caret-down')}</button>
-              <ul class="topnav__menu" hidden>${g.items.map((i) => html`<li><a href="#/${i.path}" data-path="${i.path}">${i.label}</a></li>`)}</ul>
-            </div>`)}
-          </nav>
-          <span class="topbar__spacer"></span>
-          <span class="cutoff" id="cutoff" data-cutoff title="Napi rendelési határidő: az eddig beérkező rendelések még aznap feladhatók"></span>
           <a class="btn btn--ghost btn--icon topbar__home" href="#/" aria-label="Kezdőképernyő">${FL.icon('squares-four')}</a>
-          <div class="user-menu">
-            <button class="user-menu__btn" type="button" data-action="user" aria-haspopup="true" aria-expanded="false" aria-controls="user-pop">
-              ${FL.icon('user-circle')}<span class="user-menu__text">${me.user.name} <span class="user-menu__role">${me.user.role.name}</span></span>${FL.icon('caret-down')}
-            </button>
-            <div class="popover" id="user-pop" hidden>
-              <button type="button" data-action="profile">${FL.icon('identification-card')}Profil</button>
-              <button type="button" data-action="password">${FL.icon('key')}Jelszó módosítása</button>
-              ${FL.isLead() ? html`<button type="button" data-action="handheld">${FL.icon(hhChosen() ? 'squares-four' : 'phone')}${hhChosen() ? 'Asztali nézet' : 'Kézi eszköz nézet'}</button>` : ''}
-              <hr>
-              <button type="button" data-action="logout">${FL.icon('sign-out')}Kijelentkezés</button>
-            </div>
-          </div>
+          ${userMenu(me, 'top')}
         </header>
         <main class="content" id="content" tabindex="-1"></main>
       </div>
     </div>`);
 
     const root = appEl();
-    const pop = root.querySelector('#user-pop');
-    const userBtn = root.querySelector('[data-action="user"]');
-    const nav = root.querySelector('.topnav');
-    const closeNav = (keep) => nav.querySelectorAll('.topnav__btn').forEach((b) => {
-      if (b === keep) return;
-      b.setAttribute('aria-expanded', 'false');
-      b.nextElementSibling.hidden = true;
-    });
-    nav.addEventListener('click', (e) => {
-      const btn = e.target.closest('.topnav__btn');
-      if (!btn) { if (e.target.closest('a')) closeNav(); return; }
-      const open = btn.getAttribute('aria-expanded') !== 'true';
-      closeNav(btn);
-      btn.setAttribute('aria-expanded', String(open));
-      btn.nextElementSibling.hidden = !open;
-    });
-    ui.bind(root.querySelector('.topbar'), {
-      user: () => { pop.hidden = !pop.hidden; userBtn.setAttribute('aria-expanded', String(!pop.hidden)); },
-      profile: () => { pop.hidden = true; editProfile(); },
-      password: () => { pop.hidden = true; changePassword(false); },
+    const shellActions = {
+      user: (el) => {
+        const menu = el.closest('.user-menu');
+        const pop = menu.querySelector('.popover');
+        closePops(menu);
+        pop.hidden = !pop.hidden;
+        el.setAttribute('aria-expanded', String(!pop.hidden));
+      },
+      profile: () => { closePops(); editProfile(); },
+      password: () => { closePops(); changePassword(false); },
       handheld: () => {
         try { localStorage.setItem(HH_KEY, hhChosen() ? '0' : '1'); } catch { /* the choice just is not kept */ }
         renderShell();
@@ -299,15 +375,48 @@
         loginShown = true;
         showLogin('Kijelentkeztél.');
       },
-    });
-    document.addEventListener('click', (e) => {
-      if (!e.target.closest('.user-menu')) { pop.hidden = true; userBtn.setAttribute('aria-expanded', 'false'); }
-      if (!e.target.closest('.topnav')) closeNav();
-    });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { pop.hidden = true; closeNav(); } });
+      fold: () => {
+        try { localStorage.setItem(SIDE_KEY, sideFolded() ? '' : 'folded'); } catch { /* the choice just is not kept */ }
+        renderShell();
+        render();
+      },
+      group: (el) => setGroup(el.closest('.nav__group'), el.getAttribute('aria-expanded') !== 'true'),
+      nav: () => setNav(root.dataset.nav !== 'open'),
+      'nav-close': () => setNav(false),
+    };
+    for (const el of root.querySelectorAll('.sidebar, .topbar, .scrim, .side-open')) ui.bind(el, shellActions);
+    root.querySelector('.nav').addEventListener('click', (e) => { if (e.target.closest('a')) setNav(false); });
+    if (!docBound) {
+      docBound = true;
+      bindRowOpen();
+      document.addEventListener('click', (e) => { if (!e.target.closest('.user-menu')) closePops(); });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePops(); setNav(false); } });
+    }
+    countsAt = 0;
     tickCutoff();
+    refreshCounts();
     watchScrollRegions(root.querySelector('#content'));
   }
+
+  /* A row of any list opens what it is about (the owner's rule): its page (tr[data-href]), else its
+     first link inside the app, else its edit button ([data-row-open] marks another one). A click on
+     a control in the row does what that control does. Rows that open get data-opens (the pointer). */
+  const OPENERS = ['[data-row-open]', 'a[href^="#/"]:not([target])', 'button[data-action="edit"]'];
+  const ROW_OPENER = OPENERS.join(', ');
+  const openerOf = (tr) => OPENERS.map((sel) => tr.querySelector(sel)).find(Boolean);
+  const CONTROLS = 'a, button, input, select, textarea, label, summary';
+  function bindRowOpen() {
+    document.addEventListener('click', (e) => {
+      const tr = e.target.closest('.table tbody tr');
+      if (!tr || e.target.closest(CONTROLS) || String(window.getSelection() || '')) return;
+      if (tr.dataset.href) { FL.go(tr.dataset.href); return; }
+      const opener = openerOf(tr);
+      if (opener) opener.click();
+    });
+  }
+  const markRows = (root) => {
+    for (const tr of root.querySelectorAll('.table tbody tr:not([data-href]):not([data-opens])')) if (tr.querySelector(ROW_OPENER)) tr.dataset.opens = '';
+  };
 
   // Wide tables scroll sideways inside their wrapper (other scroll boxes carry data-scroll). A box
   // that actually scrolls gets tabindex="0", so keyboard users can reach it and scroll it with the
@@ -318,6 +427,7 @@
     // Late layout changes (web fonts, images) resize the table without touching the DOM.
     let sizes = null;
     const mark = FL.debounce(() => {
+      markRows(document);
       for (const form of content.querySelectorAll('form.toolbar[data-filters]')) collapsibleFilters(form);
       // one-line rows: a cut value shows in full as the cell's tooltip
       for (const td of content.querySelectorAll('.table td:not([title])')) if (td.scrollWidth > td.clientWidth) td.title = td.textContent.trim();
@@ -414,6 +524,8 @@
     const item = byRoute[route];
     const entry = entryFor(path);
     markNav(entry);
+    closePops();
+    refreshCounts();
     if (current && current.destroy) { try { current.destroy(); } catch { /* ignore */ } }
     current = null;
     const section = document.createElement('section');

@@ -28,7 +28,7 @@
             // VR7: the client chooses one of the two buttons
             if (t.kind === 'return_decision') return html`${(t.details.choices || []).map((c) => html`<button class="btn btn--sm" type="button" data-action="decide" data-id="${t.ref_id}" data-choice="${c}">${c}</button> `)}`;
             if (['return_unmatched', 'return_action'].includes(t.kind)) return t.link ? html`<a class="btn btn--sm" href="${t.link}">Megnyitás</a>` : '';
-            return html`<button class="btn btn--sm" type="button" data-action="close" data-id="${t.id}">${FL.icon('check')}Lezárás döntéssel</button>`;
+            return html`<button class="btn btn--sm" type="button" data-action="close" data-id="${t.id}" ${t.link ? '' : FL.raw('data-row-open')}>${FL.icon('check')}Lezárás döntéssel</button>`;
           },
         },
       ];

@@ -339,8 +339,8 @@ export function register(r) {
       ctx.user.id, nowIso(), protocol.number, protocol.status, protocol.id, protocol.wsig, protocol.dsig, rc.id),
     ];
     for (const l of full.lines.filter((x) => x.status === 'received')) {
-      statements.push(stmt(db, `INSERT INTO putaway_items (client_id, product_id, unit_type, qty, lot, expiry, serial, source_type, source_id, received_on, deadline_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'receipt', ?, ?, ?)`, rc.client_id, l.product_id, l.unit_type, l.qty, l.lot, l.expiry, l.serial, l.id, receivedOn, deadline));
+      statements.push(stmt(db, `INSERT INTO putaway_items (number, client_id, product_id, unit_type, qty, lot, expiry, serial, source_type, source_id, received_on, deadline_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'receipt', ?, ?, ?)`, await nextNumber(db, 'BT'), rc.client_id, l.product_id, l.unit_type, l.qty, l.lot, l.expiry, l.serial, l.id, receivedOn, deadline));
       statements.push(movementStmt(ctx, { clientId: rc.client_id, productId: l.product_id, qty: l.qty, to: zone ? zone.id : null, lot: l.lot, expiry: l.expiry, reason: 'receipt', refType: 'receipt', refId: rc.id,
         note: `${rc.number}: ${l.qty} ${UNIT_TYPES[l.unit_type].toLowerCase()}, betárolásra vár` }));
     }
@@ -374,8 +374,8 @@ export function register(r) {
     const statements = [stmt(db, "UPDATE receipt_lines SET product_id = ?, status = 'received' WHERE id = ?", p.id, line.id)];
     if (line.receipt_status === 'closed') {
       const rl = await rules(db);
-      statements.push(stmt(db, `INSERT INTO putaway_items (client_id, product_id, unit_type, qty, lot, expiry, serial, source_type, source_id, received_on, deadline_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'receipt', ?, ?, ?)`, line.client_id, p.id, line.unit_type, line.qty, line.lot, line.expiry, line.serial, line.id,
+      statements.push(stmt(db, `INSERT INTO putaway_items (number, client_id, product_id, unit_type, qty, lot, expiry, serial, source_type, source_id, received_on, deadline_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'receipt', ?, ?, ?)`, await nextNumber(db, 'BT'), line.client_id, p.id, line.unit_type, line.qty, line.lot, line.expiry, line.serial, line.id,
       budapestDate(new Date(line.receipt_created)), new Date(Date.now() + rl.putaway_hours * 3600 * 1000).toISOString()));
     }
     statements.push(stmt(db, "UPDATE todos SET status = 'closed', decision = ?, decided_by = ?, decided_at = ? WHERE ref_type = 'receipt_line' AND ref_id = ? AND status = 'open'",

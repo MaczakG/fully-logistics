@@ -83,7 +83,10 @@ export function register(r) {
     const scope = clientScope(ctx);
     if (scope) { where.push('r.client_id = ?'); args.push(scope); }
     const status = ctx.query.get('status');
-    if (status) { where.push('r.status = ?'); args.push(status); }
+    // open: still being worked on, or a decision of the client still to be made or carried out
+    if (status === 'open') where.push(`(r.status IN ('investigating', 'open') OR (r.status = 'done'
+      AND EXISTS (SELECT 1 FROM return_lines WHERE return_id = r.id AND sellable = 0 AND executed_at IS NULL)))`);
+    else if (status) { where.push('r.status = ?'); args.push(status); }
     const client = Number(ctx.query.get('client_id'));
     if (client > 0) { where.push('r.client_id = ?'); args.push(client); }
     const q = (ctx.query.get('q') || '').trim();
@@ -208,8 +211,8 @@ export function register(r) {
     if (d.sellable) {
       // VR6: to the putaway list, as pieces (BT1)
       const rl = await rules(db);
-      await run(db, `INSERT INTO putaway_items (client_id, product_id, unit_type, qty, lot, expiry, source_type, source_id, received_on, deadline_at)
-        VALUES (?, ?, 'piece', ?, ?, ?, 'return', ?, ?, ?)`, rt.client_id, product.id, d.qty, shippedAs.lot, shippedAs.expiry, lineId, budapestDate(),
+      await run(db, `INSERT INTO putaway_items (number, client_id, product_id, unit_type, qty, lot, expiry, source_type, source_id, received_on, deadline_at)
+        VALUES (?, ?, ?, 'piece', ?, ?, ?, 'return', ?, ?, ?)`, await nextNumber(db, 'BT'), rt.client_id, product.id, d.qty, shippedAs.lot, shippedAs.expiry, lineId, budapestDate(),
       new Date(Date.now() + rl.putaway_hours * 3600 * 1000).toISOString());
     } else {
       // VR7: the assigned quarantine location; confirmed when the operator scans it there

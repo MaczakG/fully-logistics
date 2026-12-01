@@ -32,55 +32,17 @@
 
   /* ------------------------------------------------------------ layout pieces */
 
-  // { title, lead, crumb: { href, label }, actions: html }. No heading or lead: the top bar names the
-  // module, a detail page shows its back link and the record's name in one line.
-  // The page's buttons go to the bar at the bottom (app.css .page-actions); on top only the back link.
-  ui.pageHead = ({ title, crumb, actions }) => html`
+  // { title, crumb: { href, label }, actions: html }: the page's header row. On the left the record's
+  // way back (crumb) and the page's name, on the right the page's buttons, the main one last.
+  ui.pageHead = ({ title, crumb, actions }) => html`<header class="page-head">
+    <div class="page-head__text">
+      ${crumb ? html`<a class="crumb" href="${crumb.href}">${crumb.label}</a><span class="crumb__sep" aria-hidden="true">/</span>` : ''}
+      <h1 class="page-head__title">${title}</h1>
+    </div>
     ${actions ? html`<div class="page-actions" role="toolbar" aria-label="Műveletek">${actions}</div>` : ''}
-    ${crumb ? html`<header class="page-head"><p class="page-head__text"><a class="crumb" href="${crumb.href}">${FL.icon('arrow-left')}${crumb.label}</a> / ${title}</p></header>` : ''}`;
+  </header>`;
 
   // Figures as a plain label: value list. [{ label, value, hint }]
-  /* formActionsToBar(root): the buttons of the page's form rows (.form-actions, not in dialogs) go
-     to the page's bottom bar, after its own buttons; the bar is made when the page has none. A
-     button in the bar stands in for the one in the form: a click clicks that one, so its form and
-     its handlers work as before, and its label, disabled and busy state follow it. Text in the row
-     (for example when the record was saved) stays in the form. Call it again after a part of the
-     page is drawn anew: buttons whose form is gone leave the bar. */
-  ui.formActionsToBar = (root) => {
-    const section = root.closest('.content > section') || root;
-    let bar = section.querySelector(':scope > .page-actions');
-    if (!bar) {
-      bar = document.createElement('div');
-      bar.className = 'page-actions';
-      bar.setAttribute('role', 'toolbar');
-      bar.setAttribute('aria-label', 'Műveletek');
-      section.prepend(bar);
-    }
-    for (const b of bar.querySelectorAll('[data-stands-in]')) if (!b.standsFor.isConnected) b.remove();
-    for (const row of root.querySelectorAll('.form-actions:not(dialog *)')) {
-      for (const orig of row.querySelectorAll(':scope > .btn:not(.is-in-bar)')) {
-        const copy = orig.cloneNode(true);
-        copy.removeAttribute('id');
-        delete copy.dataset.action;
-        if (copy.tagName === 'BUTTON') copy.type = 'button';
-        copy.dataset.standsIn = '';
-        copy.standsFor = orig;
-        copy.addEventListener('click', (e) => { e.preventDefault(); orig.click(); });
-        const sync = () => {
-          copy.disabled = orig.disabled;
-          if (orig.hasAttribute('aria-busy')) copy.setAttribute('aria-busy', orig.getAttribute('aria-busy'));
-          else copy.removeAttribute('aria-busy');
-          copy.innerHTML = orig.innerHTML;
-        };
-        new MutationObserver(sync).observe(orig, { attributes: true, attributeFilter: ['disabled', 'aria-busy'], childList: true, subtree: true, characterData: true });
-        orig.classList.add('is-in-bar');
-        bar.append(copy);
-      }
-      row.classList.add('form-actions--moved');
-      row.hidden = !row.querySelector(':scope > :not(.is-in-bar)');
-    }
-  };
-
   ui.facts = (items) => html`<dl class="dl">${items.map((k) => html`<dt>${k.label}</dt><dd>${k.value}${k.hint ? html` (${k.hint})` : ''}</dd>`)}</dl>`;
 
   ui.empty = (text = 'Nincs megjeleníthető adat.', icon = 'info') => html`<div class="empty">${FL.icon(icon)}<p>${text}</p></div>`;
@@ -136,14 +98,9 @@
     FL.downloadBlob(new Blob([`\ufeff${lines.map((l) => l.join(';')).join('\r\n')}\r\n`], { type: 'text/csv' }), `${name}-${new Date().toLocaleDateString('sv')}.csv`);
   };
 
-  // Clickable rows: Enter/click on a row with data-href navigates (unless a control was clicked).
-  ui.enableRowLinks = (root) => {
-    root.addEventListener('click', (e) => {
-      const tr = e.target.closest('tr[data-href]');
-      if (!tr || e.target.closest('a, button, input, select, textarea, label')) return;
-      FL.go(tr.dataset.href);
-    });
-  };
+  // Clickable rows: core/app.js opens every list's rows (tr[data-href], else the row's first link or
+  // edit button); kept so the views that call it need no change.
+  ui.enableRowLinks = () => {};
 
   // tabs([{ key, label, count, href }], activeKey): links (hash routes) styled as tabs.
   ui.tabs = (items, active, label = 'Fülek') => html`<nav class="tabs" aria-label="${label}">${items.map((t) => html`

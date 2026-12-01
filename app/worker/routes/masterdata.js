@@ -10,12 +10,12 @@
 //
 // Staff may read; the shift lead and the administrator change master data.
 
-import { all, first, run } from '../lib/db.js';
+import { all, batch, first, run, stmt } from '../lib/db.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
 import { LEADS, STAFF } from '../lib/perm.js';
-import { BARCODE_TYPES, LOCATION_KINDS, PACKAGING_KINDS, STORAGE_MODES } from '../lib/constants.js';
+import { BARCODE_TYPES, LOCATION_KINDS, PACKAGING_KINDS, STORAGE_MODES, TARIFFS, TARIFF_ITEM_KINDS } from '../lib/constants.js';
 import { readUpload, storeFile } from '../lib/files.js';
 import { normCode, productByCode, searchProducts } from '../lib/wms.js';
 import { nowIso } from '../lib/time.js';
@@ -170,6 +170,73 @@ export function register(r) {
     await run(ctx.env.DB, 'DELETE FROM clients WHERE id = ?', id);
     await audit(ctx, { module: 'clients', action: 'delete', entity: 'client', entityId: id, summary: `Ügyfél törölve: ${c.name}` });
     return { ok: true };
+  }, { roles: LEADS });
+
+  /* ---------------- the client's prices (Tarifák) */
+  const tariffsOf = async (db, id) => ({
+    values: Object.fromEntries((await all(db, 'SELECT key, value FROM client_tariffs WHERE client_id = ?', id)).map((t) => [t.key, t.value])),
+    items: (await all(db, 'SELECT * FROM client_tariff_items WHERE client_id = ? ORDER BY active DESC, name', id)).map((t) => bools(t, ['active'])),
+  });
+  r.get('/api/clients/:id/tariffs', async (ctx) => {
+    const id = idOf(ctx, 'Az ügyfél');
+    await clientRow(ctx.env.DB, id);
+    return tariffsOf(ctx.env.DB, id);
+  }, { roles: LEADS });
+  // { key: number | null, ... }: null (or empty) clears a price; unknown keys are refused.
+  r.put('/api/clients/:id/tariffs', async (ctx) => {
+    const db = ctx.env.DB;
+    const id = idOf(ctx, 'Az ügyfél');
+    const c = await clientRow(db, id);
+    const body = await ctx.body();
+    const fields = {};
+    const statements = [];
+    for (const [key, raw] of Object.entries(body || {})) {
+      const t = TARIFFS.find((x) => x.key === key);
+      if (!t) throw badRequest(`Ismeretlen tarifa: ${key}.`);
+      if (raw === null || raw === '') { statements.push(stmt(db, 'DELETE FROM client_tariffs WHERE client_id = ? AND key = ?', id, key)); continue; }
+      const v = Number(raw);
+      if (!Number.isFinite(v) || v < 0 || v > (t.pct ? 100 : 1e9)) { fields[key] = t.pct ? '0 és 100 közötti szám.' : 'Nem negatív szám.'; continue; }
+      statements.push(stmt(db, `INSERT INTO client_tariffs (client_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT (client_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, id, key, v, nowIso()));
+    }
+    if (Object.keys(fields).length) throw badRequest('Ellenőrizd a megjelölt árakat.', fields);
+    if (statements.length) await batch(db, statements);
+    await audit(ctx, { module: 'clients', action: 'tariffs', entity: 'client', entityId: id, summary: `Tarifák módosítva: ${c.name}`, details: body });
+    return tariffsOf(db, id);
+  }, { roles: LEADS });
+  const TARIFF_ITEM = {
+    name: { type: 'str', required: true, max: 120 },
+    unit: { type: 'str', max: 30 },
+    price: { type: 'num', min: 0, max: 1e9, required: true },
+    kind: { type: 'enum', values: Object.keys(TARIFF_ITEM_KINDS) },
+    active: { type: 'bool' },
+  };
+  r.post('/api/clients/:id/tariff-items', async (ctx) => {
+    const db = ctx.env.DB;
+    const id = idOf(ctx, 'Az ügyfél');
+    await clientRow(db, id);
+    const d = validate(await ctx.body(), TARIFF_ITEM);
+    await run(db, 'INSERT INTO client_tariff_items (client_id, name, unit, price, kind, active) VALUES (?, ?, ?, ?, ?, ?)',
+      id, d.name, d.unit || 'db', d.price, d.kind || 'per_unit', d.active === false ? 0 : 1);
+    await audit(ctx, { module: 'clients', action: 'tariffs', entity: 'client', entityId: id, summary: `Egyedi tarifatétel: ${d.name}` });
+    return tariffsOf(db, id);
+  }, { roles: LEADS });
+  r.patch('/api/tariff-items/:id', async (ctx) => {
+    const db = ctx.env.DB;
+    const item = await first(db, 'SELECT * FROM client_tariff_items WHERE id = ?', idOf(ctx, 'A tétel'));
+    if (!item) throw notFound('A tarifatétel nem található.');
+    const d = validate(await ctx.body(), TARIFF_ITEM, { partial: true });
+    await update(db, 'client_tariff_items', item.id, d);
+    await audit(ctx, { module: 'clients', action: 'tariffs', entity: 'client', entityId: item.client_id, summary: `Egyedi tarifatétel módosítva: ${item.name}` });
+    return tariffsOf(db, item.client_id);
+  }, { roles: LEADS });
+  r.delete('/api/tariff-items/:id', async (ctx) => {
+    const db = ctx.env.DB;
+    const item = await first(db, 'SELECT * FROM client_tariff_items WHERE id = ?', idOf(ctx, 'A tétel'));
+    if (!item) throw notFound('A tarifatétel nem található.');
+    await run(db, 'DELETE FROM client_tariff_items WHERE id = ?', item.id);
+    await audit(ctx, { module: 'clients', action: 'tariffs', entity: 'client', entityId: item.client_id, summary: `Egyedi tarifatétel törölve: ${item.name}` });
+    return tariffsOf(db, item.client_id);
   }, { roles: LEADS });
 
   /* ---------------- products */
