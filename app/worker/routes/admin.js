@@ -68,11 +68,11 @@ export function register(r) {
     const product = Number(ctx.query.get('product_id'));
     if (product > 0) { where.push('s.product_id = ?'); args.push(product); }
     const rows = await all(ctx.env.DB, `SELECT s.id, s.qty, s.status, s.lot, s.expiry, s.serial, s.received_on, l.code AS location, l.kind AS location_kind,
-        u.code AS unit, p.id AS product_id, p.sku, p.name, c.code AS client_code,
+        u.code AS unit, p.id AS product_id, p.sku, p.name, c.code AS client_code, c.name AS client_name,
         (SELECT COALESCE(SUM(qty), 0) FROM reservations WHERE stock_id = s.id) AS reserved
       FROM stock s JOIN products p ON p.id = s.product_id JOIN locations l ON l.id = s.location_id JOIN clients c ON c.id = s.client_id
       LEFT JOIN units u ON u.id = s.unit_id WHERE ${where.join(' AND ')} ORDER BY l.seq, l.code, p.sku LIMIT 5000`, ...args);
-    const waiting = await all(ctx.env.DB, `SELECT pi.*, p.sku, p.name, c.code AS client_code FROM putaway_items pi
+    const waiting = await all(ctx.env.DB, `SELECT pi.*, p.sku, p.name, c.code AS client_code, c.name AS client_name FROM putaway_items pi
       JOIN products p ON p.id = pi.product_id JOIN clients c ON c.id = pi.client_id WHERE pi.status = 'waiting' ORDER BY pi.deadline_at`);
     return { items: rows, waiting };
   });

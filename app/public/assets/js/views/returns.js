@@ -188,7 +188,7 @@
     const { items } = await api.get('/api/returns', { q, status: 'open' }); // the closed ones are in Rendeléstörténet
     const columns = [
       { key: 'number', label: 'Szám', render: (x) => html`<a href="${BASE}/${x.id}">${x.number}</a>` },
-      ...(portal ? [] : [{ key: 'client_code', label: 'Ügyfél' }]),
+      ...(portal ? [] : [{ key: 'client_name', label: 'Ügyfél' }]),
       { key: 'order_number', label: 'Rendelés', render: (x) => x.external_number || x.order_number || '' },
       { key: 'customer_name', label: 'Vásárló' },
       { key: 'code', label: 'Csomagszám' },

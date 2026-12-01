@@ -23,7 +23,7 @@
     const columns = [
       { key: 'number', label: 'Szám', render: (o) => html`<a href="${BASE}/${o.id}">${o.number}</a>` },
       { key: 'external_number', label: 'Webshop szám' },
-      { key: 'client_code', label: 'Ügyfél' },
+      { key: 'client_name', label: 'Ügyfél' },
       { key: 'customer_name', label: 'Vásárló' },
       { key: 'city', label: 'Város' },
       { key: 'carrier', label: 'Futár', render: (o) => carrierName(o.carrier) },
@@ -144,7 +144,7 @@
         ${canCancel ? html`<button class="btn btn--danger" type="button" data-action="cancel">${FL.icon('x')}Rendelés törlése</button>` : ''}` })}
       <section class="panel">${ui.facts([
         { label: 'Állapot', value: FL.status('order', o.status) },
-        { label: 'Ügyfél', value: `${o.client_name} (${o.client_code})` },
+        { label: 'Ügyfél', value: o.client_name },
         { label: 'Forrás', value: o.source === 'manual' ? 'Kézi rögzítés' : html`${o.platform || o.source}${o.external_number ? ` · ${o.external_number}` : ''}` },
         { label: 'Vásárló', value: [o.customer_name, o.company].filter(Boolean).join(', ') },
         { label: 'Cím', value: [o.zip, o.city, o.address].filter(Boolean).join(' ') },

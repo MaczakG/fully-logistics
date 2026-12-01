@@ -20,12 +20,13 @@
   }
 
   /* ------------------------------------------------------------ Ügyfelek */
+  // The client's mark on its page: the first letters of its name (Kutyabarát Webshop Kft. -> KW).
+  const initials = (name) => String(name || '').split(/\s+/).filter((w) => /^[\p{L}\d]/u.test(w) && !/^(kft|zrt|bt|nyrt|kkt|ev)\.?$/i.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
   async function clients(root, ctx) {
     const q = ctx.query.get('q') || '';
     const { items } = await api.get('/api/clients', { q });
     const columns = [
-      { key: 'code', label: 'Kód', render: (c) => html`<a class="mono" href="${BASE}/ugyfelek/${c.id}">${c.code}</a>` },
-      { key: 'name', label: 'Név' },
+      { key: 'name', label: 'Név', render: (c) => html`<a href="${BASE}/ugyfelek/${c.id}">${c.name}</a>` },
       { key: 'email', label: 'Értesítési e-mail' },
       { key: 'track_lot', label: 'LOT', render: (c) => yes(c.track_lot) },
       { key: 'track_expiry', label: 'Lejárat', render: (c) => yes(c.track_expiry) },
@@ -103,9 +104,9 @@
         ${tab === 'dijtabla' ? html`<a class="btn" href="#/szamlazas/${c.id}">${FL.icon('invoice')}Elszámolás</a>`
     : html`<button class="btn btn--primary" type="submit" form="${formId}">${FL.icon('check')}Mentés</button>`}` })}
       <section class="profile profile--compact">
-        <div class="profile__media profile__media--mark" aria-hidden="true">${c.code}</div>
+        <div class="profile__media profile__media--mark" aria-hidden="true">${initials(c.name)}</div>
         <div class="profile__body">
-          <div class="profile__name"><h2>${c.name}</h2><span class="mono muted">${c.code}</span><span class="chip" data-tone="${c.active ? 'ok' : 'neutral'}">${c.active ? 'Aktív' : 'Inaktív'}</span></div>
+          <div class="profile__name"><h2>${c.name}</h2><span class="chip" data-tone="${c.active ? 'ok' : 'neutral'}">${c.active ? 'Aktív' : 'Inaktív'}</span></div>
           <p class="muted small">${[c.email, c.phone, `${fmt.int(c.products)} cikk`].filter(Boolean).join(' · ')}</p>
         </div>
       </section>
@@ -417,7 +418,7 @@
         <div class="profile__body">
           <div class="profile__name"><h2>${p.name}</h2><span class="mono muted">${p.sku}</span><span class="chip" data-tone="${p.active ? 'ok' : 'neutral'}">${p.active ? 'Aktív' : 'Inaktív'}</span></div>
           ${ui.facts([
-            { label: 'Ügyfél', value: html`<a href="${BASE}/ugyfelek/${p.client_id}">${p.client_name}</a> (${p.client_code})` },
+            { label: 'Ügyfél', value: html`<a href="${BASE}/ugyfelek/${p.client_id}">${p.client_name}</a>` },
             { label: 'Tárolási mód', value: meta.storageModes[p.storage_mode] },
             { label: 'Súly', value: p.weight_g == null ? html`<span class="chip" data-tone="warn">nincs, betárolás előtt le kell mérni</span>` : gram(p.weight_g) },
             { label: 'Vonalkód', value: p.barcodes.length ? html`<span class="mono">${p.barcodes.map((b) => b.code).join(', ')}</span>` : 'nincs, saját kispolcra kerül' },
@@ -478,7 +479,7 @@
     const [{ items }, clientOptions] = await Promise.all([api.get('/api/products', { q, client_id: clientId, no_weight: noWeight }), ui.clientOptions()]);
     const modes = FL.state.meta.storageModes;
     const columns = [
-      { key: 'client_code', label: 'Ügyfél' },
+      { key: 'client_name', label: 'Ügyfél' },
       { key: 'photo', label: '', cls: 'w-thumb', render: (p) => thumb(p) },
       { key: 'sku', label: 'Cikkszám', render: (p) => html`<a class="mono" href="${BASE}/cikkek/${p.id}">${p.sku}</a>` },
       { key: 'name', label: 'Megnevezés' },
@@ -595,7 +596,7 @@
           ${ui.field({ name: 'type_id', label: 'Helytípus', type: 'select', value: l ? l.type_id : '', placeholder: 'Nincs (a helyfajta díja)', options: typeOptions(''),
             hint: 'A tárolási díj a helytípus szerint számolódik (Törzsadatok > Helytípusok).' })}
           ${ui.field({ name: 'seq', label: 'Bejárási sorrend', type: 'number', int: true, min: 0, value: l ? l.seq : 0 })}
-          ${ui.field({ name: 'product_id', label: 'Dedikált cikk (EAN nélküli cikk kispolca)', type: 'select', value: l ? l.product_id : '', placeholder: 'Nincs', options: prods.map((p) => [p.id, `${p.client_code} ${p.sku} ${p.name}`]), span: 'all' })}
+          ${ui.field({ name: 'product_id', label: 'Dedikált cikk (EAN nélküli cikk kispolca)', type: 'select', value: l ? l.product_id : '', placeholder: 'Nincs', options: prods.map((p) => [p.id, `${p.client_name}: ${p.sku} ${p.name}`]), span: 'all' })}
           ${ui.field({ name: 'carrier', label: 'Futár (kiadóhelynél)', type: 'select', value: l ? l.carrier : '', placeholder: 'Nincs', options: Object.entries(carriers) })}
           ${ui.field({ name: 'active', label: 'Aktív', type: 'checkbox', value: l ? l.active : true, span: 'all' })}
         </div>`,

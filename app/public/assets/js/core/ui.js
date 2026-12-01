@@ -406,7 +406,7 @@
   };
 
   // Client <select> options: clientOptions() -> [{ value, label }]
-  ui.clientOptions = async () => (await FL.api.get('/api/lookup/clients')).items.map((c) => ({ value: c.id, label: `${c.name} (${c.code})` }));
+  ui.clientOptions = async () => (await FL.api.get('/api/lookup/clients')).items.map((c) => ({ value: c.id, label: c.name }));
 
   /* ------------------------------------------------------------ barcode scanning
      scan({ id, label, placeholder }) renders the input; bindScan(root, id, onScan) handles Enter.

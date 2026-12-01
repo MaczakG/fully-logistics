@@ -48,7 +48,7 @@
             <small>${contentsText(u)}</small></span>${deadline(u.deadline_at)}</button>`)}</div>` : ''}
         ${d.items.length ? html`<h2 class="hh-sub">Betárolásra vár (${d.items.length})</h2><div class="hh-list">${d.items.map((it) => html`
           <a class="hh-item" href="${HH}/${it.id}">${FL.hh.photo(it.photo_id, it.name)}<span><b>${it.sku} ${it.name}</b>
-            <small>${it.number} · ${fmt.int(it.remaining)} ${unitLabel(it.unit_type)}${it.unit_type !== 'piece' && it.done_qty ? ` (${fmt.int(it.qty)}-ból)` : ''} · ${it.client_code} · ${it.source_number}${it.weight_g ? '' : ' · súly hiányzik'}</small></span>
+            <small>${it.number} · ${fmt.int(it.remaining)} ${unitLabel(it.unit_type)}${it.unit_type !== 'piece' && it.done_qty ? ` (${fmt.int(it.qty)}-ból)` : ''} · ${it.client_name} · ${it.source_number}${it.weight_g ? '' : ' · súly hiányzik'}</small></span>
             ${deadline(it.deadline_at)}</a>`)}</div>` : ''}
         ${!d.units.length && !d.items.length ? ui.empty('Nincs betárolásra váró áru.', 'check-circle') : ''}`,
     }));
@@ -249,7 +249,7 @@
       const rows = [
         ...d.units.map((u) => ({
           id: u.contents[0] && u.contents[0].putaway_item_id, number: uniq(u.contents.map((c) => c.number)).join(', '),
-          deadline_at: u.deadline_at, client_code: u.client_code, label: u.code,
+          deadline_at: u.deadline_at, client_name: u.client_name, label: u.code,
           article: u.contents.map((c) => `${c.sku} ${c.name}`).join(', '),
           left: `1 ${u.type === 'pallet' ? 'raklap' : 'doboz'}, ${fmt.int(u.contents.reduce((a, c) => a + c.qty, 0))} db`,
           lot: uniq(u.contents.map((c) => c.lot)).join(', '), expiry: uniq(u.contents.map((c) => c.expiry)).sort()[0] || '',
@@ -258,7 +258,7 @@
         })),
         ...d.items.map((x) => ({
           id: x.id, number: x.number,
-          deadline_at: x.deadline_at, client_code: x.client_code, label: x.unit_type === 'piece' ? null : '',
+          deadline_at: x.deadline_at, client_name: x.client_name, label: x.unit_type === 'piece' ? null : '',
           article: `${x.sku} ${x.name}`, left: `${fmt.int(x.remaining)} ${unitLabel(x.unit_type)}`, lot: x.lot, expiry: x.expiry,
           source_number: x.source_number, weight_ok: !!x.weight_g, weight_g: x.weight_g,
         })),
@@ -266,7 +266,7 @@
       const columns = [
         { key: 'number', label: 'BT szám', render: (x) => html`<span class="mono">${x.number}</span>` },
         { key: 'deadline_at', label: 'Határidő', render: (x) => deadline(x.deadline_at) },
-        { key: 'client_code', label: 'Ügyfél' },
+        { key: 'client_name', label: 'Ügyfél' },
         { key: 'article', label: 'Cikk' },
         { key: 'left', label: 'Hátra van', align: 'num' },
         { key: 'lot', label: 'LOT' },
