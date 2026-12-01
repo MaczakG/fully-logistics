@@ -25,10 +25,10 @@
   const tracking = (x) => [x.lot && `LOT ${x.lot}`, x.expiry && `lejárat ${fmt.date(x.expiry)}`, x.serial && `s/n ${x.serial}`].filter(Boolean).join(' · ');
   const contentsText = (u) => u.contents.map((c) => `${c.sku} ${fmt.int(c.qty)} db`).join(', ');
   const piecesOf = (u) => u.contents.reduce((a, c) => a + c.qty, 0);
-  // a unit's label: its code, the client, BONTOTT with its count when broken, the contents, 3/20
+  // a unit's label: its code, the client, BONTOTT when broken, the articles (no quantity), 3/20
   const unitLabels = (u) => [{
-    code: u.code, title: u.client_name, flag: u.broken ? `BONTOTT - ${fmt.int(piecesOf(u))} db` : '',
-    lines: [...u.contents.map((c) => `${c.sku} ${c.name}: ${fmt.int(c.qty)} db${c.lot ? `, LOT ${c.lot}` : ''}`),
+    code: u.code, title: u.client_name, flag: u.broken ? 'BONTOTT' : '',
+    lines: [...u.contents.map((c) => `${c.sku} ${c.name}${c.lot ? `, LOT ${c.lot}` : ''}`),
       ...(u.seq && u.of_units ? [`${u.seq}/${u.of_units} ${u.type === 'pallet' ? 'raklap' : 'doboz'}`] : [])],
   }];
   const howMany = (type) => (type === 'pallet' ? 'Hány darab van ezen a raklapon?' : 'Hány darab van ebben a dobozban?');
@@ -126,7 +126,7 @@
     });
     ui.bind(root, {
       print: () => ui.printLabels(unitLabels(unit)),
-      // fewer pieces in it than on the label: the count corrected, BONTOTT, a new label
+      // fewer pieces in it than a full one: the count corrected, BONTOTT, a new label
       broken: async (el) => {
         const qty = await askPieces(unit.type, piecesOf(unit));
         if (!qty) return;

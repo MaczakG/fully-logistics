@@ -381,7 +381,7 @@
   /* printLabels([{ code, title, flag, lines: [] }], { width, height }) prints one label per page for a
      label printer (millimetres, default 100 x 50): the code as a Code 128 barcode (vendor/jsbarcode),
      the code in big letters, a title and a few short lines (a dedicated pick face shows its
-     article's name, BT6; a unit its content, BT2). flag: a warning in big letters ("BONTOTT - 5 db"). */
+     article's name, BT6; a unit its content, BT2). flag: a warning in big letters ("BONTOTT"). */
   ui.printLabels = (labels, { width = 100, height = 50 } = {}) => {
     const sheet = document.createElement('div');
     sheet.className = 'label-sheet';
