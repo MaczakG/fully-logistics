@@ -1,10 +1,6 @@
 -- Számlázás (docs/specifikacio.md 12.): the client's price table, the fee ledger filled by the scans,
 -- the nightly storage snapshot, the monthly statement and the invoice in Billingo.
 
--- The flat tariffs of 0004 give way to the price table of the specification.
-DROP TABLE IF EXISTS client_tariff_items;
-DROP TABLE IF EXISTS client_tariffs;
-
 -- Díjtábla: the net unit price of a fee item for a client from a day on; on a given day the latest
 -- price whose valid_from is not after it applies. item: worker/lib/constants.js FEE_ITEMS.
 CREATE TABLE client_prices (
@@ -18,6 +14,15 @@ CREATE TABLE client_prices (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   UNIQUE (client_id, item, valid_from)
 );
+
+-- The flat tariffs of 0004 give way to the price table. A database already in use keeps the prices
+-- whose meaning did not change, valid from the start; the others (storage per month, the 2nd and
+-- 3rd item, discounts, VAT, own items) have no counterpart and are set again in the Díjtábla.
+INSERT OR IGNORE INTO client_prices (client_id, item, price, currency, valid_from)
+  SELECT client_id, CASE key WHEN 'return_unit' THEN 'return_package' WHEN 'hourly_work' THEN 'custom_work' ELSE key END, value, 'HUF', '2000-01-01'
+  FROM client_tariffs WHERE key IN ('order_base', 'inbound_pallet', 'inbound_box', 'inbound_piece', 'return_unit', 'hourly_work') AND value > 0;
+DROP TABLE IF EXISTS client_tariff_items;
+DROP TABLE IF EXISTS client_tariffs;
 
 -- Díjtétel-napló: every billable event, made by the step it comes from (auto_key: once only), or by
 -- hand (custom work, extra inventory, correction). day: the Budapest date it belongs to.
