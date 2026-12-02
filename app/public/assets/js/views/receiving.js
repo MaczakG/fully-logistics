@@ -1,7 +1,8 @@
 /* Áruátvétel (docs/specifikacio.md 1., ÁT1-ÁT9).
    Kézi eszköz (#/kezi/atvetel/...): the open receipts, a new one (client, delivery note / CMR is
-   required: without it ÁT3), scanning (client + code), the unit chosen with three buttons and the
-   quantity typed in, unknown codes (ÁT5, shift lead), pending items with a photo, discrepancies
+   required: without it ÁT3), scanning (client + code), the unit chosen with three buttons, the
+   number of units and the delivery note's pieces typed in, ÁT6 the check (all full, the one broken
+   unit pointed out, or a discrepancy), unknown codes (ÁT5, shift lead), pending items with a photo, discrepancies
    (ÁT7, damaged goods to the assigned quarantine location), closing with signatures (ÁT8).
    Asztali nézet és ügyfélportál (#/atvetelek): the list and a receipt with its lines,
    discrepancies, photos and protocol; the shift lead gives a pending line its new article. */
@@ -15,6 +16,14 @@
   const unitLabel = (u) => FL.state.meta.unitTypes[u] || u;
   const lineName = (l) => (l.product_id ? `${l.sku} ${l.name}` : `Függőben: ${l.pending_text}`);
   const lineQty = (l) => `${fmt.int(l.qty)} ${unitLabel(l.unit_type).toLowerCase()}`;
+  // ÁT6, the article of a line: its check as a chip, what it says
+  const CHECK = { ok: ['Rendben', 'ok'], broken: ['Bontott egység: válaszd ki', 'warn'], broken_confirmed: ['Bontott', 'info'], mismatch: ['Eltérés', 'danger'], unknown: ['Nincs ellenőrizve', 'neutral'] };
+  const checkOf = (rc, l) => (rc.checks || []).find((c) => c.product_id === l.product_id);
+  const brokenText = (c) => {
+    const line = c.broken && c.broken.line_id ? c.broken.candidates.find((x) => x.line_id === c.broken.line_id) : null;
+    return line ? `${c.broken.no}. ${unitLabel(line.unit_type).toLowerCase()}, ${fmt.int(c.broken.qty)} db` : `${fmt.int(c.broken.qty)} db`;
+  };
+  const checkChip = (c) => (c ? html`<span class="chip" data-tone="${CHECK[c.state][1]}" title="${c.note_qty != null ? `Szállítólevél: ${c.note_qty} db${c.full_qty != null ? `, egységekből: ${c.full_qty} db` : ''}` : ''}">${CHECK[c.state][0]}${c.state === 'broken_confirmed' ? `: ${brokenText(c)}` : ''}${c.state === 'mismatch' && c.has_issue ? ', rögzítve' : ''}</span>` : '');
   const tracking = (l) => [l.lot && `LOT ${l.lot}`, l.expiry && `lejárat ${fmt.date(l.expiry)}`, l.serial && `s/n ${l.serial}`].filter(Boolean).join(' · ');
   const photoUrl = (id) => api.documentUrl(id, true);
 
@@ -82,11 +91,20 @@
     let line = null;
     let unit = '';
     let found = [];
+    let check = null;
 
     const unitButtons = () => html`<div class="hh-choice" role="group" aria-label="Egység">${Object.entries(FL.state.meta.unitTypes).map(([k, label]) =>
       html`<button class="btn" type="button" data-action="unit" data-unit="${k}" aria-pressed="${String(unit === k)}">${label}</button>`)}</div>`;
     const productCard = (p) => html`<div class="hh-card hh-card--target"><div class="hh-prod">${FL.hh.photo(p.photo_id, p.name)}
-      <span><b>${p.name}</b><span class="muted">${p.sku}</span></span></div></div>`;
+      <span><b>${p.name}</b><span class="muted">${p.sku}${p.pallet_qty ? ` · teli raklap ${fmt.int(p.pallet_qty)} db` : ''}${p.box_qty ? ` · teli doboz ${fmt.int(p.box_qty)} db` : ''}</span></span></div></div>`;
+    // the pieces of a full unit when the article has none: asked here (ÁT6 needs it), saved to it
+    const sizeMissing = () => product && ((unit === 'pallet' && !product.pallet_qty) || (unit === 'box' && !product.box_qty));
+    const quantityFields = (pending) => html`
+        ${ui.field({ name: 'qty', label: 'Egységek száma (darabnál a darabszám)', type: 'number', int: true, min: 1, required: true, attrs: 'inputmode="numeric"' })}
+        ${ui.field({ name: 'note_qty', label: 'Szállítólevél szerinti darabszám (db)', type: 'number', int: true, min: 0, required: !pending, optional: pending, attrs: 'inputmode="numeric"',
+    hint: 'A papírról. Ha a cikk több sorban jön (pl. doboz és darab), a cikk teljes darabszáma.' })}
+        ${pending ? '' : html`<div data-size-field ${sizeMissing() ? '' : FL.raw('hidden')}>${ui.field({ name: 'unit_size', label: `Hány darab van egy teli ${unit === 'pallet' ? 'raklapon' : 'dobozban'}?`, type: 'number', int: true, min: 1,
+    hint: 'A cikknél nincs megadva; a cikktörzsbe mentjük.', attrs: 'inputmode="numeric"' })}</div>`}`;
 
     const panels = {
       scan: () => html`${FL.hh.scan({ id: 'rc-scan', label: 'Termék kódja' })}${FL.hh.msgBox()}
@@ -96,7 +114,7 @@
       product: () => html`<form class="hh-step" data-line novalidate>
         <span class="hh-step__code">ÁT4</span>${productCard(product)}
         ${unitButtons()}
-        ${ui.field({ name: 'qty', label: 'Mennyiség (a választott egységben)', type: 'number', int: true, min: 1, required: true, attrs: 'inputmode="numeric"' })}
+        ${quantityFields(false)}
         ${rc.track_lot ? ui.field({ name: 'lot', label: 'LOT', required: true }) : ''}
         ${rc.track_expiry ? ui.field({ name: 'expiry', label: 'Lejárat', type: 'date', required: true }) : ''}
         ${rc.track_serial ? ui.field({ name: 'serial', label: 'Sorozatszám', required: true }) : ''}
@@ -123,10 +141,33 @@
         ${ui.notice('A cikk nincs a cikktörzsben: a tétel függőben marad, a műszakvezető bekéri az adatait az ügyféltől. Fényképezd le.', 'info')}
         ${ui.field({ name: 'pending_text', label: 'Mi ez? (felirat, kód a terméken)', required: true, value: code })}
         ${unitButtons()}
-        ${ui.field({ name: 'qty', label: 'Mennyiség (a választott egységben)', type: 'number', int: true, min: 1, required: true, attrs: 'inputmode="numeric"' })}
+        ${quantityFields(true)}
         ${FL.hh.photoField({ name: 'photo_ids', label: 'Fotó', required: true })}
         <div class="hh-actions"><button class="btn" type="button" data-action="cancel">Mégse</button>
           <button class="btn btn--primary" type="submit">${FL.icon('check')}Rögzítés függőben</button></div></form>`,
+
+      // ÁT6: one broken unit: which one is it
+      broken: () => {
+        const c = check;
+        return html`<div class="hh-step"><span class="hh-step__code">ÁT6 Bontott egység</span>
+          <div class="hh-card hh-card--target"><b>${c.sku} ${c.name}</b>
+            <p>A szállítólevél szerint ${fmt.int(c.note_qty)} db, a teli egységekből ${fmt.int(c.full_qty)} db lenne: <b>egy bontott egység, ${fmt.int(c.broken.qty)} db</b>.</p>
+            <p class="muted">Melyik az? Válaszd ki, és erősítsd meg.</p></div>
+          ${c.broken.candidates.map((x) => html`<div class="hh-choice hh-choice--many" role="group" aria-label="Melyik egység">${Array.from({ length: x.units }, (_, k) => html`
+            <button class="btn" type="button" data-action="pick-broken" data-line="${x.line_id}" data-no="${k + 1}">${k + 1}. ${unitLabel(x.unit_type).toLowerCase()}</button>`)}</div>`)}
+          <div class="hh-actions"><button class="btn" type="button" data-action="cancel">Később</button>
+            <button class="btn" type="button" data-action="issue" data-id="${c.line_ids[c.line_ids.length - 1]}">Nem ez a helyzet: eltérés</button></div></div>`;
+      },
+      // ÁT6: anything else is a discrepancy (ÁT7)
+      mismatch: () => {
+        const c = check;
+        return html`<div class="hh-step"><span class="hh-step__code">ÁT6 Eltérés</span>
+          <div class="hh-card hh-card--target"><b>${c.sku} ${c.name}</b>
+            <p>A szállítólevél szerint <b>${fmt.int(c.note_qty)} db</b>, a beírt egységekből <b>${fmt.int(c.full_qty)} db</b> jön ki.</p>
+            <p class="muted">Rögzítsd a valós helyzetet eltérésként; jegyzőkönyv készül.</p></div>
+          <div class="hh-actions"><button class="btn" type="button" data-action="cancel">Később</button>
+            <button class="btn btn--primary" type="button" data-action="issue" data-id="${c.line_ids[c.line_ids.length - 1]}">${FL.icon('warning')}Eltérés rögzítése (ÁT7)</button></div></div>`;
+      },
 
       issue: () => html`<form class="hh-step" data-issue novalidate>
         <span class="hh-step__code">ÁT7 Eltérés</span>
@@ -146,8 +187,10 @@
 
     const lines = () => (rc.lines.length ? html`<h2 class="hh-sub">Rögzített tételek (${rc.lines.length})</h2><div class="hh-list">${rc.lines.map((l) => {
       const n = rc.issues.filter((i) => i.line_id === l.id).length;
+      const c = checkOf(rc, l);
       return html`<div class="hh-item hh-item--static"><span><b>${lineName(l)}</b>
-        <small>${lineQty(l)}${tracking(l) ? ` · ${tracking(l)}` : ''}${n ? ` · ${n} eltérés` : ''}</small></span>
+        <small>${lineQty(l)}${l.note_qty != null ? ` · szállítólevél ${fmt.int(l.note_qty)} db` : ''}${tracking(l) ? ` · ${tracking(l)}` : ''}${n ? ` · ${n} eltérés` : ''}</small>
+        ${c && c.state !== 'ok' ? html`<button class="link-btn" type="button" data-action="check" data-product="${l.product_id}">${checkChip(c)}</button>` : checkChip(c)}</span>
         <button class="btn btn--sm" type="button" data-action="issue" data-id="${l.id}">Eltérés</button>
         <button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="del" data-id="${l.id}" aria-label="Tétel törlése">${FL.icon('trash')}</button></div>`;
     })}</div>` : html`<p class="muted">Még nincs rögzített tétel. Szkenneld be az első terméket.</p>`);
@@ -224,16 +267,24 @@
           const btn = form.querySelector('[type="submit"]');
           try {
             btn.disabled = true;
-            const body = { unit_type: unit, qty: v.qty, lot: v.lot || '', expiry: v.expiry || null, serial: v.serial || '' };
-            if (mode === 'product') body.product_id = product.id;
+            const body = { unit_type: unit, qty: v.qty, note_qty: v.note_qty ?? null, lot: v.lot || '', expiry: v.expiry || null, serial: v.serial || '' };
+            if (mode === 'product') {
+              body.product_id = product.id;
+              if (sizeMissing()) body.unit_size = v.unit_size ?? null;
+            }
             else {
               const input = form.querySelector('[name="photo_ids"]');
               if (!input.files.length) throw Object.assign(new Error('Fényképezd le a tételt.'), { fields: { photo_ids: 'Fotó kötelező.' } });
               Object.assign(body, { pending_text: v.pending_text, photo_ids: await FL.hh.uploadPhotos(input, rc.client_id) });
             }
             rc = await api.post(`/api/receipts/${rc.id}/lines`, body);
-            ui.toast(`Rögzítve: ${lineName(rc.lines[rc.lines.length - 1])}, ${lineQty(rc.lines[rc.lines.length - 1])}.`, 'ok');
+            const added = rc.lines[rc.lines.length - 1];
             code = '';
+            // ÁT6: the article's check right away
+            check = checkOf(rc, added);
+            if (check && check.state === 'broken') { if (navigator.vibrate) navigator.vibrate(200); go('broken'); return; }
+            if (check && check.state === 'mismatch' && !check.has_issue) { if (navigator.vibrate) navigator.vibrate(200); go('mismatch'); return; }
+            ui.toast(`Rögzítve: ${lineName(added)}, ${lineQty(added)}${check && check.state === 'ok' ? `. Egyezik a szállítólevéllel (${fmt.int(check.note_qty)} db).` : '.'}`, 'ok');
             go('scan');
           } catch (err) {
             btn.disabled = false;
@@ -267,8 +318,32 @@
       unit: (el) => {
         unit = el.dataset.unit;
         root.querySelectorAll('[data-action="unit"]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
+        const box = root.querySelector('[data-size-field]');
+        if (box) {
+          box.hidden = !sizeMissing();
+          box.querySelector('label').textContent = `Hány darab van egy teli ${unit === 'pallet' ? 'raklapon' : 'dobozban'}?`;
+        }
         const qty = root.querySelector('[name="qty"]');
         if (qty) qty.focus();
+      },
+      check: (el) => {
+        check = (rc.checks || []).find((c) => c.product_id === Number(el.dataset.product));
+        if (check && check.state === 'broken') go('broken');
+        else if (check && check.state === 'mismatch') go('mismatch');
+        else if (check && check.state === 'broken_confirmed') ui.toast(`${check.sku}: a bontott egység ${brokenText(check)}. Ha nem ez, válaszd ki újra.`, 'info');
+      },
+      'pick-broken': async (el) => {
+        const lineId = Number(el.dataset.line);
+        const no = Number(el.dataset.no);
+        const cand = check.broken.candidates.find((x) => x.line_id === lineId);
+        if (!(await ui.confirm({ title: 'Bontott egység', text: `A(z) ${no}. ${unitLabel(cand.unit_type).toLowerCase()} a bontott, benne ${fmt.int(cand.qty)} db. Biztosan?`, confirmLabel: 'Igen, ez' }))) return;
+        try {
+          rc = await api.post(`/api/receipts/${rc.id}/lines/${lineId}/broken`, { no });
+          ui.toast(`Rögzítve: a(z) ${no}. ${unitLabel(cand.unit_type).toLowerCase()} bontott, ${fmt.int(cand.qty)} db. A címkéjén ez áll majd.`, 'ok');
+          go('scan');
+        } catch (err) {
+          ui.toast(err.message, 'error');
+        }
       },
       search: () => go('search'),
       pending: () => { unit = ''; go('pending'); },
@@ -416,6 +491,8 @@
     const lineCols = [
       { key: 'name', label: 'Cikk', render: (l) => lineName(l) },
       { key: 'qty', label: 'Mennyiség', align: 'num', render: (l) => lineQty(l) },
+      { key: 'note_qty', label: 'Szállítólevél', align: 'num', render: (l) => (l.note_qty == null ? '' : `${fmt.int(l.note_qty)} db`) },
+      { key: 'check', label: 'Ellenőrzés (ÁT6)', render: (l) => checkChip(checkOf(rc, l)) },
       ...(rc.track_lot ? [{ key: 'lot', label: 'LOT' }] : []),
       ...(rc.track_expiry ? [{ key: 'expiry', label: 'Lejárat', render: (l) => fmt.date(l.expiry) }] : []),
       ...(rc.track_serial ? [{ key: 'serial', label: 'Sorozatszám' }] : []),

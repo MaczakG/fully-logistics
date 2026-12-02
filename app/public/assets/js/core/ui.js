@@ -378,10 +378,10 @@
     return { close };
   };
 
-  /* printLabels([{ code, title, lines: [] }], { width, height }) prints one label per page for a
+  /* printLabels([{ code, title, flag, lines: [] }], { width, height }) prints one label per page for a
      label printer (millimetres, default 100 x 50): the code as a Code 128 barcode (vendor/jsbarcode),
      the code in big letters, a title and a few short lines (a dedicated pick face shows its
-     article's name, BT6; a unit its content, BT2). */
+     article's name, BT6; a unit its content, BT2). flag: a warning in big letters ("BONTOTT"). */
   ui.printLabels = (labels, { width = 100, height = 50 } = {}) => {
     const sheet = document.createElement('div');
     sheet.className = 'label-sheet';
@@ -389,6 +389,7 @@
       <svg class="label__bars" data-code="${l.code}"></svg>
       <p class="label__code">${l.code}</p>
       ${l.title ? html`<p class="label__title">${l.title}</p>` : ''}
+      ${l.flag ? html`<p class="label__flag">${l.flag}</p>` : ''}
       ${(l.lines || []).map((x) => html`<p class="label__line">${x}</p>`)}
     </div>`)}`);
     for (const svg of sheet.querySelectorAll('svg[data-code]')) {
@@ -406,7 +407,7 @@
   };
 
   // Client <select> options: clientOptions() -> [{ value, label }]
-  ui.clientOptions = async () => (await FL.api.get('/api/lookup/clients')).items.map((c) => ({ value: c.id, label: `${c.name} (${c.code})` }));
+  ui.clientOptions = async () => (await FL.api.get('/api/lookup/clients')).items.map((c) => ({ value: c.id, label: c.name }));
 
   /* ------------------------------------------------------------ barcode scanning
      scan({ id, label, placeholder }) renders the input; bindScan(root, id, onScan) handles Enter.

@@ -24,7 +24,7 @@ export function protocolPdf(data) {
   const date = new Intl.DateTimeFormat('hu-HU', { timeZone: 'Europe/Budapest', dateStyle: 'long' }).format(data.at);
   const time = new Intl.DateTimeFormat('hu-HU', { timeZone: 'Europe/Budapest', timeStyle: 'short' }).format(data.at);
   const head = [
-    ['Ügyfél', `${data.client.name} (${data.client.code})`],
+    ['Ügyfél', data.client.name],
     ['Fuvarozó', data.receipt.carrier_name || '-'],
     ['Rendszám', data.receipt.plate || '-'],
     ['Szállítólevél / CMR szám', data.receipt.delivery_note],

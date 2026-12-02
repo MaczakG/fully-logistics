@@ -3,8 +3,13 @@
 //   GET  /api/putaway?client_id=&q=                       the list: items still to label or store, labelled units
 //                                                         on the putaway zone; the deadline (24 h from arrival) first
 //   GET  /api/putaway/:id                                 one item, with the pick face suggestion for pieces (BT6, BT7)
-//   POST /api/putaway/:id/units  { contents: [{ item_id, qty }] }    BT2: a pallet or box unit, E-000123, with what is
-//                                                         in it (pieces typed in; more articles may share a unit)
+//                                                         and its units so far (one row per pallet or box)
+//   POST /api/putaway/:id/labels { units: [{ no, qty, broken }], unit_size }   BT2: a label for every pallet or box
+//                                                         of the item still to label, at once: the pieces of a full
+//                                                         unit from the article (unit_size when it has none, saved
+//                                                         to it), the broken one found at receiving with its count
+//   POST /api/putaway/:id/units  { contents: [{ item_id, qty }] }    BT2: one mixed unit (more articles share it)
+//   POST /api/units/:id/broken   { qty }                  BONTOTT: a labelled unit has fewer pieces (relabelled)
 //   POST /api/units/scan         { code }                 BT3: the unit by its label, its contents, the suggested location
 //   POST /api/units/:id/store    { location, confirm }    BT4: onto the location; another one than suggested needs confirm
 //   POST /api/putaway/:id/product { code }                BT7: the scanned article must be the item's
@@ -18,12 +23,13 @@ import { HttpError, badRequest, conflict, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
 import { STAFF } from '../lib/perm.js';
-import { locationByCode, logScan, movementStmt, normCode, productByCode, scanError } from '../lib/wms.js';
+import { locationByCode, logScan, movementStmt, normCode, otherClientMessage, otherClientOn, productByCode, scanError } from '../lib/wms.js';
 import { nowIso } from '../lib/time.js';
 import { recheckShortages } from '../lib/orders.js';
 import { suggestForPieces, suggestForUnit } from '../lib/slotting.js';
+import { unitSize } from '../lib/receiptcheck.js';
 
-const ITEM_SQL = `SELECT pi.*, p.sku, p.name, p.photo_id, p.weight_g, p.storage_mode, p.pallet_qty,
+const ITEM_SQL = `SELECT pi.*, p.sku, p.name, p.photo_id, p.weight_g, p.storage_mode, p.pallet_qty, p.box_qty,
     EXISTS (SELECT 1 FROM barcodes b WHERE b.product_id = p.id) AS has_barcode, c.code AS client_code, c.name AS client_name,
     COALESCE(r.number, rt.number, '') AS source_number
   FROM putaway_items pi JOIN products p ON p.id = pi.product_id JOIN clients c ON c.id = pi.client_id
@@ -36,6 +42,38 @@ async function loadItem(db, id) {
   const it = await first(db, `${ITEM_SQL} WHERE pi.id = ?`, Number(id));
   if (!it) throw notFound('A betárolandó tétel nem található.');
   return { ...it, has_barcode: !!it.has_barcode, remaining: it.qty - it.done_qty };
+}
+
+// BT2: the units of an item still to label, numbered on from the ones made: a full one's pieces from
+// the article, the broken one chosen at receiving (ÁT6) with its own count.
+async function labelPlan(db, it) {
+  if (it.unit_type === 'piece') return null;
+  const line = it.source_type === 'receipt' ? await first(db, 'SELECT broken_no, broken_qty FROM receipt_lines WHERE id = ?', it.source_id) : null;
+  const p = await first(db, 'SELECT pallet_qty, box_qty FROM products WHERE id = ?', it.product_id);
+  const size = unitSize(it.unit_type, p);
+  const units = [];
+  for (let no = it.done_qty + 1; no <= it.qty; no++) {
+    const broken = !!(line && line.broken_no === no);
+    units.push({ no, qty: broken ? line.broken_qty : size, broken });
+  }
+  return { size, units };
+}
+
+// Makes a unit on the putaway zone with its contents (BT2). -> the unit's id
+async function makeUnit(ctx, zone, it, parts, { seq = null, broken = false } = {}) {
+  const db = ctx.env.DB;
+  const res = await run(db, 'INSERT INTO units (code, type, client_id, location_id, receipt_line_id, created_by, seq, broken) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    `E-TMP-${crypto.randomUUID()}`, it.unit_type, it.client_id, zone.id, it.source_type === 'receipt' ? it.source_id : null, ctx.user.id, seq, broken ? 1 : 0);
+  const unitId = res.meta.last_row_id;
+  const statements = [stmt(db, 'UPDATE units SET code = ? WHERE id = ?', `E-${String(unitId).padStart(6, '0')}`, unitId)];
+  for (const { item, qty } of parts) {
+    statements.push(stmt(db, `INSERT INTO stock (client_id, product_id, location_id, unit_id, lot, expiry, serial, received_on, status, qty, receipt_line_id, putaway_item_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'putaway', ?, ?, ?)`, item.client_id, item.product_id, zone.id, unitId, item.lot, item.expiry, item.serial, item.received_on, qty,
+    item.source_type === 'receipt' ? item.source_id : null, item.id));
+    statements.push(stmt(db, 'UPDATE putaway_items SET done_qty = done_qty + 1 WHERE id = ?', item.id));
+  }
+  await batch(db, statements);
+  return unitId;
 }
 
 const weighFirst = (it) => {
@@ -60,7 +98,8 @@ function finishStmts(db, items) {
 }
 
 async function unitDetail(db, unitId) {
-  const u = await first(db, `SELECT u.*, l.code AS location, l.kind AS location_kind, c.name AS client_name, c.code AS client_code FROM units u
+  const u = await first(db, `SELECT u.*, l.code AS location, l.kind AS location_kind, c.name AS client_name, c.code AS client_code,
+      (SELECT pi.qty FROM stock s JOIN putaway_items pi ON pi.id = s.putaway_item_id WHERE s.unit_id = u.id LIMIT 1) AS of_units FROM units u
     LEFT JOIN locations l ON l.id = u.location_id JOIN clients c ON c.id = u.client_id WHERE u.id = ?`, unitId);
   if (!u) throw notFound('Az egység nem található.');
   const contents = await all(db, `SELECT s.id AS stock_id, s.product_id, s.qty, s.lot, s.expiry, s.serial, s.status, s.putaway_item_id,
@@ -70,6 +109,20 @@ async function unitDetail(db, unitId) {
     LEFT JOIN return_lines xl ON pi.source_type = 'return' AND xl.id = pi.source_id LEFT JOIN returns rt ON rt.id = xl.return_id
     WHERE s.unit_id = ? AND s.qty > 0 ORDER BY s.id`, unitId);
   return { ...u, contents, deadline_at: contents.map((c) => c.deadline_at).filter(Boolean).sort()[0] || null };
+}
+
+// The pallets or boxes of an item labelled so far, in order: the label, the pieces of the item in
+// it, where it is, and when and by whom it was stored (its putaway movement).
+export async function unitsOfItem(db, itemId) {
+  return all(db, `SELECT u.id, u.code, u.type, u.seq, u.broken, u.created_at, l.code AS location, l.kind AS location_kind, cb.name AS created_by_name,
+      (SELECT COALESCE(SUM(s.qty), 0) FROM stock s WHERE s.unit_id = u.id AND s.putaway_item_id = ? AND s.status = 'putaway') AS waiting_qty,
+      m.qty AS stored_qty, m.at AS stored_at, mu.name AS stored_by, ml.code AS stored_to
+    FROM units u LEFT JOIN locations l ON l.id = u.location_id LEFT JOIN users cb ON cb.id = u.created_by
+    LEFT JOIN movements m ON m.id = (SELECT MIN(x.id) FROM movements x WHERE x.unit_id = u.id AND x.reason = 'putaway' AND x.ref_type = 'putaway_item' AND x.ref_id = ?)
+    LEFT JOIN users mu ON mu.id = m.user_id LEFT JOIN locations ml ON ml.id = m.to_location_id
+    WHERE u.id IN (SELECT unit_id FROM stock WHERE putaway_item_id = ? AND unit_id IS NOT NULL
+      UNION SELECT unit_id FROM movements WHERE ref_type = 'putaway_item' AND ref_id = ? AND unit_id IS NOT NULL)
+    ORDER BY u.id`, itemId, itemId, itemId, itemId);
 }
 
 export function register(r) {
@@ -104,7 +157,60 @@ export function register(r) {
     // other waiting items of the same client and unit type, for a mixed unit (BT2)
     const others = it.unit_type === 'piece' ? [] : await all(ctx.env.DB, `${ITEM_SQL} WHERE pi.status = 'waiting' AND pi.done_qty < pi.qty AND pi.client_id = ?
       AND pi.unit_type = ? AND pi.id <> ? ORDER BY pi.deadline_at LIMIT 100`, it.client_id, it.unit_type, it.id);
-    return { ...it, suggestion, others: others.map((o) => ({ ...o, has_barcode: !!o.has_barcode, remaining: o.qty - o.done_qty })) };
+    return { ...it, suggestion, others: others.map((o) => ({ ...o, has_barcode: !!o.has_barcode, remaining: o.qty - o.done_qty })),
+      units: it.unit_type === 'piece' ? [] : await unitsOfItem(ctx.env.DB, it.id), plan: await labelPlan(ctx.env.DB, it) };
+  }, { roles: STAFF });
+
+  /* ---------------- BT2: a label for every unit, at once */
+  r.post('/api/putaway/:id/labels', async (ctx) => {
+    const db = ctx.env.DB;
+    const it = await loadItem(db, ctx.params.id);
+    if (it.unit_type === 'piece') throw conflict('Darabos tételhez nem kell egységcímke: kispolcra kerül (BT5).');
+    if (it.status !== 'waiting' || it.remaining < 1) throw conflict('Ennek a tételnek már minden egysége fel van címkézve.');
+    weighFirst(it);
+    const body = await ctx.body();
+    const d = validate(body, { unit_size: { type: 'int', min: 1, max: 1000000, nullable: true } });
+    const plan = await labelPlan(db, it);
+    let size = plan.size;
+    if (!size) {
+      const what = it.unit_type === 'pallet' ? 'ezen a raklapon' : 'ebben a dobozban';
+      if (!d.unit_size) throw badRequest(`Hány darab van ${what}? A cikknél nincs megadva; a cikktörzsbe mentjük.`, { unit_size: 'Kötelező.' });
+      size = d.unit_size;
+      await run(db, `UPDATE products SET ${it.unit_type === 'pallet' ? 'pallet_qty' : 'box_qty'} = ?, updated_at = ? WHERE id = ?`, size, nowIso(), it.product_id);
+    }
+    const sent = Array.isArray(body.units) ? body.units : [];
+    if (sent.length !== plan.units.length) throw badRequest(`Mind a(z) ${plan.units.length} egység címkéje egyszerre készül.`);
+    const units = plan.units.map((u, i) => {
+      const x = validate(sent[i] || {}, { no: { type: 'int', required: true }, qty: { type: 'int', min: 1, max: 1000000, nullable: true }, broken: { type: 'bool', default: false } });
+      if (x.no !== u.no) throw badRequest('Az egységek sorrendje nem egyezik. Töltsd be újra a képernyőt.');
+      const qty = x.qty || u.qty || size;
+      return { no: u.no, qty, broken: x.broken || u.broken || qty < size };
+    });
+    const zone = await putawayZone(db);
+    const made = [];
+    for (const u of units) made.push(await makeUnit(ctx, zone, it, [{ item: it, qty: u.qty }], { seq: u.no, broken: u.broken }));
+    await audit(ctx, { module: 'putaway', action: 'labels', entity: 'putaway_item', entityId: it.id,
+      summary: `${it.number}: ${made.length} címke, ${units.filter((u) => u.broken).map((u) => `${u.no}. bontott ${u.qty} db`).join(', ') || 'mind teli'}` });
+    const out = [];
+    for (const id of made) out.push(await unitDetail(db, id));
+    return { units: out };
+  }, { roles: STAFF });
+
+  /* ---------------- BONTOTT: a labelled unit found to hold fewer pieces */
+  r.post('/api/units/:id/broken', async (ctx) => {
+    const db = ctx.env.DB;
+    const unit = await unitDetail(db, Number(ctx.params.id));
+    if (unit.location_kind !== 'putaway') throw conflict(`Ez az egység már a helyén van: ${unit.location}.`);
+    const { qty } = validate(await ctx.body(), { qty: { type: 'int', min: 1, max: 1000000, required: true } });
+    if (unit.contents.length !== 1) throw conflict('Vegyes egységnél a tartalmat cikkenként kell javítani: szólj a műszakvezetőnek.');
+    const c = unit.contents[0];
+    await batch(db, [
+      stmt(db, 'UPDATE stock SET qty = ?, updated_at = ? WHERE id = ?', qty, nowIso(), c.stock_id),
+      stmt(db, 'UPDATE units SET broken = 1 WHERE id = ?', unit.id),
+    ]);
+    await logScan(ctx, { step: 'BT3', code: unit.code, locationId: unit.location_id, message: `Bontott: ${c.sku} ${c.qty} → ${qty} db` });
+    await audit(ctx, { module: 'putaway', action: 'broken', entity: 'unit', entityId: unit.id, summary: `${unit.code} bontott: ${c.sku} ${qty} db (címkén ${c.qty} db volt)` });
+    return unitDetail(db, unit.id);
   }, { roles: STAFF });
 
   /* ---------------- BT2: a unit and its label */
@@ -127,18 +233,9 @@ export function register(r) {
       parts.push({ item: x, qty: d.qty });
     }
     const zone = await putawayZone(db);
-    const res = await run(db, 'INSERT INTO units (code, type, client_id, location_id, receipt_line_id, created_by) VALUES (?, ?, ?, ?, ?, ?)',
-      `E-TMP-${crypto.randomUUID()}`, it.unit_type, it.client_id, zone.id, it.source_type === 'receipt' ? it.source_id : null, ctx.user.id);
-    const unitId = res.meta.last_row_id;
+    const size = unitSize(it.unit_type, it);
+    const unitId = await makeUnit(ctx, zone, it, parts, { seq: parts.length === 1 ? it.done_qty + 1 : null, broken: parts.length === 1 && !!size && parts[0].qty < size });
     const code = `E-${String(unitId).padStart(6, '0')}`;
-    const statements = [stmt(db, 'UPDATE units SET code = ? WHERE id = ?', code, unitId)];
-    for (const { item, qty } of parts) {
-      statements.push(stmt(db, `INSERT INTO stock (client_id, product_id, location_id, unit_id, lot, expiry, serial, received_on, status, qty, receipt_line_id, putaway_item_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'putaway', ?, ?, ?)`, item.client_id, item.product_id, zone.id, unitId, item.lot, item.expiry, item.serial, item.received_on, qty,
-      item.source_type === 'receipt' ? item.source_id : null, item.id));
-      statements.push(stmt(db, 'UPDATE putaway_items SET done_qty = done_qty + 1 WHERE id = ?', item.id));
-    }
-    await batch(db, statements);
     await audit(ctx, { module: 'putaway', action: 'unit', entity: 'unit', entityId: unitId, summary: `${code}: ${parts.map((p) => `${p.item.sku} ${p.qty} db`).join(', ')}` });
     return unitDetail(db, unitId);
   }, { roles: STAFF });
@@ -165,6 +262,7 @@ export function register(r) {
     if (!loc) throw await scanError(ctx, { step: 'BT4', code: d.location, message: 'Ismeretlen hely.' });
     if (!['pallet', 'shelf'].includes(loc.kind)) throw await scanError(ctx, { step: 'BT4', code: d.location, locationId: loc.id, message: `A(z) ${loc.code} nem raklaphely vagy polc.` });
     if (loc.kind === 'pallet' && await occupied(db, loc.id)) throw await scanError(ctx, { step: 'BT4', code: d.location, locationId: loc.id, message: `A(z) ${loc.code} raklaphely foglalt.` });
+    if (await otherClientOn(db, loc.id, unit.client_id)) throw await scanError(ctx, { step: 'BT4', code: d.location, locationId: loc.id, message: otherClientMessage(loc.code) });
     const suggestion = await suggestForUnit(db, unit, unit.contents);
     if (!d.confirm && suggestion && suggestion.id !== loc.id) {
       await logScan(ctx, { step: 'BT4', code: d.location, locationId: loc.id, ok: false, message: `Eltér a javaslattól (${suggestion.code})` });
@@ -210,6 +308,7 @@ export function register(r) {
     if (!loc) throw await scanError(ctx, { step: 'BT8', code: d.location, message: 'Ismeretlen hely.' });
     if (loc.kind !== 'pickface') throw await scanError(ctx, { step: 'BT8', code: d.location, locationId: loc.id, message: `A(z) ${loc.code} nem kispolc.` });
     if (loc.product_id && loc.product_id !== it.product_id) throw await scanError(ctx, { step: 'BT8', code: d.location, locationId: loc.id, message: `A(z) ${loc.code} egy másik cikk saját helye.` });
+    if (await otherClientOn(db, loc.id, it.client_id)) throw await scanError(ctx, { step: 'BT8', code: d.location, locationId: loc.id, message: otherClientMessage(loc.code) });
     const other = await first(db, 'SELECT id FROM stock WHERE location_id = ? AND product_id <> ? AND qty > 0 LIMIT 1', loc.id, it.product_id);
     if (!it.has_barcode && other) throw await scanError(ctx, { step: 'BT8', code: d.location, locationId: loc.id, message: `EAN nélküli cikk csak üres vagy saját kispolcra kerülhet; a(z) ${loc.code} helyen más cikk van.` });
     const suggestion = await suggestForPieces(db, { id: it.product_id, has_barcode: it.has_barcode });

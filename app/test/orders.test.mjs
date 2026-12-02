@@ -47,7 +47,7 @@ test('MR3 and BT9: a shortage waits, putaway reserves it', async () => {
   assert.equal((await srv.query("SELECT status FROM todos WHERE kind = 'order_shortage' AND ref_id = ?", o.id))[0].status, 'open');
 
   const rc = ok(await op.post('/api/receipts', { client_id: 102, delivery_note: 'SZL-9' }));
-  ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1101, unit_type: 'piece', qty: 4 }));
+  ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1101, unit_type: 'piece', qty: 4, note_qty: 4 }));
   ok(await op.post(`/api/receipts/${rc.id}/close`, {}));
   const item = ok(await op.get('/api/putaway')).items.find((i) => i.sku === 'KG-2001');
   ok(await op.post(`/api/putaway/${item.id}/store`, { location: 'A-01-03', qty: 4, confirm: true }));

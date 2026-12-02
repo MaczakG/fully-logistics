@@ -27,15 +27,15 @@ before(async () => {
     assert.equal((await op.post(`/api/receipts/${rc.id}/close`, {})).status, 200);
   };
   await receive(101, 'SZL-1', [
-    { product_id: 1001, unit_type: 'pallet', qty: 1, lot: 'P1', expiry: '2027-06-30' },
-    { product_id: 1002, unit_type: 'box', qty: 2, lot: 'B1', expiry: '2028-01-31' },
-    { product_id: 1002, unit_type: 'box', qty: 1, lot: 'B2', expiry: '2028-03-31' },
-    { product_id: 1003, unit_type: 'piece', qty: 30, lot: 'C1', expiry: '2028-02-28' },
+    { product_id: 1001, unit_type: 'pallet', qty: 1, note_qty: 48, lot: 'P1', expiry: '2027-06-30' },
+    { product_id: 1002, unit_type: 'box', qty: 2, note_qty: 18, lot: 'B1', expiry: '2028-01-31' },
+    { product_id: 1002, unit_type: 'box', qty: 1, note_qty: 18, lot: 'B2', expiry: '2028-03-31' },
+    { product_id: 1003, unit_type: 'piece', qty: 30, note_qty: 30, lot: 'C1', expiry: '2028-02-28' },
   ]);
   const kg2004 = (await srv.query("SELECT id FROM products WHERE sku = 'KG-2004'"))[0].id;
   await receive(102, 'SZL-2', [
-    { product_id: 1103, unit_type: 'piece', qty: 10 },
-    { product_id: kg2004, unit_type: 'piece', qty: 5 },
+    { product_id: 1103, unit_type: 'piece', qty: 10, note_qty: 10 },
+    { product_id: kg2004, unit_type: 'piece', qty: 5, note_qty: 5 },
   ]);
   for (const it of (await op.get('/api/putaway')).data.items) items[`${it.sku}/${it.lot}`] = it;
 });
@@ -101,6 +101,9 @@ test('boxes: a mixed unit, a shelf first, then the shelf where the article alrea
   assert.deepEqual(ok(await op.get('/api/putaway?q=nincs-ilyen')).units, [], 'and leaves it out otherwise');
   assert.deepEqual([list.units[0].client_code, list.units[0].contents[0].source_number.slice(0, 3)], ['KUTYA', 'AT-']);
   assert.ok(!list.items.some((i) => i.id === b.id), 'B2 has no unit left to label');
+  // the item's boxes so far, one row each: labelled, waiting for its place
+  const boxes = ok(await op.get(`/api/putaway/${a.id}`)).units;
+  assert.deepEqual(boxes.map((u) => [u.code, u.waiting_qty, u.stored_at, u.location]), [[mixed.code, 20, null, 'BETAROLAS']]);
 
   assert.equal(ok(await op.post('/api/units/scan', { code: mixed.code })).suggestion.code, 'B-01-01', 'box: an empty shelf first');
   ok(await op.post(`/api/units/${mixed.id}/store`, { location: 'B-01-01' }));
@@ -111,6 +114,11 @@ test('boxes: a mixed unit, a shelf first, then the shelf where the article alrea
   assert.equal(ok(await op.post('/api/units/scan', { code: second.code })).suggestion.code, 'B-01-01', 'where the article already is');
   ok(await op.post(`/api/units/${second.id}/store`, { location: 'B-01-01' }));
   assert.equal((await srv.query('SELECT status FROM putaway_items WHERE id = ?', a.id))[0].status, 'stored');
+  // the BT sheet: every box with its pieces, where it went, when
+  const sheet = ok(await admin.get(`/api/history/bt/${a.id}`));
+  assert.deepEqual(sheet.units.map((u) => [u.code, u.stored_qty, u.stored_to, u.waiting_qty]), [[mixed.code, 20, 'B-01-01', 0], [second.code, 20, 'B-01-01', 0]]);
+  assert.ok(sheet.units.every((u) => u.stored_at && u.stored_by));
+  assert.deepEqual(ok(await admin.get(`/api/history/bt/${b.id}`)).units.map((u) => [u.code, u.stored_qty]), [[mixed.code, 10]], 'a mixed box: the pieces of this item');
 });
 
 test('BT5-BT8: pieces with EAN to the pick face where the article is, in parts', async () => {
@@ -180,4 +188,42 @@ test('BT numbers; Rendeléstörténet: the closed documents, a document sheet, a
   const own = ok(await portal.get('/api/history?state=all')).items;
   assert.deepEqual([...new Set(own.map((d) => `${d.type}/${d.client_id}`))], ['AT/101']);
   assert.equal((await portal.get(`/api/history/bt/${bt.id}`)).status, 403);
+});
+
+test('BT2: a label for every box at once, pieces from the article, the broken one from receiving; BONTOTT', async () => {
+  // 3 boxes of KG-2001 (4 in a box), 10 on the delivery note: the 2nd box has 2
+  const rc = ok(await op.post('/api/receipts', { client_id: 102, delivery_note: 'SZL-BT2' }));
+  const d = ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1101, unit_type: 'box', qty: 3, note_qty: 10 }));
+  ok(await op.post(`/api/receipts/${rc.id}/lines/${d.lines[0].id}/broken`, { no: 2 }));
+  ok(await op.post(`/api/receipts/${rc.id}/close`, {}));
+  const it = ok(await op.get('/api/putaway')).items.find((x) => x.source_number === rc.number);
+  const plan = ok(await op.get(`/api/putaway/${it.id}`)).plan;
+  assert.deepEqual(plan, { size: 4, units: [{ no: 1, qty: 4, broken: false }, { no: 2, qty: 2, broken: true }, { no: 3, qty: 4, broken: false }] });
+
+  // all at once; the 3rd turns out to hold 3 (Bontott before printing)
+  assert.equal((await op.post(`/api/putaway/${it.id}/labels`, { units: [{ no: 1 }, { no: 2 }] })).status, 400, 'every label at once');
+  const made = ok(await op.post(`/api/putaway/${it.id}/labels`, { units: [{ no: 1 }, { no: 2 }, { no: 3, qty: 3, broken: true }] })).units;
+  assert.deepEqual(made.map((u) => [u.seq, u.broken, u.contents[0].qty, u.of_units]), [[1, 0, 4, 3], [2, 1, 2, 3], [3, 1, 3, 3]]);
+  assert.equal((await srv.query('SELECT done_qty FROM putaway_items WHERE id = ?', it.id))[0].done_qty, 3);
+  assert.equal((await op.post(`/api/putaway/${it.id}/labels`, { units: [] })).status, 409, 'nothing left to label');
+
+  // a labelled box found to hold fewer on scanning: Bontott, its count corrected
+  const fixed = ok(await op.post(`/api/units/${made[2].id}/broken`, { qty: 2 }));
+  assert.deepEqual([fixed.broken, fixed.contents[0].qty], [1, 2]);
+
+  // a full box picked from becomes broken by itself
+  const scanned = ok(await op.post('/api/units/scan', { code: made[0].code }));
+  ok(await op.post(`/api/units/${made[0].id}/store`, { location: scanned.suggestion.code }));
+  const o = ok(await admin.post('/api/orders', { client_id: 102, customer_name: 'Vevő', zip: '1111', city: 'Budapest', address: 'Fő utca 1.', carrier: 'gls', lines: [{ product_id: 1101, qty: 1 }] }));
+  const t = ok(await op.post('/api/picking'));
+  ok(await op.post(`/api/picking/${t.id}/tote`, { order_id: o.id, code: 'T-002' }));
+  const next = ok(await op.get(`/api/picking/${t.id}`)).next;
+  ok(await op.post(`/api/picking/${t.id}/items/${next.id}/location`, { code: scanned.suggestion.code }));
+  ok(await op.post(`/api/picking/${t.id}/items/${next.id}/product`, { code: '5990000020014' }));
+  ok(await op.post(`/api/picking/${t.id}/items/${next.id}/pick`, { qty: 1, tote: 'T-002' }));
+  assert.equal((await srv.query('SELECT broken FROM units WHERE id = ?', made[0].id))[0].broken, 1, '3 left of 4');
+
+  // the BT sheet shows every box with its count and the broken mark
+  const sheet = ok(await admin.get(`/api/history/bt/${it.id}`));
+  assert.deepEqual(sheet.units.map((u) => [u.seq, u.broken, u.waiting_qty || u.stored_qty]), [[1, 1, 4], [2, 1, 2], [3, 1, 2]]);
 });

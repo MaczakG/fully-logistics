@@ -24,7 +24,7 @@
       { key: 'location', label: 'Hely', render: (s) => html`<span class="mono">${s.location}</span>` },
       { key: 'location_kind', label: 'Helytípus', render: (s) => FL.state.meta.locationKinds[s.location_kind] },
       { key: 'unit', label: 'Egység', render: (s) => (s.unit ? html`<span class="mono">${s.unit}</span>` : '') },
-      { key: 'client_code', label: 'Ügyfél' },
+      { key: 'client_name', label: 'Ügyfél' },
       { key: 'sku', label: 'Cikkszám', render: (s) => (FL.isLead() ? html`<a class="mono" href="#/torzsadatok/cikkek/${s.product_id}">${s.sku}</a>` : html`<span class="mono">${s.sku}</span>`) },
       { key: 'name', label: 'Megnevezés' },
       { key: 'lot', label: 'LOT' },

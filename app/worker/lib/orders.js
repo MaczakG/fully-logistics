@@ -13,7 +13,7 @@ import { validate } from './validate.js';
 import { closeTodosStmt, openTodo, queueEmail, rules } from './wms.js';
 import { CARRIERS } from './constants.js';
 import { TZ, nowIso } from './time.js';
-import { checkReplenish } from './stockmove.js';
+import { lowStockAlert } from './notify.js';
 
 export const BEFORE_PICKING = ['received', 'shortage', 'pickable'];
 export const STORAGE_KINDS = ['pallet', 'shelf', 'pickface'];
@@ -104,14 +104,16 @@ export async function createOrder(ctx, input) {
 }
 
 /* ------------------------------------------------------------ MR2-MR4 */
-// The stock rows an article can be reserved on, in reservation order, with what is still free.
+// The stock rows an article can be reserved on, in reservation order, with what is still free:
+// strictly FEFO / FIFO from any storage place (pallet place, shelf, pick face); a pallet is picked
+// from where it stands, nothing is replenished onto a pick face first. Ties in walking order.
 export async function freeStock(db, productId, fefo) {
   const rows = await all(db, `SELECT s.id, s.location_id, s.unit_id, s.lot, s.expiry, s.received_on, l.code AS location, l.kind,
       s.qty - COALESCE((SELECT SUM(r.qty) FROM reservations r WHERE r.stock_id = s.id), 0) AS free
     FROM stock s JOIN locations l ON l.id = s.location_id
     WHERE s.product_id = ? AND s.status = 'available' AND l.active = 1 AND l.kind IN ('pallet', 'shelf', 'pickface')
       AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.kind = 'location_short' AND t.status = 'open' AND t.ref_type = 'location' AND t.ref_id = s.location_id)
-    ORDER BY ${fefo ? "s.expiry = '', s.expiry," : ''} s.received_on, l.kind <> 'pickface', l.seq, l.code, s.id`, productId);
+    ORDER BY ${fefo ? "s.expiry = '', s.expiry," : ''} s.received_on, l.seq, l.code, s.id`, productId);
   return rows.filter((r) => r.free > 0);
 }
 
@@ -132,11 +134,9 @@ export async function allocate(ctx, orderId) {
     FROM order_lines l JOIN products p ON p.id = l.product_id WHERE l.order_id = ? ORDER BY l.id`, orderId);
   const plan = [];
   const short = [];
-  const urgent = []; // the pick face is short for the order, a pallet place has it (ÁTT: urgent replenishment)
   for (const l of lines) {
     let need = l.qty - l.picked_qty - l.reserved;
     const rows = await freeStock(db, l.product_id, !!o.track_expiry);
-    if (need > 0 && rows.filter((r) => r.kind === 'pickface').reduce((a, r) => a + r.free, 0) < need && rows.some((r) => r.kind !== 'pickface')) urgent.push(l.product_id);
     for (const s of rows) {
       if (!need) break;
       const take = Math.min(need, s.free);
@@ -154,10 +154,11 @@ export async function allocate(ctx, orderId) {
       ]);
       await openTodo(ctx, { kind: 'order_shortage', clientId: o.client_id, title: `Készlethiány: ${o.number} (${o.client_name})`,
         details: { text: `${text}. Amikor készlet érkezik, a rendszer magától újra ellenőrzi és lefoglalja.` }, refType: 'order', refId: o.id });
-      await queueEmail(ctx, { clientId: o.client_id, subject: `Készlethiány: ${o.external_number || o.number}`, refType: 'order', refId: o.id,
+      await queueEmail(ctx, { clientId: o.client_id, subject: `Készlethiány: ${o.external_number || o.number}`, refType: 'order', refId: o.id, kind: 'shortage_notice',
         body: `<p>Tisztelt ${o.client_name}!</p><p>A(z) ${o.external_number || o.number} rendelés (${o.customer_name}) nem teljesíthető, mert nincs elég készlet:</p>
           <ul>${short.map((x) => `<li>${x.sku} ${x.name}: ${x.missing} db hiányzik</li>`).join('')}</ul><p>Amint a készlet megérkezik, a rendelést kiszedjük.</p>` });
     }
+    await lowStockAlert(ctx, lines.map((l) => l.product_id));
     return 'shortage';
   }
   const where = plan.map((p) => `${p.line.sku} ${p.qty} db: ${p.stock.location}${p.stock.lot ? ` (LOT ${p.stock.lot})` : ''}`).join('; ');
@@ -169,7 +170,7 @@ export async function allocate(ctx, orderId) {
     eventStmt(ctx, o.id, `Készlet lefoglalva (${o.track_expiry ? 'FEFO' : 'FIFO'}): ${where}.`),
     closeTodosStmt(ctx, { kind: 'order_shortage', refType: 'order', refId: o.id, decision: 'Készlet érkezett, a rendelés lefoglalva.' }),
   ]);
-  if (urgent.length) await checkReplenish(ctx, urgent, { urgent: true, orderId: o.id });
+  await lowStockAlert(ctx, lines.map((l) => l.product_id));
   return 'pickable';
 }
 
@@ -178,6 +179,7 @@ export async function allocate(ctx, orderId) {
 export async function recheckShortages(ctx, productIds) {
   const ids = [...new Set(productIds.filter(Boolean))];
   if (!ids.length) return 0;
+  await lowStockAlert(ctx, ids); // stock arrived: an article back at its threshold may warn again later
   const orders = await all(ctx.env.DB, `SELECT DISTINCT o.id FROM orders o JOIN order_lines l ON l.order_id = o.id
     WHERE o.status = 'shortage' AND l.product_id IN (${ids.map(() => '?').join(', ')}) ORDER BY o.ship_date, o.created_at, o.id`, ...ids);
   let n = 0;

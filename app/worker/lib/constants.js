@@ -86,29 +86,58 @@ export const LOCATION_KINDS = {
 
 export const UNIT_TYPES = { pallet: 'Raklap', box: 'Doboz', piece: 'Darab' };
 
-// The client's prices (Tarifák): the keys with label, unit and group, in the order the tab shows
-// them; pct: a percentage (0-100). Anything else agreed is a client_tariff_items row.
-export const TARIFFS = [
-  { key: 'order_base', label: 'Alap rendeléskezelés', unit: 'Ft / rendelés', group: 'Rendeléskezelés' },
-  { key: 'item_2', label: '2. termék', unit: 'Ft', group: 'Rendeléskezelés' },
-  { key: 'item_3', label: '3. termék', unit: 'Ft', group: 'Rendeléskezelés' },
-  { key: 'item_extra', label: '4. és további termék', unit: 'Ft / db', group: 'Rendeléskezelés' },
-  { key: 'packaging', label: 'Csomagolóanyag', unit: 'Ft / rendelés', group: 'Rendeléskezelés' },
-  { key: 'inbound_pallet', label: 'Átvétel és betárolás, raklap', unit: 'Ft / raklap', group: 'Beérkezés' },
-  { key: 'inbound_box', label: 'Átvétel és betárolás, doboz', unit: 'Ft / doboz', group: 'Beérkezés' },
-  { key: 'inbound_piece', label: 'Átvétel és betárolás, darab', unit: 'Ft / db', group: 'Beérkezés' },
-  { key: 'return_unit', label: 'Visszáru kezelése', unit: 'Ft / csomag', group: 'Beérkezés' },
-  { key: 'storage_pallet', label: 'Raklaphely', unit: 'Ft / hely / hó', group: 'Tárolás' },
-  { key: 'storage_shelf', label: 'Polc', unit: 'Ft / hely / hó', group: 'Tárolás' },
-  { key: 'storage_pickface', label: 'Kispolc', unit: 'Ft / hely / hó', group: 'Tárolás' },
-  { key: 'hourly_work', label: 'Óradíjas munka (szettképzés, átcímkézés)', unit: 'Ft / óra', group: 'Egyéb' },
-  { key: 'cod_fixed', label: 'Utánvétkezelés, fix', unit: 'Ft / utánvétes rendelés', group: 'Egyéb' },
-  { key: 'cod_pct', label: 'Utánvétkezelés, arányos', unit: '% az utánvét összegéből', group: 'Egyéb', pct: true },
-  { key: 'discount_handling_pct', label: 'Kedvezmény a rendeléskezelésből', unit: '%', group: 'Kedvezmény és ÁFA', pct: true },
-  { key: 'discount_storage_pct', label: 'Kedvezmény a tárolásból', unit: '%', group: 'Kedvezmény és ÁFA', pct: true },
-  { key: 'vat_pct', label: 'ÁFA', unit: '%', group: 'Kedvezmény és ÁFA', pct: true },
+// Díjtételek (docs/specifikacio.md 12.): what a client pays for, the unit, the step that makes the
+// ledger row. listPrice: priced at the item's own list price (packaging), not in the price table;
+// manual: recorded by hand (who: the roles that may); minimum: the minimum monthly fee.
+export const FEE_ITEMS = [
+  { key: 'storage_pallet', label: 'Tárolás, raklaphely', unit: 'hely/nap', step: 'Éjjeli pillanatkép', note: 'A karantén hely is díjköteles.' },
+  { key: 'storage_shelf', label: 'Tárolás, polchely (doboz)', unit: 'hely/nap', step: 'Éjjeli pillanatkép' },
+  { key: 'storage_pickface', label: 'Tárolás, kispolc', unit: 'hely/nap', step: 'Éjjeli pillanatkép' },
+  { key: 'inbound_pallet', label: 'Áruátvétel, raklap', unit: 'raklap', step: 'ÁT4', note: 'Eltéréskezelés, jegyzőkönyv, új cikk felvétele, súlymérés: díjmentes.' },
+  { key: 'inbound_box', label: 'Áruátvétel, doboz', unit: 'doboz', step: 'ÁT4' },
+  { key: 'inbound_piece', label: 'Áruátvétel, darab', unit: 'darab', step: 'ÁT4' },
+  { key: 'order_base', label: 'Rendelés alapdíj', unit: 'rendelés', step: 'CS8', note: 'Tartalmazza az első tételt és a futárdíjat.' },
+  { key: 'extra_piece', label: 'További darab', unit: 'darab', step: 'CS2', note: 'Az első tétel felett.' },
+  { key: 'packaging', label: 'Csomagolóanyag', unit: 'darab', step: 'CS5', listPrice: true, note: 'Listaáron (Törzsadatok > Csomagolóanyagok).' },
+  { key: 'return_package', label: 'Visszáru', unit: 'csomag', step: 'VR1' },
+  { key: 'return_line', label: 'Visszáru tétel', unit: 'tétel', step: 'VR4' },
+  { key: 'return_decision', label: 'Ügyféldöntés végrehajtása', unit: 'eset', step: 'VR7', note: 'Selejt, visszaküldés, B-áru.' },
+  { key: 'inventory', label: 'Rendkívüli leltár', unit: 'tárhely', step: 'Ügyfél kérésére', manual: ['admin', 'shift_lead'], note: 'Évente egy leltár díjmentes; az ügyfél kérésére végzett mindig díjas.' },
+  { key: 'custom_work', label: 'Egyedi munka', unit: 'óra', step: 'Műszakvezető rögzíti', manual: ['admin', 'shift_lead'] },
+  { key: 'minimum_monthly', label: 'Minimum havi díj', unit: 'hó', step: 'Havi zárás', minimum: true, note: 'Ha a havi díjak összege kevesebb, a különbözet külön tétel.' },
 ];
-export const TARIFF_ITEM_KINDS = { per_unit: 'Egységár', monthly: 'Havi díj' };
+// A correction is a ledger row with an amount, by the administrator, with a reason.
+export const CORRECTION = { key: 'correction', label: 'Korrekció', unit: 'tétel', step: 'Kézi', manual: ['admin'] };
+// The currencies a client can be priced and invoiced in (each has an MNB official rate).
+export const CURRENCIES = ['HUF', 'EUR', 'USD', 'GBP', 'CHF', 'CZK', 'PLN', 'RON'];
+// The rate a client in another currency is billed at: the MNB official (middle) rate, or the
+// buying or selling rate (the middle rate less or plus the spread set in Beállítások > Számlázás).
+export const FX_RATE_TYPES = { mid: 'MNB középárfolyam', buy: 'Vételi árfolyam (MNB közép − eltérés)', sell: 'Eladási árfolyam (MNB közép + eltérés)' };
+// A foreign-currency invoice is made from this hour (Budapest), with the MNB rate of that day.
+export const FX_INVOICE_HOUR = 15;
+
+// What a client can get from us (Értesítések tab of the client's page). Reports go out on their
+// schedule (frequencies, hour) as an attachment (formats); events when they happen. threshold: the
+// one number a report needs. Defaults: the events on, the reports off until switched on.
+export const NOTIFICATIONS = [
+  { kind: 'stock_list', label: 'Készletlista', text: 'A teljes készlet cikkenként és helyenként, LOT-tal, lejárattal, foglalt és szabad mennyiséggel.',
+    frequencies: ['daily', 'weekly', 'monthly'], formats: ['xlsx', 'csv'], defaults: { frequency: 'weekly', format: 'xlsx', hour: 6 } },
+  { kind: 'daily_report', label: 'Napi záró jelentés', text: 'A nap összesítése: beérkezett és feladott rendelések csomagszámmal, nyitott és készlethiányos rendelések, átvételek, visszáruk.',
+    frequencies: ['daily'], formats: ['pdf'], defaults: { frequency: 'daily', format: 'pdf', hour: 18 } },
+  { kind: 'shipped_list', label: 'Feladási lista csomagszámokkal', text: 'A nap feladott rendelései futárral és csomagszámmal: az ügyfélszolgálatnak, vagy betöltéshez a webshopba.',
+    frequencies: ['daily'], formats: ['xlsx', 'csv'], defaults: { frequency: 'daily', format: 'xlsx', hour: 18 } },
+  { kind: 'low_stock', label: 'Fogyó készlet', text: 'Ha egy cikk szabad készlete a cikk adatlapján beállított mennyiség alá esik, hogy időben rendelhessen. Azonnal cikkenként, vagy naponta, hetente listában.',
+    frequencies: ['immediate', 'daily', 'weekly'], formats: ['xlsx', 'csv'], defaults: { frequency: 'daily', format: 'xlsx', hour: 7 } },
+  { kind: 'expiry', label: 'Lejáró készlet', text: 'A tételek, amelyek lejárata közelebb van, mint a cikk adatlapján beállított napszám, hogy akciózhasson vagy visszakérhesse. Csak ha van ilyen.',
+    frequencies: ['daily', 'weekly', 'monthly'], formats: ['xlsx', 'csv'], defaults: { frequency: 'weekly', format: 'xlsx', hour: 7 } },
+  { kind: 'monthly_summary', label: 'Havi forgalmi kimutatás', text: 'Az előző hónap számai napi bontásban: rendelések, darabok, csomagok, átvételek, visszáruk. A számla ellenőrzéséhez.',
+    frequencies: ['monthly'], formats: ['pdf'], defaults: { frequency: 'monthly', format: 'pdf', hour: 7 } },
+  { kind: 'receipt_notice', label: 'Átvételi értesítő', text: 'Az átvétel lezárásakor: a tételek, az eltérések, a jegyzőkönyv PDF-ben és a fotók (ÁT9).', event: true },
+  { kind: 'return_notice', label: 'Visszáru értesítő', text: 'A visszáru feldolgozásakor: a tételek, a fotók és a nem értékesíthető áru döntésének kérése (VR8).', event: true },
+  { kind: 'shortage_notice', label: 'Készlethiány egy rendelésnél', text: 'Ha egy rendelés készlethiány miatt nem szedhető ki; amikor készlet érkezik, magától folytatódik.', event: true },
+];
+export const FREQUENCIES = { daily: 'Naponta', weekly: 'Hetente (hétfő)', monthly: 'Havonta (1-jén)', immediate: 'Azonnal' };
+export const REPORT_FORMATS = { xlsx: 'Excel', csv: 'CSV', pdf: 'PDF' };
 export const STORAGE_MODES = { pallet: 'Raklap', box: 'Doboz', piece: 'Darabos' };
 export const BARCODE_TYPES = ['EAN-13', 'EAN-8', 'ITF-14', 'egyéb'];
 export const ISSUE_TYPES = { shortage: 'Hiány', surplus: 'Többlet', damaged: 'Sérült', wrong_item: 'Rossz cikk', other: 'Egyéb' };

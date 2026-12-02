@@ -173,3 +173,17 @@ test('courier accounts: required fields to switch on, secrets masked', async () 
   assert.equal(saved.credentials.password, 'ti••••23');
   assert.equal(Number(saved.settings.client_number), 12345);
 });
+
+test('Számlázás: packed and shipped orders leave their fees in the ledger (CS2, CS5, CS8)', async () => {
+  const rows = await srv.query(`SELECT e.item, e.qty, e.unit_price, e.ref_number, e.step FROM billing_entries e WHERE e.ref_type = 'order' ORDER BY e.id`);
+  const shipped = await srv.query("SELECT number FROM orders WHERE status = 'shipped' ORDER BY id");
+  assert.deepEqual(rows.filter((r) => r.item === 'order_base').map((r) => r.ref_number).sort(), shipped.map((o) => o.number).sort(), 'one order fee per shipped order');
+  assert.ok(rows.filter((r) => r.item === 'order_base').every((r) => r.qty === 1 && r.step === 'CS8'));
+  assert.ok(rows.some((r) => r.item === 'packaging' && r.step === 'CS5'), 'the packaging at list price');
+  const pieces = await srv.query(`SELECT o.number, SUM(l.packed_qty) AS n FROM orders o JOIN order_lines l ON l.order_id = o.id WHERE o.status IN ('packed', 'shipped') GROUP BY o.id`);
+  for (const o of pieces) {
+    const extra = rows.find((r) => r.item === 'extra_piece' && r.ref_number === o.number);
+    if (o.n > 1) assert.equal(extra.qty, o.n - 1, `${o.number}: the pieces above the first`);
+    else assert.equal(extra, undefined);
+  }
+});

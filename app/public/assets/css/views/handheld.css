@@ -47,6 +47,8 @@
 .hh-item small { color: var(--text-2); }
 .hh-choice { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
 .hh-choice--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hh-choice--many { grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); }
+.hh-choice--many .btn { min-height: 3rem; }
 .hh-choice .btn { min-height: 3.5rem; font-size: 1rem; white-space: normal; }
 .hh-choice .btn[aria-pressed="true"] { color: #fff; background: var(--accent); border-color: var(--accent); }
 .hh-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 0.5rem; }

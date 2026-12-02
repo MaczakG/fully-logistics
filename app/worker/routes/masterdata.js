@@ -11,11 +11,12 @@
 // Staff may read; the shift lead and the administrator change master data.
 
 import { all, batch, first, run, stmt } from '../lib/db.js';
-import { badRequest, conflict, notFound } from '../lib/http.js';
+import { badRequest, conflict, forbidden, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
 import { LEADS, STAFF } from '../lib/perm.js';
-import { BARCODE_TYPES, LOCATION_KINDS, PACKAGING_KINDS, STORAGE_MODES, TARIFFS, TARIFF_ITEM_KINDS } from '../lib/constants.js';
+import { BARCODE_TYPES, CURRENCIES, FX_RATE_TYPES, LOCATION_KINDS, PACKAGING_KINDS, STORAGE_MODES } from '../lib/constants.js';
+import { spreadOf } from '../lib/fx.js';
 import { readUpload, storeFile } from '../lib/files.js';
 import { normCode, productByCode, searchProducts } from '../lib/wms.js';
 import { nowIso } from '../lib/time.js';
@@ -45,7 +46,29 @@ const CLIENT = {
   track_serial: { type: 'bool', default: false },
   active: { type: 'bool', default: true },
   notes: { type: 'text', max: 2000, default: '' },
+  // billing data for the invoice (12.)
+  billing_name: { type: 'str', max: 200, default: '' },
+  tax_number: { type: 'str', max: 30, default: '' },
+  eu_vat_number: { type: 'str', max: 30, default: '' },
+  country: { type: 'str', max: 2, default: 'HU' },
+  zip: { type: 'str', max: 12, default: '' },
+  city: { type: 'str', max: 80, default: '' },
+  address: { type: 'str', max: 200, default: '' },
+  billing_email: { type: 'str', max: 300, default: '' },
+  // the currency of its prices and its invoice, and the rate it is billed at (administrator)
+  currency: { type: 'enum', values: CURRENCIES, default: 'HUF' },
+  fx_rate_type: { type: 'enum', values: Object.keys(FX_RATE_TYPES), default: 'mid' },
 };
+// The currency and the kind of rate are the administrator's (like the prices); buying or selling
+// needs the spread of the billing settings.
+async function checkCurrency(ctx, d, current = { currency: 'HUF', fx_rate_type: 'mid' }) {
+  const changed = (d.currency !== undefined && d.currency !== current.currency) || (d.fx_rate_type !== undefined && d.fx_rate_type !== current.fx_rate_type);
+  if (!changed) return;
+  if (ctx.user.role_key !== 'admin') throw forbidden('A számlázási pénznemet és az árfolyamot az adminisztrátor állítja be.');
+  if (d.fx_rate_type && d.fx_rate_type !== 'mid' && !((await spreadOf(ctx.env.DB)) > 0)) {
+    throw badRequest('A vételi és az eladási árfolyamhoz előbb add meg az eltérést a Számlázás beállításaiban.', { fx_rate_type: 'Nincs beállítva az eltérés.' });
+  }
+}
 const clientRow = async (db, id) => {
   const c = await first(db, `SELECT c.*, (SELECT COUNT(*) FROM products WHERE client_id = c.id) AS products FROM clients c WHERE c.id = ?`, id);
   if (!c) throw notFound('Az ügyfél nem található.');
@@ -60,8 +83,9 @@ const PRODUCT = {
   storage_mode: { type: 'enum', values: Object.keys(STORAGE_MODES), default: 'piece' },
   weight_g: { type: 'int', min: 1, max: 2000000, nullable: true },
   pallet_qty: { type: 'int', min: 1, max: 1000000, nullable: true },
-  pickface_min: { type: 'int', min: 0, max: 1000000, nullable: true },
-  pickface_refill: { type: 'int', min: 1, max: 1000000, nullable: true },
+  box_qty: { type: 'int', min: 1, max: 1000000, nullable: true },
+  alert_qty: { type: 'int', min: 1, max: 1000000, nullable: true },
+  expiry_alert_days: { type: 'int', min: 1, max: 3650, nullable: true },
   active: { type: 'bool', default: true },
 };
 const PRODUCT_SELECT = `SELECT p.*, c.code AS client_code, c.name AS client_name,
@@ -75,11 +99,6 @@ async function productRow(db, id) {
   p.barcodes = await all(db, 'SELECT id, code, type, created_at FROM barcodes WHERE product_id = ? ORDER BY id', id);
   p.pickfaces = await all(db, "SELECT id, code FROM locations WHERE product_id = ? AND kind = 'pickface'", id);
   return p;
-}
-function checkPickface(d) {
-  if (d.pickface_min != null && d.pickface_refill != null && d.pickface_refill <= d.pickface_min) {
-    throw badRequest('A feltöltési mennyiség legyen nagyobb a minimumnál.', { pickface_refill: 'Nagyobb legyen a minimumnál.' });
-  }
 }
 // EAN-13 / EAN-8 / ITF-14 check digit (GS1).
 export function gs1Valid(code) {
@@ -114,8 +133,25 @@ const LOCATION = {
   product_id: { type: 'id', nullable: true },
   carrier: { type: 'str', max: 20, default: '' },
   seq: { type: 'int', min: 0, max: 1000000, default: 0 },
+  type_id: { type: 'id', nullable: true },
   active: { type: 'bool', default: true },
 };
+const TYPE_KINDS = ['pallet', 'shelf', 'pickface', 'quarantine'];
+const LOCATION_TYPE = {
+  code: { type: 'str', required: true, max: 20 },
+  name: { type: 'str', required: true, max: 120 },
+  kind: { type: 'enum', values: TYPE_KINDS, required: true },
+  size: { type: 'str', max: 60, default: '' },
+  notes: { type: 'text', max: 500, default: '' },
+  active: { type: 'bool', default: true },
+};
+// A location's type must be of the location's kind.
+async function checkType(db, kind, typeId) {
+  if (!typeId) return;
+  const t = await first(db, 'SELECT * FROM location_types WHERE id = ?', typeId);
+  if (!t) throw badRequest('Ismeretlen helytípus.', { type_id: 'Ismeretlen.' });
+  if (t.kind !== kind) throw badRequest(`A(z) ${t.name} típus ${LOCATION_KINDS[t.kind].toLowerCase()} típus, ez a hely ${LOCATION_KINDS[kind].toLowerCase()}.`, { type_id: 'Más helyfajta.' });
+}
 async function checkDedicated(db, kind, productId) {
   if (!productId) return;
   if (kind !== 'pickface') throw badRequest('Cikkhez csak kispolc rendelhető.', { product_id: 'Csak kispolcnál.' });
@@ -128,6 +164,7 @@ const PACKAGING = {
   name: { type: 'str', required: true, max: 120 },
   size: { type: 'str', max: 60, default: '' },
   weight_g: { type: 'int', min: 0, max: 100000, default: 0 },
+  list_price: { type: 'num', min: 0, max: 1000000, default: 0 },
   active: { type: 'bool', default: true },
 };
 
@@ -144,15 +181,19 @@ export function register(r) {
     const d = validate(await ctx.body(), CLIENT);
     d.code = d.code.toUpperCase();
     if (await first(ctx.env.DB, 'SELECT id FROM clients WHERE code = ?', d.code)) throw conflict('Ez az ügyfélkód már foglalt.', { code: 'Foglalt kód.' });
-    const res = await run(ctx.env.DB, `INSERT INTO clients (code, name, email, phone, track_lot, track_expiry, track_serial, active, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.code, d.name, d.email, d.phone, d.track_lot ? 1 : 0, d.track_expiry ? 1 : 0, d.track_serial ? 1 : 0, d.active ? 1 : 0, d.notes);
+    await checkCurrency(ctx, d);
+    const res = await run(ctx.env.DB, `INSERT INTO clients (code, name, email, phone, track_lot, track_expiry, track_serial, active, notes,
+        billing_name, tax_number, eu_vat_number, country, zip, city, address, billing_email, currency, fx_rate_type)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.code, d.name, d.email, d.phone, d.track_lot ? 1 : 0, d.track_expiry ? 1 : 0, d.track_serial ? 1 : 0, d.active ? 1 : 0, d.notes,
+    d.billing_name, d.tax_number, d.eu_vat_number, (d.country || 'HU').toUpperCase(), d.zip, d.city, d.address, d.billing_email, d.currency || 'HUF', d.fx_rate_type || 'mid');
     await audit(ctx, { module: 'clients', action: 'create', entity: 'client', entityId: res.meta.last_row_id, summary: `Új ügyfél: ${d.name}` });
     return clientRow(ctx.env.DB, res.meta.last_row_id);
   }, { roles: LEADS });
   r.patch('/api/clients/:id', async (ctx) => {
     const id = idOf(ctx, 'Az ügyfél');
-    await clientRow(ctx.env.DB, id);
+    const current = await clientRow(ctx.env.DB, id);
     const d = validate(await ctx.body(), CLIENT, { partial: true });
+    await checkCurrency(ctx, d, current);
     if (d.code) {
       d.code = d.code.toUpperCase();
       if (await first(ctx.env.DB, 'SELECT id FROM clients WHERE code = ? AND id <> ?', d.code, id)) throw conflict('Ez az ügyfélkód már foglalt.', { code: 'Foglalt kód.' });
@@ -170,73 +211,6 @@ export function register(r) {
     await run(ctx.env.DB, 'DELETE FROM clients WHERE id = ?', id);
     await audit(ctx, { module: 'clients', action: 'delete', entity: 'client', entityId: id, summary: `Ügyfél törölve: ${c.name}` });
     return { ok: true };
-  }, { roles: LEADS });
-
-  /* ---------------- the client's prices (Tarifák) */
-  const tariffsOf = async (db, id) => ({
-    values: Object.fromEntries((await all(db, 'SELECT key, value FROM client_tariffs WHERE client_id = ?', id)).map((t) => [t.key, t.value])),
-    items: (await all(db, 'SELECT * FROM client_tariff_items WHERE client_id = ? ORDER BY active DESC, name', id)).map((t) => bools(t, ['active'])),
-  });
-  r.get('/api/clients/:id/tariffs', async (ctx) => {
-    const id = idOf(ctx, 'Az ügyfél');
-    await clientRow(ctx.env.DB, id);
-    return tariffsOf(ctx.env.DB, id);
-  }, { roles: LEADS });
-  // { key: number | null, ... }: null (or empty) clears a price; unknown keys are refused.
-  r.put('/api/clients/:id/tariffs', async (ctx) => {
-    const db = ctx.env.DB;
-    const id = idOf(ctx, 'Az ügyfél');
-    const c = await clientRow(db, id);
-    const body = await ctx.body();
-    const fields = {};
-    const statements = [];
-    for (const [key, raw] of Object.entries(body || {})) {
-      const t = TARIFFS.find((x) => x.key === key);
-      if (!t) throw badRequest(`Ismeretlen tarifa: ${key}.`);
-      if (raw === null || raw === '') { statements.push(stmt(db, 'DELETE FROM client_tariffs WHERE client_id = ? AND key = ?', id, key)); continue; }
-      const v = Number(raw);
-      if (!Number.isFinite(v) || v < 0 || v > (t.pct ? 100 : 1e9)) { fields[key] = t.pct ? '0 és 100 közötti szám.' : 'Nem negatív szám.'; continue; }
-      statements.push(stmt(db, `INSERT INTO client_tariffs (client_id, key, value, updated_at) VALUES (?, ?, ?, ?)
-        ON CONFLICT (client_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, id, key, v, nowIso()));
-    }
-    if (Object.keys(fields).length) throw badRequest('Ellenőrizd a megjelölt árakat.', fields);
-    if (statements.length) await batch(db, statements);
-    await audit(ctx, { module: 'clients', action: 'tariffs', entity: 'client', entityId: id, summary: `Tarifák módosítva: ${c.name}`, details: body });
-    return tariffsOf(db, id);
-  }, { roles: LEADS });
-  const TARIFF_ITEM = {
-    name: { type: 'str', required: true, max: 120 },
-    unit: { type: 'str', max: 30 },
-    price: { type: 'num', min: 0, max: 1e9, required: true },
-    kind: { type: 'enum', values: Object.keys(TARIFF_ITEM_KINDS) },
-    active: { type: 'bool' },
-  };
-  r.post('/api/clients/:id/tariff-items', async (ctx) => {
-    const db = ctx.env.DB;
-    const id = idOf(ctx, 'Az ügyfél');
-    await clientRow(db, id);
-    const d = validate(await ctx.body(), TARIFF_ITEM);
-    await run(db, 'INSERT INTO client_tariff_items (client_id, name, unit, price, kind, active) VALUES (?, ?, ?, ?, ?, ?)',
-      id, d.name, d.unit || 'db', d.price, d.kind || 'per_unit', d.active === false ? 0 : 1);
-    await audit(ctx, { module: 'clients', action: 'tariffs', entity: 'client', entityId: id, summary: `Egyedi tarifatétel: ${d.name}` });
-    return tariffsOf(db, id);
-  }, { roles: LEADS });
-  r.patch('/api/tariff-items/:id', async (ctx) => {
-    const db = ctx.env.DB;
-    const item = await first(db, 'SELECT * FROM client_tariff_items WHERE id = ?', idOf(ctx, 'A tétel'));
-    if (!item) throw notFound('A tarifatétel nem található.');
-    const d = validate(await ctx.body(), TARIFF_ITEM, { partial: true });
-    await update(db, 'client_tariff_items', item.id, d);
-    await audit(ctx, { module: 'clients', action: 'tariffs', entity: 'client', entityId: item.client_id, summary: `Egyedi tarifatétel módosítva: ${item.name}` });
-    return tariffsOf(db, item.client_id);
-  }, { roles: LEADS });
-  r.delete('/api/tariff-items/:id', async (ctx) => {
-    const db = ctx.env.DB;
-    const item = await first(db, 'SELECT * FROM client_tariff_items WHERE id = ?', idOf(ctx, 'A tétel'));
-    if (!item) throw notFound('A tarifatétel nem található.');
-    await run(db, 'DELETE FROM client_tariff_items WHERE id = ?', item.id);
-    await audit(ctx, { module: 'clients', action: 'tariffs', entity: 'client', entityId: item.client_id, summary: `Egyedi tarifatétel törölve: ${item.name}` });
-    return tariffsOf(db, item.client_id);
   }, { roles: LEADS });
 
   /* ---------------- products */
@@ -269,11 +243,10 @@ export function register(r) {
     const db = ctx.env.DB;
     const body = await ctx.body();
     const d = validate(body, PRODUCT);
-    checkPickface(d);
     if (!(await first(db, 'SELECT id FROM clients WHERE id = ?', d.client_id))) throw badRequest('Ismeretlen ügyfél.', { client_id: 'Válassz ügyfelet.' });
     if (await first(db, 'SELECT id FROM products WHERE client_id = ? AND sku = ?', d.client_id, d.sku)) throw conflict('Ennél az ügyfélnél már van ilyen cikkszám.', { sku: 'Foglalt cikkszám.' });
-    const res = await run(db, `INSERT INTO products (client_id, sku, name, storage_mode, weight_g, pallet_qty, pickface_min, pickface_refill, active)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.client_id, d.sku, d.name, d.storage_mode, d.weight_g, d.pallet_qty, d.pickface_min, d.pickface_refill, d.active ? 1 : 0);
+    const res = await run(db, `INSERT INTO products (client_id, sku, name, storage_mode, weight_g, pallet_qty, box_qty, alert_qty, expiry_alert_days, active)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.client_id, d.sku, d.name, d.storage_mode, d.weight_g, d.pallet_qty, d.box_qty ?? null, d.alert_qty ?? null, d.expiry_alert_days ?? null, d.active ? 1 : 0);
     const product = { id: res.meta.last_row_id, client_id: d.client_id, sku: d.sku };
     if (body.barcode) await addBarcode(ctx, product, body.barcode, body.barcode_type || 'EAN-13');
     await audit(ctx, { module: 'products', action: 'create', entity: 'product', entityId: product.id, summary: `Új cikk: ${d.sku} ${d.name}` });
@@ -285,7 +258,6 @@ export function register(r) {
     const p = await productRow(db, id);
     const d = validate(await ctx.body(), PRODUCT, { partial: true });
     delete d.client_id; // an article stays with its client
-    checkPickface({ pickface_min: d.pickface_min !== undefined ? d.pickface_min : p.pickface_min, pickface_refill: d.pickface_refill !== undefined ? d.pickface_refill : p.pickface_refill });
     if (d.sku && await first(db, 'SELECT id FROM products WHERE client_id = ? AND sku = ? AND id <> ?', p.client_id, d.sku, id)) throw conflict('Ennél az ügyfélnél már van ilyen cikkszám.', { sku: 'Foglalt cikkszám.' });
     await update(db, 'products', id, d);
     await audit(ctx, { module: 'products', action: 'edit', entity: 'product', entityId: id, summary: `Cikk módosítva: ${p.sku}`, details: d });
@@ -327,6 +299,48 @@ export function register(r) {
   }, { roles: LEADS });
 
   /* ---------------- locations */
+  /* ---------------- location types (Helytípusok): priced per type for storage */
+  r.get('/api/location-types', async (ctx) => {
+    const rows = await all(ctx.env.DB, `SELECT t.*, (SELECT COUNT(*) FROM locations WHERE type_id = t.id) AS locations,
+        (SELECT COUNT(*) FROM locations l WHERE l.type_id = t.id AND EXISTS (SELECT 1 FROM stock s WHERE s.location_id = l.id AND s.qty > 0)) AS occupied
+      FROM location_types t ORDER BY t.active DESC, t.kind, t.name`);
+    return { items: rows.map((t) => bools(t, ['active'])) };
+  });
+  r.post('/api/location-types', async (ctx) => {
+    const db = ctx.env.DB;
+    const d = validate(await ctx.body(), LOCATION_TYPE);
+    d.code = d.code.toUpperCase();
+    if (await first(db, 'SELECT id FROM location_types WHERE code = ?', d.code)) throw conflict('Ez a típuskód már foglalt.', { code: 'Foglalt kód.' });
+    const res = await run(db, 'INSERT INTO location_types (code, name, kind, size, notes, active) VALUES (?, ?, ?, ?, ?, ?)', d.code, d.name, d.kind, d.size, d.notes, d.active ? 1 : 0);
+    await audit(ctx, { module: 'locations', action: 'type_create', entity: 'location_type', entityId: res.meta.last_row_id, summary: `Új helytípus: ${d.name}` });
+    return bools(await first(db, 'SELECT * FROM location_types WHERE id = ?', res.meta.last_row_id), ['active']);
+  }, { roles: LEADS });
+  r.patch('/api/location-types/:id', async (ctx) => {
+    const db = ctx.env.DB;
+    const id = idOf(ctx, 'A helytípus');
+    const t = await first(db, 'SELECT * FROM location_types WHERE id = ?', id);
+    if (!t) throw notFound('A helytípus nem található.');
+    const d = validate(await ctx.body(), LOCATION_TYPE, { partial: true });
+    if (d.code) d.code = d.code.toUpperCase();
+    if (d.code && await first(db, 'SELECT id FROM location_types WHERE code = ? AND id <> ?', d.code, id)) throw conflict('Ez a típuskód már foglalt.', { code: 'Foglalt kód.' });
+    if (d.kind && d.kind !== t.kind && await first(db, 'SELECT id FROM locations WHERE type_id = ? LIMIT 1', id)) throw conflict('A helyfajta nem változtatható, amíg helyek tartoznak a típushoz.', { kind: 'Helyek tartoznak hozzá.' });
+    await update(db, 'location_types', id, d);
+    await audit(ctx, { module: 'locations', action: 'type_edit', entity: 'location_type', entityId: id, summary: `Helytípus módosítva: ${t.name}`, details: d });
+    return bools(await first(db, 'SELECT * FROM location_types WHERE id = ?', id), ['active']);
+  }, { roles: LEADS });
+  r.delete('/api/location-types/:id', async (ctx) => {
+    const db = ctx.env.DB;
+    const id = idOf(ctx, 'A helytípus');
+    const t = await first(db, 'SELECT * FROM location_types WHERE id = ?', id);
+    if (!t) throw notFound('A helytípus nem található.');
+    const used = await first(db, `SELECT (SELECT COUNT(*) FROM locations WHERE type_id = ?) + (SELECT COUNT(*) FROM client_prices WHERE item = ?)
+      + (SELECT COUNT(*) FROM billing_entries WHERE item = ?) AS n`, id, `storage_type:${id}`, `storage_type:${id}`);
+    if (used.n) throw conflict('A típushoz helyek, árak vagy díjtételek tartoznak: állítsd inaktívra.');
+    await run(db, 'DELETE FROM location_types WHERE id = ?', id);
+    await audit(ctx, { module: 'locations', action: 'type_delete', entity: 'location_type', entityId: id, summary: `Helytípus törölve: ${t.name}` });
+    return { ok: true };
+  }, { roles: LEADS });
+
   r.get('/api/locations', async (ctx) => {
     const where = ['1 = 1'];
     const args = [];
@@ -336,10 +350,13 @@ export function register(r) {
     if (kind && LOCATION_KINDS[kind]) { where.push('l.kind = ?'); args.push(kind); }
     const active = ctx.query.get('active');
     if (active === '1' || active === '0') { where.push('l.active = ?'); args.push(Number(active)); }
-    const rows = await all(ctx.env.DB, `SELECT l.*, p.sku AS product_sku, p.name AS product_name,
+    const type = Number(ctx.query.get('type_id'));
+    if (type > 0) { where.push('l.type_id = ?'); args.push(type); }
+    const rows = await all(ctx.env.DB, `SELECT l.*, p.sku AS product_sku, p.name AS product_name, t.name AS type_name, t.code AS type_code,
         (SELECT COALESCE(SUM(qty), 0) FROM stock WHERE location_id = l.id) AS pieces,
         (SELECT COUNT(DISTINCT product_id) FROM stock WHERE location_id = l.id AND qty > 0) AS products
-      FROM locations l LEFT JOIN products p ON p.id = l.product_id WHERE ${where.join(' AND ')} ORDER BY l.seq, l.code LIMIT 5000`, ...args);
+      FROM locations l LEFT JOIN products p ON p.id = l.product_id LEFT JOIN location_types t ON t.id = l.type_id
+      WHERE ${where.join(' AND ')} ORDER BY l.seq, l.code LIMIT 5000`, ...args);
     return { items: rows.map((l) => ({ ...l, active: !!l.active })) };
   });
   r.post('/api/locations', async (ctx) => {
@@ -347,9 +364,10 @@ export function register(r) {
     const d = validate(await ctx.body(), LOCATION);
     d.code = d.code.toUpperCase();
     await checkDedicated(db, d.kind, d.product_id);
+    await checkType(db, d.kind, d.type_id);
     if (await first(db, 'SELECT id FROM locations WHERE code = ?', d.code)) throw conflict('Ez a helykód már foglalt.', { code: 'Foglalt kód.' });
-    const res = await run(db, 'INSERT INTO locations (code, zone, kind, product_id, carrier, seq, active) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      d.code, d.zone, d.kind, d.product_id, d.carrier, d.seq, d.active ? 1 : 0);
+    const res = await run(db, 'INSERT INTO locations (code, zone, kind, product_id, carrier, seq, type_id, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      d.code, d.zone, d.kind, d.product_id, d.carrier, d.seq, d.type_id ?? null, d.active ? 1 : 0);
     await audit(ctx, { module: 'locations', action: 'create', entity: 'location', entityId: res.meta.last_row_id, summary: `Új hely: ${d.code}` });
     return first(db, 'SELECT * FROM locations WHERE id = ?', res.meta.last_row_id);
   }, { roles: LEADS });
@@ -365,8 +383,10 @@ export function register(r) {
       kind: { type: 'enum', values: Object.keys(LOCATION_KINDS), required: true },
       zone: { type: 'str', max: 20, default: '' },
       seq_start: { type: 'int', min: 0, max: 1000000, default: 0 },
+      type_id: { type: 'id', nullable: true },
       preview: { type: 'bool', default: false },
     });
+    await checkType(db, d.kind, d.type_id);
     if (d.rack_to < d.rack_from || d.level_to < d.level_from) throw badRequest('A tartomány vége nem lehet kisebb az elejénél.');
     const codes = [];
     for (let rk = d.rack_from; rk <= d.rack_to; rk++) for (let lv = d.level_from; lv <= d.level_to; lv++) codes.push(`${d.prefix.toUpperCase()}-${String(rk).padStart(2, '0')}-${String(lv).padStart(2, '0')}`);
@@ -375,7 +395,7 @@ export function register(r) {
     const fresh = codes.filter((c) => !existing.has(c));
     if (d.preview) return { codes: fresh, skipped: [...existing] };
     let seq = d.seq_start;
-    for (const code of fresh) await run(db, 'INSERT INTO locations (code, zone, kind, seq) VALUES (?, ?, ?, ?)', code, d.zone || d.prefix.toUpperCase(), d.kind, seq++);
+    for (const code of fresh) await run(db, 'INSERT INTO locations (code, zone, kind, seq, type_id) VALUES (?, ?, ?, ?, ?)', code, d.zone || d.prefix.toUpperCase(), d.kind, seq++, d.type_id ?? null);
     await audit(ctx, { module: 'locations', action: 'create', entity: 'location', summary: `${fresh.length} új hely (${d.prefix}-...)` });
     return { created: fresh.length, skipped: [...existing] };
   }, { roles: LEADS });
@@ -387,6 +407,7 @@ export function register(r) {
     const d = validate(await ctx.body(), LOCATION, { partial: true });
     if (d.code) d.code = d.code.toUpperCase();
     await checkDedicated(db, d.kind || l.kind, d.product_id !== undefined ? d.product_id : l.product_id);
+    if (d.type_id !== undefined || d.kind) await checkType(db, d.kind || l.kind, d.type_id !== undefined ? d.type_id : l.type_id);
     if (d.code && await first(db, 'SELECT id FROM locations WHERE code = ? AND id <> ?', d.code, id)) throw conflict('Ez a helykód már foglalt.', { code: 'Foglalt kód.' });
     if (d.kind && d.kind !== l.kind && await first(db, 'SELECT id FROM stock WHERE location_id = ? AND qty > 0 LIMIT 1', id)) throw conflict('Készlettel teli hely típusa nem változtatható.');
     await update(db, 'locations', id, d);
@@ -414,7 +435,7 @@ export function register(r) {
   }));
   r.post('/api/packaging', async (ctx) => {
     const d = validate(await ctx.body(), PACKAGING);
-    const res = await run(ctx.env.DB, 'INSERT INTO packaging (kind, name, size, weight_g, active) VALUES (?, ?, ?, ?, ?)', d.kind, d.name, d.size, d.weight_g, d.active ? 1 : 0);
+    const res = await run(ctx.env.DB, 'INSERT INTO packaging (kind, name, size, weight_g, list_price, active) VALUES (?, ?, ?, ?, ?, ?)', d.kind, d.name, d.size, d.weight_g, d.list_price || 0, d.active ? 1 : 0);
     await audit(ctx, { module: 'packaging', action: 'create', entity: 'packaging', entityId: res.meta.last_row_id, summary: `Új csomagolóanyag: ${d.name}` });
     return first(ctx.env.DB, 'SELECT * FROM packaging WHERE id = ?', res.meta.last_row_id);
   }, { roles: LEADS });

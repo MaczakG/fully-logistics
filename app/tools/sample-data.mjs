@@ -3,7 +3,7 @@
 // orders, a picking round, packing, a handover and a return. Some work is left open on purpose,
 // so that every handheld process has something to try:
 //   Átvétel: an open receipt with a pending item · Betárolás: a pallet to label, an article to weigh
-//   Kiszedés: an order waiting · Csomagolás: picked orders · Áttár: an urgent task
+//   Kiszedés: an order waiting · Csomagolás: picked orders
 //   Visszáru: a decision on the client portal, an unknown parcel for the shift lead.
 //
 //   SETUP_TOKEN=... node tools/sample-data.mjs https://wms.example        (a fresh instance: makes the first admin)
@@ -62,25 +62,26 @@ const step = (t) => console.log(`· ${t}`);
 
 /* ------------------------------------------------------------------ master data */
 const CLIENTS = [
-  { code: 'KUTYA', name: 'Kutyabarát Webshop Kft.', email: 'raktar@kutyabarat.example', track_lot: true, track_expiry: true },
-  { code: 'KONYHA', name: 'Konyhagép Zrt.', email: 'logisztika@konyhagep.example' },
-  { code: 'DIVAT', name: 'Divat Kuckó Bt.', email: 'info@divatkucko.example' },
+  { code: 'KUTYA', name: 'Kutyabarát Webshop Kft.', email: 'raktar@kutyabarat.example', track_lot: true, track_expiry: true,
+    tax_number: '12345678-2-13', zip: '1111', city: 'Budapest', address: 'Minta utca 1.', billing_email: 'szamla@kutyabarat.example' },
+  { code: 'KONYHA', name: 'Konyhagép Zrt.', email: 'logisztika@konyhagep.example', tax_number: '23456789-2-41', zip: '6720', city: 'Szeged', address: 'Gép utca 12.' },
+  { code: 'DIVAT', name: 'Divat Kuckó Bt.', email: 'info@divatkucko.example', tax_number: '34567890-1-05', zip: '9021', city: 'Győr', address: 'Divat tér 3.' },
 ];
-// [client, sku, name, mode, weight g, full pallet, pick face min, refill, EAN base or null]
+// [client, sku, name, mode, weight g, full pallet, full box, EAN base or null]
 const PRODUCTS = [
-  ['KUTYA', 'KB-1001', 'Prémium kutyatáp 12 kg', 'pallet', 12100, 48, 4, 12, '599000001001'],
-  ['KUTYA', 'KB-1002', 'Macskaalom 10 l', 'box', 6000, 60, 5, 20, '599000001002'],
-  ['KUTYA', 'KB-1003', 'Rágócsont, 3 db', 'piece', null, null, 20, 100, '599000001003'],
-  ['KUTYA', 'KB-1004', 'Kutyapóráz, piros', 'piece', 150, null, 10, 40, '599000001004'],
-  ['KUTYA', 'KB-1005', 'Jutalomfalat 200 g', 'piece', null, null, 30, 120, '599000001005'],
-  ['KONYHA', 'KG-2001', 'Konyhai robotgép KR-500', 'box', 7500, 24, 2, 6, '599000002001'],
-  ['KONYHA', 'KG-2002', 'Botmixer BM-200', 'piece', 1200, null, 5, 30, '599000002002'],
-  ['KONYHA', 'KG-2003', 'Kézzel kötött edényfogó', 'piece', 80, null, null, null, null],
-  ['KONYHA', 'KG-2004', 'Kávéfőző KF-9', 'box', 2100, 40, 3, 10, '599000002004'],
-  ['DIVAT', 'DK-3001', 'Pamut póló, fehér, M', 'piece', 180, null, 10, 50, '599000003001'],
-  ['DIVAT', 'DK-3002', 'Pamut póló, fekete, L', 'piece', 190, null, 10, 50, '599000003002'],
-  ['DIVAT', 'DK-3003', 'Farmernadrág 32/32', 'piece', 650, null, 5, 20, '599000003003'],
-  ['DIVAT', 'DK-3004', 'Téli sál, szürke', 'piece', 220, null, 5, 20, '599000003004'],
+  ['KUTYA', 'KB-1001', 'Prémium kutyatáp 12 kg', 'pallet', 12100, 48, null, '599000001001'],
+  ['KUTYA', 'KB-1002', 'Macskaalom 10 l', 'box', 6000, 60, 20, '599000001002'],
+  ['KUTYA', 'KB-1003', 'Rágócsont, 3 db', 'piece', null, null, null, '599000001003'],
+  ['KUTYA', 'KB-1004', 'Kutyapóráz, piros', 'piece', 150, null, null, '599000001004'],
+  ['KUTYA', 'KB-1005', 'Jutalomfalat 200 g', 'piece', null, null, null, '599000001005'],
+  ['KONYHA', 'KG-2001', 'Konyhai robotgép KR-500', 'box', 7500, 24, 4, '599000002001'],
+  ['KONYHA', 'KG-2002', 'Botmixer BM-200', 'piece', 1200, null, null, '599000002002'],
+  ['KONYHA', 'KG-2003', 'Kézzel kötött edényfogó', 'piece', 80, null, null, null],
+  ['KONYHA', 'KG-2004', 'Kávéfőző KF-9', 'box', 2100, 40, 6, '599000002004'],
+  ['DIVAT', 'DK-3001', 'Pamut póló, fehér, M', 'piece', 180, null, null, '599000003001'],
+  ['DIVAT', 'DK-3002', 'Pamut póló, fekete, L', 'piece', 190, null, null, '599000003002'],
+  ['DIVAT', 'DK-3003', 'Farmernadrág 32/32', 'piece', 650, null, null, '599000003003'],
+  ['DIVAT', 'DK-3004', 'Téli sál, szürke', 'piece', 220, null, null, '599000003004'],
 ];
 
 const admin = client('Asztali gép');
@@ -104,8 +105,8 @@ for (const c of CLIENTS) clientId[c.code] = (await admin.post('/api/clients', c)
 users.portal = { name: 'Kutyabarát ügyfél', email: 'ugyfel@kutyabarat.example', role: 'client', client_id: clientId.KUTYA };
 users.portal.password = (await admin.post('/api/users', { ...users.portal, active: true })).password;
 const product = {};
-for (const [c, sku, name, mode, weight, pallet, min, refill, base] of PRODUCTS) {
-  const p = await admin.post('/api/products', { client_id: clientId[c], sku, name, storage_mode: mode, weight_g: weight, pallet_qty: pallet, pickface_min: min, pickface_refill: refill,
+for (const [c, sku, name, mode, weight, pallet, box, base] of PRODUCTS) {
+  const p = await admin.post('/api/products', { client_id: clientId[c], sku, name, storage_mode: mode, weight_g: weight, pallet_qty: pallet, box_qty: box,
     ...(base ? { barcode: ean13(base), barcode_type: 'EAN-13' } : {}) });
   product[sku] = { id: p.id, ean: base ? ean13(base) : null, client: c };
 }
@@ -121,21 +122,37 @@ for (const c of ['CSOMAGOLO-1', 'CSOMAGOLO-2']) await one(c, 'packing', { zone: 
 for (const [code, carrier] of [['KIADO-GLS', 'gls'], ['KIADO-FOXPOST', 'foxpost'], ['KIADO-MPL', 'mpl'], ['KIADO-DPD', 'dpd']]) await one(code, 'dispatch', { zone: 'K', carrier });
 const material = [];
 for (let i = 1; i <= 5; i++) material.push(await one(`ANYAG-0${i}`, 'packaging', { zone: 'C' }));
-await admin.post('/api/locations/bulk', { prefix: 'P', rack_from: 1, rack_to: 3, level_from: 1, level_to: 3, kind: 'pallet', zone: 'P', seq_start: 100 });
-await admin.post('/api/locations/bulk', { prefix: 'B', rack_from: 1, rack_to: 2, level_from: 1, level_to: 4, kind: 'shelf', zone: 'B', seq_start: 200 });
-await admin.post('/api/locations/bulk', { prefix: 'A', rack_from: 1, rack_to: 3, level_from: 1, level_to: 6, kind: 'pickface', zone: 'A', seq_start: 300 });
+// location types: storage is priced per type (Díjtábla)
+const types = {};
+for (const t of [{ code: 'EUR', name: 'EUR raklaphely', kind: 'pallet', size: '120x80x180' }, { code: 'POLC-M', name: 'Polc M', kind: 'shelf', size: '60x40x40' },
+  { code: 'POLC-L', name: 'Polc L', kind: 'shelf', size: '120x60x60' }, { code: 'KIS-S', name: 'Kispolc S', kind: 'pickface', size: '30x40x30' }]) types[t.code] = (await admin.post('/api/location-types', t)).id;
+await admin.post('/api/locations/bulk', { prefix: 'P', rack_from: 1, rack_to: 3, level_from: 1, level_to: 3, kind: 'pallet', zone: 'P', seq_start: 100, type_id: types.EUR });
+await admin.post('/api/locations/bulk', { prefix: 'B', rack_from: 1, rack_to: 1, level_from: 1, level_to: 4, kind: 'shelf', zone: 'B', seq_start: 200, type_id: types['POLC-M'] });
+await admin.post('/api/locations/bulk', { prefix: 'B', rack_from: 2, rack_to: 2, level_from: 1, level_to: 4, kind: 'shelf', zone: 'B', seq_start: 204, type_id: types['POLC-L'] });
+await admin.post('/api/locations/bulk', { prefix: 'A', rack_from: 1, rack_to: 3, level_from: 1, level_to: 6, kind: 'pickface', zone: 'A', seq_start: 300, type_id: types['KIS-S'] });
 for (let i = 1; i <= 20; i++) await one(`T-${String(i).padStart(3, '0')}`, 'tote', { zone: 'T' });
 
 step('Csomagolóanyagok');
 const packaging = [
-  { kind: 'box', name: 'Doboz S', size: '20x15x10', weight_g: 120 }, { kind: 'box', name: 'Doboz M', size: '30x20x15', weight_g: 220 },
-  { kind: 'box', name: 'Doboz L', size: '40x30x20', weight_g: 350 }, { kind: 'envelope', name: 'Boríték A4', size: '32x23', weight_g: 40 },
-  { kind: 'filler', name: 'Papír töltőanyag', size: '', weight_g: 30 },
+  { kind: 'box', name: 'Doboz S', size: '20x15x10', weight_g: 120, list_price: 140 }, { kind: 'box', name: 'Doboz M', size: '30x20x15', weight_g: 220, list_price: 190 },
+  { kind: 'box', name: 'Doboz L', size: '40x30x20', weight_g: 350, list_price: 260 }, { kind: 'envelope', name: 'Boríték A4', size: '32x23', weight_g: 40, list_price: 70 },
+  { kind: 'filler', name: 'Papír töltőanyag', size: '', weight_g: 30, list_price: 25 },
 ];
 for (const [i, p] of packaging.entries()) {
   const row = await admin.post('/api/packaging', p);
   await admin.put(`/api/packaging/${row.id}/stock`, { location_id: material[i], qty: 500 });
 }
+
+step('Díjtábla, számlázás');
+// the price table of the specification (12.), the same for the three sample clients from 1 January
+const PRICES = { storage_pallet: 150, storage_shelf: 90, storage_pickface: 45, inbound_pallet: 1800, inbound_box: 350, inbound_piece: 30, order_base: 690,
+  extra_piece: 80, return_package: 450, return_line: 120, return_decision: 900, inventory: 400, custom_work: 6500, minimum_monthly: 60000 };
+const TYPE_PRICES = { EUR: 160, 'POLC-M': 80, 'POLC-L': 120, 'KIS-S': 40 };
+for (const id of Object.values(clientId)) {
+  for (const [item, price] of Object.entries(PRICES)) await admin.post(`/api/clients/${id}/prices`, { item, price, currency: 'HUF', valid_from: `${new Date().getFullYear()}-01-01` });
+  for (const [code, price] of Object.entries(TYPE_PRICES)) await admin.post(`/api/clients/${id}/prices`, { item: `storage_type:${types[code]}`, price, currency: 'HUF', valid_from: `${new Date().getFullYear()}-01-01` });
+}
+await admin.put('/api/billing-settings', { vat_pct: 27, due_days: 8, courier_costs: { gls: 1150, dpd: 1250, foxpost: 890, mpl: 1100 } });
 
 /* ------------------------------------------------------------------ receiving */
 const op = client('Kézi 1');
@@ -151,10 +168,15 @@ await lead.post('/api/me/password', { current: users.lead.password, next: leadPa
 await lead.login(users.lead.email, leadPassword);
 
 step('Átvételek');
-const receive = async (c, note, carrier, plate, lines, { issue, close = true } = {}) => {
+// note_qty: the delivery note's pieces (ÁT4); broken: the broken unit the operator points out (ÁT6)
+const receive = async (c, note, carrier, plate, lines, { issue, broken, close = true } = {}) => {
   const rc = await op.post('/api/receipts', { client_id: clientId[c], delivery_note: note, carrier_name: carrier, plate });
   let d;
   for (const l of lines) d = await op.post(`/api/receipts/${rc.id}/lines`, l);
+  if (broken) {
+    const line = d.lines.find((x) => x.product_id === product[broken.sku].id);
+    d = await op.post(`/api/receipts/${rc.id}/lines/${line.id}/broken`, { no: broken.no });
+  }
   if (issue) {
     const line = d.lines.find((x) => x.product_id === product[issue.sku].id);
     const r = await op.post(`/api/receipts/${rc.id}/issues`, { line_id: line.id, type: issue.type, qty: issue.qty, description: issue.description, photo_ids: [await photo(op, clientId[c])] });
@@ -164,22 +186,22 @@ const receive = async (c, note, carrier, plate, lines, { issue, close = true } =
   return rc;
 };
 await receive('KUTYA', 'CMR-2026-120101', 'Gyors Fuvar Bt.', 'ABC-123', [
-  { product_id: product['KB-1001'].id, unit_type: 'pallet', qty: 2, lot: 'L2611', expiry: '2027-11-30' },
-  { product_id: product['KB-1002'].id, unit_type: 'box', qty: 3, lot: 'M2611', expiry: '2028-01-31' },
-  { product_id: product['KB-1003'].id, unit_type: 'piece', qty: 200, lot: 'C2611', expiry: '2028-02-28' },
-  { product_id: product['KB-1004'].id, unit_type: 'piece', qty: 50, lot: 'PZ01', expiry: '2030-12-31' },
-  { product_id: product['KB-1005'].id, unit_type: 'piece', qty: 300, lot: 'J2611', expiry: '2027-06-30' },
+  { product_id: product['KB-1001'].id, unit_type: 'pallet', qty: 2, note_qty: 96, lot: 'L2611', expiry: '2027-11-30' },
+  { product_id: product['KB-1002'].id, unit_type: 'box', qty: 3, note_qty: 60, lot: 'M2611', expiry: '2028-01-31' },
+  { product_id: product['KB-1003'].id, unit_type: 'piece', qty: 200, note_qty: 200, lot: 'C2611', expiry: '2028-02-28' },
+  { product_id: product['KB-1004'].id, unit_type: 'piece', qty: 50, note_qty: 50, lot: 'PZ01', expiry: '2030-12-31' },
+  { product_id: product['KB-1005'].id, unit_type: 'piece', qty: 300, note_qty: 300, lot: 'J2611', expiry: '2027-06-30' },
 ], { issue: { sku: 'KB-1001', type: 'damaged', qty: 3, description: 'Szakadt zsák, kifolyt táp; a raklap sarka benyomódott.' } });
 await receive('KONYHA', 'SZL-55102', 'Trans Kft.', 'KLM-456', [
-  { product_id: product['KG-2001'].id, unit_type: 'box', qty: 2 },
-  { product_id: product['KG-2002'].id, unit_type: 'piece', qty: 40 },
-  { product_id: product['KG-2003'].id, unit_type: 'piece', qty: 25 },
-  { product_id: product['KG-2004'].id, unit_type: 'box', qty: 2 },
-]);
-await receive('DIVAT', 'SZL-9001', 'Posta Logisztika', 'XYZ-789', ['DK-3001', 'DK-3002', 'DK-3003', 'DK-3004'].map((sku, i) => ({ product_id: product[sku].id, unit_type: 'piece', qty: [60, 60, 30, 40][i] })));
+  { product_id: product['KG-2001'].id, unit_type: 'box', qty: 2, note_qty: 8 },
+  { product_id: product['KG-2002'].id, unit_type: 'piece', qty: 40, note_qty: 40 },
+  { product_id: product['KG-2003'].id, unit_type: 'piece', qty: 25, note_qty: 25 },
+  { product_id: product['KG-2004'].id, unit_type: 'box', qty: 2, note_qty: 10 },
+], { broken: { sku: 'KG-2004', no: 2 } }); // 2 boxes of 6, 10 on the note: the 2nd box holds 4
+await receive('DIVAT', 'SZL-9001', 'Posta Logisztika', 'XYZ-789', ['DK-3001', 'DK-3002', 'DK-3003', 'DK-3004'].map((sku, i) => ({ product_id: product[sku].id, unit_type: 'piece', qty: [60, 60, 30, 40][i], note_qty: [60, 60, 30, 40][i] })));
 const open = await receive('KONYHA', 'SZL-55103', 'Trans Kft.', 'KLM-456', [], { close: false });
 await op.post(`/api/receipts/${open.id}/lines`, { pending_text: 'Turmixgép TG-1 (a dobozon: TG-1 BLENDER)', unit_type: 'box', qty: 2, photo_ids: [await photo(op, clientId.KONYHA)] });
-await op.post(`/api/receipts/${open.id}/lines`, { product_id: product['KG-2002'].id, unit_type: 'piece', qty: 10 });
+await op.post(`/api/receipts/${open.id}/lines`, { product_id: product['KG-2002'].id, unit_type: 'piece', qty: 10, note_qty: 10 });
 
 /* ------------------------------------------------------------------ putaway */
 step('Betárolás');
@@ -194,9 +216,12 @@ const putawayPieces = async (item) => {
   if (d.has_barcode) await op.post(`/api/putaway/${item.id}/product`, { code: product[item.sku].ean });
   await withConfirm((confirm) => op.post(`/api/putaway/${item.id}/store`, { location: target, qty: item.remaining, confirm }, { allow: [409] }));
 };
-const putawayUnits = async (item, pieces, count = item.remaining) => {
-  for (let i = 0; i < count; i++) {
-    const unit = await op.post(`/api/putaway/${item.id}/units`, { contents: [{ item_id: item.id, qty: pieces }] });
+// BT2: a label for every unit at once (pieces from the article, the broken one from receiving), then
+// the first `count` of them stored
+const putawayUnits = async (item, count = item.remaining) => {
+  const { plan } = await op.get(`/api/putaway/${item.id}`);
+  const { units } = await op.post(`/api/putaway/${item.id}/labels`, { units: plan.units.map((u) => ({ no: u.no })) });
+  for (const unit of units.slice(0, count)) {
     const scanned = await op.post('/api/units/scan', { code: unit.code });
     await withConfirm((confirm) => op.post(`/api/units/${unit.id}/store`, { location: scanned.suggestion.code, confirm }, { allow: [409] }));
   }
@@ -204,10 +229,10 @@ const putawayUnits = async (item, pieces, count = item.remaining) => {
 await op.post(`/api/products/${product['KB-1003'].id}/weight`, { weight_g: 145 });
 const waiting = (await op.get('/api/putaway')).items;
 const item = (sku) => waiting.find((i) => i.sku === sku);
-await putawayUnits(item('KB-1001'), 48, 1); // the other pallet waits for its label
-await putawayUnits(item('KB-1002'), 20);
-await putawayUnits(item('KG-2001'), 4);
-await putawayUnits(item('KG-2004'), 6);
+await putawayUnits(item('KB-1001'), 1); // the other pallet is labelled and waits for its place
+await putawayUnits(item('KB-1002'));
+await putawayUnits(item('KG-2001'));
+await putawayUnits(item('KG-2004'));
 for (const sku of ['KB-1003', 'KB-1004', 'KG-2002', 'KG-2003', 'DK-3001', 'DK-3002', 'DK-3003', 'DK-3004']) await putawayPieces(item(sku));
 // KB-1005 (no weight yet) waits: the handheld asks to weigh it first
 

@@ -99,7 +99,7 @@ export function register(r) {
     if (q) { where.push('(o.number LIKE ? OR o.external_number LIKE ? OR o.customer_name LIKE ? OR o.city LIKE ?)'); args.push(...Array(4).fill(`%${q}%`)); }
     return {
       items: await all(ctx.env.DB, `SELECT o.id, o.number, o.external_number, o.source, o.customer_name, o.city, o.carrier, o.status, o.ship_date, o.created_at,
-          c.code AS client_code, (SELECT COALESCE(SUM(qty), 0) FROM order_lines WHERE order_id = o.id) AS pieces,
+          c.code AS client_code, c.name AS client_name, (SELECT COALESCE(SUM(qty), 0) FROM order_lines WHERE order_id = o.id) AS pieces,
           (SELECT COUNT(*) FROM order_lines WHERE order_id = o.id) AS lines
         FROM orders o JOIN clients c ON c.id = o.client_id WHERE ${where.join(' AND ')} ORDER BY o.ship_date DESC, o.created_at DESC LIMIT 2000`, ...args),
     };

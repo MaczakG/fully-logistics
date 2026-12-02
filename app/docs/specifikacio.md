@@ -24,10 +24,10 @@ A lépéskódok (ÁT, BT, VR, MR, KS, CS, ÁTT, SZ) a whiteboardon és ebben a d
 flowchart LR
   AT1[ÁT1 Áru megérkezik] --> AT2{ÁT2 Van szállítólevél / CMR?}
   AT2 -- Nem --> AT3[ÁT3 Nem vesszük át az árut]
-  AT2 -- Igen --> AT4[ÁT4 EAN szkennelése vagy keresés;<br/>egység: Raklap / Doboz / Darab;<br/>mennyiség kézzel]
+  AT2 -- Igen --> AT4[ÁT4 EAN szkennelése vagy keresés;<br/>egység: Raklap / Doboz / Darab;<br/>egységek száma + szállítólevél szerinti db]
   AT4 -- ismeretlen kód --> AT5[ÁT5 Új EAN hozzárendelése a cikkhez<br/>csak műszakvezető]
   AT5 --> AT4
-  AT4 --> AT6{ÁT6 Mennyiség és állapot rendben?}
+  AT4 --> AT6{ÁT6 Egyezik a szállítólevéllel,<br/>rendben az állapot?}
   AT6 -- Nem --> AT7[ÁT7 Eltérés rögzítése: típus, mennyiség, fotó, leírás;<br/>sérült áru a kiosztott karantén helyre]
   AT7 --> AT8
   AT6 -- Igen --> AT8[ÁT8 Lezárás: jegyzőkönyv ha volt eltérés,<br/>aláírás, szállítólevél / CMR aláírása]
@@ -39,11 +39,16 @@ flowchart LR
 - Indítás: ügyfél kiválasztása (egy átvétel = egy ügyfél), szállítólevél- vagy CMR-szám (**kötelező**, nélküle az átvétel nem indítható), fuvarozó, rendszám.
 - ÁT4: keresés **ügyfél + kód** alapján; EAN nélküli terméknél keresés név vagy cikkszám alapján, fotós találati listával.
 - Találat után megjelenik a cikk neve és fotója, és három gomb: **Raklap / Doboz / Darab**. Egyik sincs előre kijelölve, a választás kötelező.
-- A mennyiséget a raktáros kézzel írja be. **A rendszer nem számol és nem tölt ki előre semmit.**
-- Egy cikkhez több sor rögzíthető eltérő egységgel (pl. 3 doboz + 5 darab).
+- Két mező, üresen, a raktáros tölti ki: **egységek száma** (pl. 3 doboz; darabnál a darabszám) és **a szállítólevél szerinti darabszám** (a papírról). A rendszer semmit nem tölt ki előre.
+- **ÁT6 mennyiségi ellenőrzés** (cikkenként, a beírt számok után): `teli mennyiség = egységek száma × cikktörzs szerinti mennyiség` (teli raklap / doboz mennyisége).
+  - Szállítólevél = teli mennyiség → minden egység teli.
+  - Szállítólevél kevesebb, de egy egységnyin belül (`teli mennyiség − egységmennyiség < szállítólevél < teli mennyiség`) → egy bontott egység. A rendszer kiírja a bontott egység darabszámát (`szállítólevél − (egységek száma − 1) × egységmennyiség`), a raktáros kiválasztja, melyik egység az, és megerősíti.
+  - Minden más eset (több vagy kevesebb egység jött, mint a szállítólevél szerint kellene, vagy több bontott egység van) → eltérés (ÁT7): a raktáros rögzíti a valós helyzetet, jegyzőkönyv készül.
+  - Darab egységnél a beírt darabszámot közvetlenül a szállítólevélhez hasonlítja.
+- Egy cikkhez több sor rögzíthető eltérő egységgel (pl. 3 doboz + 5 darab); ilyenkor a sorok összegét veti össze a szállítólevéllel.
 - Átvételkor **nincs súlymérés** (a sofőrt nem tartjuk fel); a hiányzó súlyt a betárolás elején mérjük.
 - ÁT5 – nincs találat: „Ismeretlen kód” képernyő, cikk keresése, kód hozzárendelése típussal. Csak műszakvezetői jogosultsággal. Utána a rögzítés folytatódik.
-- A cikk nincs a cikktörzsben: a tétel „Függőben” állapotba kerül fotóval; az ügyféltől bekért adatokkal (súllyal együtt) új cikk jön létre, utána rögzíthető.
+- A cikk nincs a cikktörzsben: a tétel „Függőben” állapotba kerül fotóval; az ügyféltől bekért adatokkal (súllyal, raklap- és dobozmennyiséggel együtt) új cikk jön létre, utána rögzíthető.
 - LOT / lejárat / sorozatszám bekérése, ha az **ügyfélnél** be van kapcsolva.
 - ÁT7: tételenként „Eltérés” gomb: típus (hiány / többlet / sérült / rossz cikk / egyéb), mennyiség, fotó (sérültnél kötelező), leírás. A sérült mennyiséget a raktáros átárolja a rendszer által kiosztott karantén helyre (lásd Karantén).
 - ÁT8: összesítő, eltérés esetén jegyzőkönyv, aláírás.
@@ -67,8 +72,8 @@ flowchart LR
   START[Átvétel lezárva] --> W{Van súlya a cikknek?}
   W -- Nem --> M["„Mérd le a terméket”: 1 db mérése,<br/>súly a cikktörzsbe"] --> BT1
   W -- Igen --> BT1{BT1 Átvételkor választott egység?}
-  BT1 -- Raklap / Doboz --> BT2[BT2 Egységcímke nyomtatása,<br/>tartalom összekapcsolása]
-  BT2 --> BT3[BT3 Egység szkennelése,<br/>javasolt hely]
+  BT1 -- Raklap / Doboz --> BT2[BT2 Címke minden raklaphoz / dobozhoz:<br/>darabszám automatikusan, bontottnál a tényleges;<br/>nyomtatás, felragasztás]
+  BT2 --> BT3[BT3 Felragasztott címke szkennelése,<br/>javasolt hely]
   BT3 --> BT4[BT4 Hely szkennelése, átkönyvelés]
   BT4 --> BT9[BT9 Készlet elérhető, kiszedhető]
   BT1 -- Darab --> BT5{BT5 Van EAN a terméken?}
@@ -82,8 +87,11 @@ flowchart LR
 - Lista: a lezárt átvételek betárolásra váró tételei.
 - **Súlymérés a BT1 előtt:** ha a cikknek nincs súlya a cikktörzsben, a kézi eszköz kiírja: **„Mérd le a terméket”**. A raktáros 1 darabot lemér a betárolásra váró zóna mérlegén, a súly a cikktörzsbe mentődik (cikkenként egyszer), utána folytatódik a betárolás. Ha a mérleg csatlakoztatható, a súly automatikusan beolvasódik.
 - BT1: az ágat az **átvételkor választott egység** dönti el: Raklap vagy Doboz → BT2; Darab → BT5.
-- BT2: egységcímke nyomtatása egyedi azonosítóval (pl. `E-000123`), tartalom hozzákapcsolása: cikk, db, LOT. Egy egységben több cikk is lehet.
-- BT3 helyjavaslat: raklapnál, ha a mennyiség eléri a cikktörzsben megadott teli raklap mennyiséget → raklaphely; különben (fél raklap, doboz) polc vagy raklaphely. Először ahol ugyanez a cikk már van és elfér, különben szabad hely a tárolási módnak megfelelő zónában.
+- **BT2 – egységcímkék:** a rendszer az átvételi sor alapján **minden raklaphoz és minden dobozhoz** automatikusan legenerálja az egységcímkét (egyedi azonosító, pl. `E-000123`; tartalom: cikk, db, LOT; egy egységben több cikk is lehet). A darabszámot automatikusan tölti ki: teli egységnél a cikktörzsből (teli raklap / doboz mennyisége), az átvételkor (ÁT6) azonosított bontott egységnél a tényleges darabszámmal. Ha a cikktörzsben nincs megadva, a raktáros írja be, és az érték a cikktörzsbe mentődik.
+- **Bontott (nem egész) doboz / raklap:** a címkén jól láthatóan: „BONTOTT – x db”. Ha betároláskor derül ki további bontott egység, a raktáros a „Bontott” gombbal jelöli és beírja a tényleges darabszámot. Ha egy egység darabszáma később (pl. kiszedéskor) a cikktörzs szerinti mennyiség alá csökken, a rendszer automatikusan bontottnak jelöli.
+- A címkéket egyben nyomtatja; a raktáros mindegyiket felragasztja a saját egységére. Képernyőszöveg a darabszámhoz: „Hány darab van ezen a raklapon?”, illetve „Hány darab van ebben a dobozban?”.
+- BT3: a raktáros a felragasztott címkét beszkenneli, a rendszer helyet javasol (lásd lent). BT4: a tárhely szkennelése, a készlet az egységgel együtt a helyre kerül.
+- BT3 helyjavaslat: raklapnál, ha a mennyiség eléri a cikktörzsben megadott teli raklap mennyiséget → raklaphely; különben (fél raklap, doboz) polc vagy raklaphely. Először ahol ugyanez a cikk már van és elfér, különben szabad hely a tárolási módnak megfelelő zónában. Egy helyen csak egy ügyfél áruja lehet (a tárolási díj helyalapú).
 - BT6: EAN nélküli cikkhez csak üres vagy ugyanehhez a cikkhez tartozó kispolcot javasol, és más cikket nem enged arra a helyre betárolni.
 - BT7: kispolc javaslat ugyanazzal a szabállyal, mint BT3.
 - BT4 / BT8: hely szkennelése; ha eltér a javaslattól, figyelmeztetés, megerősítéssel elfogadható.
@@ -214,7 +222,7 @@ flowchart LR
 
 - Csak az a felhasználó látja és indíthatja, akinél a felhasználói beállításokban be van kapcsolva a „Szabad áttárolás” jog (a műszakvezető vagy az adminisztrátor állítja).
 - SZ2: egységcímkével a teljes egység (raklap / doboz) egyben mozgatható.
-- SZ3 célhely-szabályok: EAN nélküli cikk csak a saját (dedikált) vagy üres kispolcra kerülhet; karantén helyre csak karantén készlet, karantén készlet csak karantén helyre; kiszedés alatt álló készlet nem mozgatható.
+- SZ3 célhely-szabályok: EAN nélküli cikk csak a saját (dedikált) vagy üres kispolcra kerülhet; karantén helyre csak karantén készlet, karantén készlet csak karantén helyre; kiszedés alatt álló készlet nem mozgatható; egy helyen csak egy ügyfél áruja lehet.
 - Foglalt készlet: ha a rendelés még nincs kiszedés alatt, a foglalás átkerül az új helyre.
 - SZ5: minden mozgás naplózva: felhasználó, időpont, forrás, cél, cikk, mennyiség.
 - Áttárolás után a foglalások (MR4) és a kiszedési javaslatok már az új helyet használják.
@@ -236,7 +244,7 @@ flowchart LR
 |---|---|---|
 | Cikk | ügyfél, cikkszám, megnevezés, fotó, tárolási mód (raklap / doboz / darabos) | azonosítás, helyjavaslat |
 | Cikk | súly (g/db) – új cikknél az ügyféltől bekért adatok között | csomag súlya (CS5); ha hiányzik: mérés a BT1 előtt |
-| Cikk | teli raklap mennyisége (db/raklap) | helyjavaslat: teli vagy fél raklap (BT3) |
+| Cikk | teli raklap mennyisége (db/raklap), doboz mennyisége (db/doboz) | átvételi ellenőrzés és bontott egység felismerése (ÁT6), címke darabszáma (BT2), helyjavaslat (BT3) |
 | Cikk | kispolc minimum (db), kispolc feltöltési mennyiség (db) | automatikus utántöltés (ÁTT1) |
 | Vonalkód | kód, típus (EAN-13, EAN-8, ITF-14 gyűjtőkarton), cikk; egy cikkhez több is | azonosítás ügyfél + kód alapján |
 | Csomagolóanyag-törzs | doboz / boríték / töltőanyag, megnevezés, méret, súly (g), raktárhely; készlet helyenként | csomag súlya, anyagfelhasználás (CS5) |
@@ -282,7 +290,45 @@ Készletmozgás: a foglalás csökkenti az elérhető mennyiséget; kiszedéskor
 | Lehet egy rendelés több csomag? | Igen, csomagonként külön futárcímke |
 | Van súlymérés csomagoláskor? | Nincs: a rendszer számolja a cikktörzs és a doboz súlya alapján |
 | Napi zárási idő? | 14:00-ig beérkezett rendelés aznap megy |
+| Tárolási díj alapja? | Helyalapú (raklaphely, polchely, kispolc / nap) |
+| Futárdíj? | A szerződés szerinti rendelés alapdíjba kalkulálva, nincs külön tétel |
+| Számlázó program? | Billingo (API) |
+| Rendkívüli leltár díja? | Tárhelyenként |
+| Minimum havi díj? | Igen |
+| A darabszám forrása az egységcímkén? | A cikktörzsből; bontott egységnél a tényleges darabszám, „BONTOTT – x db” jelöléssel |
+| Mennyiségi ellenőrzés átvételkor? | A szállítólevél szerinti darabszám alapján (ÁT6) |
 
-## 12. Nyitott kérdés
+## 12. Számlázás
+
+Elv: minden díjtétel automatikusan keletkezik a már meglévő szkennelésekből; a raktárosnak nem kell külön rögzítenie semmit.
+
+| Díjtétel | Egység | Forrás (lépés) | Megjegyzés |
+|---|---|---|---|
+| Tárolás – raklaphely | hely / nap | éjjeli pillanatkép | a karantén hely is díjköteles |
+| Tárolás – polchely (doboz) | hely / nap | éjjeli pillanatkép | |
+| Tárolás – kispolc | hely / nap | éjjeli pillanatkép | |
+| Áruátvétel | raklap / doboz / darab | ÁT4 (választott egység) | eltéréskezelés, jegyzőkönyv, új cikk felvétele, súlymérés: díjmentes |
+| Rendelés alapdíj | rendelés | CS8 (feladva) | tartalmazza az első tételt és a futárdíjat (a szerződés szerint) |
+| További darab | darab | CS2 | az első tétel felett |
+| Csomagolóanyag | darab, listaáron | CS5 | |
+| Visszáru | csomag | VR1 | |
+| Visszáru tétel | tétel | VR4 | |
+| Ügyféldöntés végrehajtása | eset | VR7 | selejt / visszaküldés / B-áru |
+| Rendkívüli leltár | tárhely | ügyfél kérésére | az ügyfél leltározott tárhelyei alapján; évente egy leltár díjmentes, az ügyfél kérésére végzett leltár mindig díjas |
+| Egyedi munka | óra | műszakvezető rögzíti | |
+| Minimum havi díj | hó | havi zárás | ha a havi díjak összege kevesebb, a különbözetet számlázzuk; összege ügyfelenként állítható |
+| Díjmentes | – | – | ügyfélportál; utántöltés és szabad áttárolás (ha nem az ügyfél kéri) |
+
+**Működés**
+- Ügyfelenkénti díjtábla: díjtétel, nettó egységár, pénznem, érvényesség kezdete.
+- Díjtétel-napló: minden számlázható esemény automatikusan keletkezik: ügyfél, díjtétel, mennyiség, forrás lépés, dátum, hivatkozás (átvétel-, rendelés-, visszáruszám). Kézzel csak egyedi munka és korrekció rögzíthető (adminisztrátor, indoklással).
+- Tárolás: **helyalapú**. Éjjeli pillanatkép (00:00) a foglalt helyekről helytípusonként; a havi díj a napi díjak összege. **Egy hely egy ügyfélé, vegyes hely nem engedett** (BT3 helyjavaslat és SZ3 célhely-szabály is ezt érvényesíti).
+- Futárdíj: nincs külön díjtétel, a szerződés szerinti rendelés alapdíjba van kalkulálva. A futár valós költsége belső kimutatásként rögzül (CS6), hogy a fedezet látszódjon.
+- Havi zárás: ügyfelenkénti összesítő → adminisztrátori ellenőrzés és korrekció → számla a **Billingóba, API-n**.
+- Ügyfélportál (díjmentes): az aktuális havi költség menet közben, tételes bontásban.
+- Leltár: évente egy díjmentes; az ügyfél kérésére végzett rendkívüli leltár mindig díjas, tárhelyenként.
+- Minimum havi díj: ha az ügyfél havi díjainak összege a minimum alatt marad, a különbözet külön tételként kerül a számlára; az összeg ügyfelenként állítható a díjtáblában.
+
+## 13. Nyitott kérdések
 
 - A visszárunál (VR7) az ügyfélportálon megjelenő **két döntési gomb neve**.

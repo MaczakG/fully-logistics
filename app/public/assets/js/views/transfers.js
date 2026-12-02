@@ -1,4 +1,5 @@
-/* Áttár (docs/specifikacio.md 6., ÁTT1-ÁTT7) and Szabad áttárolás (7., SZ1-SZ5).
+/* Áttár (docs/specifikacio.md 6., ÁTT3-ÁTT7: the tasks still open from before; the pick face is not
+   replenished any more, no new task is made) and Szabad áttárolás (7., SZ1-SZ5).
    Kézi eszköz (#/kezi/attar/...): the tasks (urgent first); a task: the source location, the article
    or unit label, the quantity, the pick face (another one needs a confirmation); "less on the
    source" puts it on the shift lead's list and the rest comes from another source.
@@ -27,11 +28,11 @@
     const { items } = await api.get('/api/transfers');
     const free = FL.state.me.user.free_transfer;
     root.innerHTML = String(FL.hh.step({
-      code: 'ÁTT3', title: 'Áttár', sub: 'Kispolc utántöltés: a sürgős feladatok elöl.',
+      code: 'SZ1', title: 'Áttár', sub: items.length ? 'Szabad áttárolás, és a korábbról nyitva maradt áttár feladatok.' : 'Szabad áttárolás: forráshely, termék vagy egység, mennyiség, célhely.',
       body: html`${free ? html`<a class="btn hh-wide" href="${HH}/szabad">${FL.icon('arrows-left-right')}Szabad áttárolás</a>` : ''}
         ${items.length ? html`<div class="hh-list">${items.map((t) => html`<button class="hh-item" type="button" data-action="open" data-id="${t.id}">
           ${FL.hh.photo(t.photo_id, t.name)}<span><b>${t.sku} ${t.name}</b><small>${t.from_code} → ${t.to_code} · ${fmt.int(t.remaining)} db${t.status === 'in_progress' ? ` · ${t.user_name}` : ''}</small></span>${urgentChip(t)}</button>`)}</div>`
-          : ui.empty('Nincs nyitott áttár feladat.', 'check-circle')}`,
+          : ''}`,
     }));
     ui.bind(root, {
       open: (el) => ui.run(el, async () => { await api.post(`/api/transfers/${el.dataset.id}/start`); FL.go(`${HH}/${el.dataset.id}`); }),
@@ -201,6 +202,7 @@
       ];
       root.innerHTML = String(html`
         ${ui.pageHead({ title: 'Áttárolás', actions: html`<a class="btn" href="#/rendelestortenet?type=ATT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+        <p class="list-note small muted">A kispolcot a rendszer nem tölti fel: a rendelés FIFO, illetve FEFO szerint bármelyik helyről szedhető. Itt a korábbról nyitva maradt áttár feladatok látszanak; áttárolni a kézi eszközön, a Szabad áttárolással lehet.</p>
         ${ui.table({ caption: 'Áttár feladatok', rows: items, columns, rowHref: (t) => `#/rendelestortenet/att/${t.id}`, empty: 'Nincs nyitott áttár feladat.' })}`);
       ui.bind(root, {
         reset: async (el) => {

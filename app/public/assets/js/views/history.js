@@ -32,7 +32,7 @@
       { key: 'at', label: 'Dátum', render: (d) => fmt.dateTime(d.at) },
       { key: 'number', label: 'Szám', render: (d) => html`<a class="mono" href="${FL.docHref(d.type, d.id)}">${d.number}</a>` },
       { key: 'type', label: 'Típus', render: (d) => TYPES[d.type] },
-      ...(portal ? [] : [{ key: 'client_code', label: 'Ügyfél', cls: 'cap-s' }]),
+      ...(portal ? [] : [{ key: 'client_name', label: 'Ügyfél', cls: 'cap-s' }]),
       { key: 'ref', label: 'Kapcsolódó', cls: 'cap-m', render: (d) => (d.type === 'FA' ? carrier(d.ref) : d.ref || '') },
       { key: 'article', label: 'Cikk', cls: 'cap-m' },
       { key: 'qty', label: 'Mennyiség', align: 'num', render: (d) => `${fmt.int(d.qty)} ${UNITS[d.qty_unit] || ''}` },
@@ -73,7 +73,7 @@
   const panel = (title, table) => html`<section class="panel"><h2>${title}</h2>${table}</section>`;
   const head = (d, type, title) => ui.pageHead({ title: `${d.number} · ${title}`, crumb: { href: `${BASE}?type=${type}`, label: 'Rendeléstörténet' } });
   const product = (d) => html`<a href="#/torzsadatok/cikkek/${d.product_id}">${d.sku} ${d.name}</a>`;
-  const clientLink = (d) => html`<a href="#/torzsadatok/ugyfelek/${d.client_id}">${d.client_name}</a> (${d.client_code})`;
+  const clientLink = (d) => html`<a href="#/torzsadatok/ugyfelek/${d.client_id}">${d.client_name}</a>`;
   const when = (v) => (v ? fmt.dateTime(v) : '');
 
   async function sheet(root, type, id) {
@@ -96,6 +96,7 @@
           { label: 'Határidő', value: when(d.deadline_at) },
           { label: 'Létrehozva', value: when(d.created_at) },
         ])}</section>
+        ${d.unit_type === 'piece' ? '' : FL.putawayUnits(d, s.units)}
         ${panel('Mozgások', ui.table({ caption: 'Mozgások', rows: s.movements, columns: moveCols, empty: 'Még nincs betárolva.' }))}`);
     } else if (type === 'K') {
       const itemStatus = { open: 'Nyitott', done: 'Kész', short: 'Hiány' };
@@ -114,7 +115,7 @@
         ${panel('Rendelések', ui.table({ caption: 'Rendelések', rows: s.orders, rowHref: (o) => `#/rendelesek/${o.id}`, columns: [
           { key: 'number', label: 'Szám', render: (o) => html`<a href="#/rendelesek/${o.id}">${o.number}</a>` },
           { key: 'external_number', label: 'Webshop szám' },
-          { key: 'client_code', label: 'Ügyfél' },
+          { key: 'client_name', label: 'Ügyfél' },
           { key: 'customer_name', label: 'Vásárló' },
           { key: 'tote', label: 'Rekesz', render: (o) => mono(o.tote) },
           { key: 'status', label: 'Állapot', render: (o) => FL.status('order', o.status) },
@@ -143,7 +144,7 @@
         ])}</section>
         ${panel('Csomagok', ui.table({ caption: 'Csomagok', rows: s.packages, rowHref: (p) => `#/rendelesek/${p.order_id}`, columns: [
           { key: 'number', label: 'Rendelés', render: (p) => html`<a href="#/rendelesek/${p.order_id}">${p.number}</a>` },
-          { key: 'client_code', label: 'Ügyfél' },
+          { key: 'client_name', label: 'Ügyfél' },
           { key: 'customer_name', label: 'Vásárló' },
           { key: 'city', label: 'Város' },
           { key: 'tracking_number', label: 'Csomagszám', render: (p) => mono(p.tracking_number) },

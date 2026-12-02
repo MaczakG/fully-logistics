@@ -31,6 +31,8 @@
     { key: 'transfers', route: 'attar', label: 'Áttárolás', roles: LEADS },
     { key: 'stock', route: 'keszlet', label: 'Készlet', roles: STAFF },
     { key: 'history', route: 'rendelestortenet', label: 'Rendeléstörténet', roles: ['admin', 'shift_lead', 'client'] },
+    { key: 'billing', route: 'szamlazas', label: 'Számlázás', roles: LEADS },
+    { key: 'costs', route: 'koltsegek', label: 'Költségek', roles: ['client'] },
     { key: 'masterdata', route: 'torzsadatok', label: 'Törzsadatok', roles: LEADS },
     { key: 'settings', route: 'beallitasok', label: 'Beállítások', roles: LEADS },
   ];
@@ -54,10 +56,17 @@
       { key: 'history', path: 'rendelestortenet', label: 'Rendeléstörténet' },
       { key: 'stock', path: 'keszlet/szkennelesek', label: 'Szkennelésnapló', roles: LEADS },
     ] },
+    { title: 'Számlázás', items: [
+      { key: 'billing', path: 'szamlazas', label: 'Számlázás' },
+    ] },
+    { title: 'Költségek', items: [
+      { key: 'costs', path: 'koltsegek', label: 'Költségek' },
+    ] },
     { title: 'Törzsadatok', items: [
       { key: 'masterdata', path: 'torzsadatok/ugyfelek', label: 'Ügyfelek' },
       { key: 'masterdata', path: 'torzsadatok/cikkek', label: 'Cikkek' },
       { key: 'masterdata', path: 'torzsadatok/helyek', label: 'Helyek' },
+      { key: 'masterdata', path: 'torzsadatok/helytipusok', label: 'Helytípusok' },
       { key: 'masterdata', path: 'torzsadatok/csomagoloanyagok', label: 'Csomagolóanyagok' },
     ] },
     { title: 'Beállítások', items: [
@@ -66,6 +75,7 @@
       { key: 'settings', path: 'beallitasok/webshopok', label: 'Webshop kapcsolatok' },
       { key: 'settings', path: 'beallitasok/futarok', label: 'Futárszolgálatok' },
       { key: 'settings', path: 'beallitasok/emailek', label: 'Kimenő e-mailek' },
+      { key: 'billing', path: 'szamlazas/beallitasok', label: 'Számlázás (Billingo)', roles: ['admin'] },
     ] },
   ];
   const ENTRIES = MENU.flatMap((g) => g.items.map((i) => ({ ...i, group: g.title })));

@@ -11,6 +11,9 @@ import app from '../worker/index.js';
 import * as accounts from '../worker/lib/accounts.js';
 import * as crypto from '../worker/lib/crypto.js';
 import * as wms from '../worker/lib/wms.js';
+import * as notify from '../worker/lib/notify.js';
+import * as billing from '../worker/lib/billing.js';
+import * as fx from '../worker/lib/fx.js';
 import { scheduled } from '../worker/cron.js';
 import { listPlatforms, runWithMockedHttp, testConnection } from '../worker/integrations/webshops/index.js';
 
@@ -38,9 +41,9 @@ function splitSql(text) {
   return out;
 }
 
-const LIBS = { accounts, crypto, wms, cron: { scheduled }, webshops: { runWithMockedHttp, listPlatforms, testConnection } };
+const LIBS = { accounts, crypto, wms, notify, billing, fx, cron: { scheduled }, webshops: { runWithMockedHttp, listPlatforms, testConnection } };
 // Functions whose first parameter is env rather than ctx.
-const TAKES_ENV = /^(accounts|crypto|webshops)\.|^cron\.scheduled$/;
+const TAKES_ENV = /^(accounts|crypto|webshops)\.|^cron\.scheduled$|^notify\.runNotifications$|^billing\.storageSnapshot$|^fx\.(ratesJob|refreshRates)$/;
 // Functions whose first parameter is the D1 database.
 const TAKES_DB = /^wms\.(productByCode|searchProducts|locationByCode|rules)$/;
 
