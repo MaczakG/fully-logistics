@@ -33,7 +33,7 @@
     { key: 'history', route: 'rendelestortenet', label: 'Rendeléstörténet', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'billing', route: 'szamlazas', label: 'Számlázás', roles: LEADS },
     { key: 'costs', route: 'koltsegek', label: 'Költségek', roles: ['client'] },
-    { key: 'masterdata', route: 'torzsadatok', label: 'Törzsadatok', roles: LEADS },
+    { key: 'masterdata', route: 'torzsadatok', label: 'Törzsadatok', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'settings', route: 'beallitasok', label: 'Beállítások', roles: LEADS },
   ];
   // The main menus and their entries; an entry opens a page (path) of a module (key). An entry may
@@ -63,11 +63,12 @@
       { key: 'costs', path: 'koltsegek', label: 'Költségek' },
     ] },
     { title: 'Törzsadatok', items: [
-      { key: 'masterdata', path: 'torzsadatok/ugyfelek', label: 'Ügyfelek' },
+      { key: 'masterdata', path: 'torzsadatok/ugyfelek', label: 'Ügyfelek', roles: LEADS },
+      // the client keeps its own article master (cikktörzs) here
       { key: 'masterdata', path: 'torzsadatok/cikkek', label: 'Cikkek' },
-      { key: 'masterdata', path: 'torzsadatok/helyek', label: 'Helyek' },
-      { key: 'masterdata', path: 'torzsadatok/helytipusok', label: 'Helytípusok' },
-      { key: 'masterdata', path: 'torzsadatok/csomagoloanyagok', label: 'Csomagolóanyagok' },
+      { key: 'masterdata', path: 'torzsadatok/helyek', label: 'Helyek', roles: LEADS },
+      { key: 'masterdata', path: 'torzsadatok/helytipusok', label: 'Helytípusok', roles: LEADS },
+      { key: 'masterdata', path: 'torzsadatok/csomagoloanyagok', label: 'Csomagolóanyagok', roles: LEADS },
     ] },
     { title: 'Beállítások', items: [
       { key: 'settings', path: 'beallitasok/felhasznalok', label: 'Felhasználók' },

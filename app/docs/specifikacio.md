@@ -48,7 +48,7 @@ flowchart LR
 - Egy cikkhez több sor rögzíthető eltérő egységgel (pl. 3 doboz + 5 darab); ilyenkor a sorok összegét veti össze a szállítólevéllel.
 - Átvételkor **nincs súlymérés** (a sofőrt nem tartjuk fel); a hiányzó súlyt a betárolás elején mérjük.
 - ÁT5 – nincs találat: „Ismeretlen kód” képernyő, cikk keresése, kód hozzárendelése típussal. Csak műszakvezetői jogosultsággal. Utána a rögzítés folytatódik.
-- A cikk nincs a cikktörzsben: a tétel „Függőben” állapotba kerül fotóval; az ügyféltől bekért adatokkal (súllyal, raklap- és dobozmennyiséggel együtt) új cikk jön létre, utána rögzíthető.
+- A cikk nincs a cikktörzsben: a tétel „Függőben” állapotba kerül fotóval. Az ügyfél felveszi a cikket a cikktörzsébe (kötelező: cikkszám és megnevezés; lásd 9.), vagy a műszakvezető veszi fel az ügyféltől kapott adatokkal; utána a tétel a cikkhez rendelhető és rögzíthető.
 - LOT / lejárat / sorozatszám bekérése, ha az **ügyfélnél** be van kapcsolva.
 - ÁT7: tételenként „Eltérés” gomb: típus (hiány / többlet / sérült / rossz cikk / egyéb), mennyiség, fotó (sérültnél kötelező), leírás. A sérült mennyiséget a raktáros átárolja a rendszer által kiosztott karantén helyre (lásd Karantén).
 - ÁT8: összesítő, eltérés esetén jegyzőkönyv, aláírás.
@@ -240,10 +240,12 @@ flowchart LR
 
 ## 9. Törzsadatok és beállítások
 
+**Cikktörzs:** a cikktörzset az ügyfél adja meg: az ügyfélportál Cikkek oldalán egyenként, vagy egyszerre CSV fájlból (az ügyféltől kapott fájlt a műszakvezető is importálhatja). **Kötelező a cikkszám és a megnevezés**; minden más adat (vonalkód, tárolási mód, súly, teli raklap és doboz mennyisége, méret) megadható, de nem kötelező. Ha a fájlban szereplő cikkszám már megvan, a cikk megnevezése és a kitöltött adatai frissülnek. Ami hiányzik, azt a raktár pótolja: a súlyt a BT1 előtt mérjük, a teli raklap és doboz mennyiségét a raktáros írja be (BT2), az EAN nélküli cikk saját kispolcra kerül.
+
 | Hol | Mező / beállítás | Mire hat |
 |---|---|---|
-| Cikk | ügyfél, cikkszám, megnevezés, fotó, tárolási mód (raklap / doboz / darabos) | azonosítás, helyjavaslat |
-| Cikk | súly (g/db) – új cikknél az ügyféltől bekért adatok között | csomag súlya (CS5); ha hiányzik: mérés a BT1 előtt |
+| Cikk | ügyfél, **cikkszám, megnevezés (kötelező)**, fotó, tárolási mód (raklap / doboz / darabos) | azonosítás, helyjavaslat |
+| Cikk | súly (g/db), nem kötelező | csomag súlya (CS5); ha hiányzik: mérés a BT1 előtt |
 | Cikk | teli raklap mennyisége (db/raklap), doboz mennyisége (db/doboz) | átvételi ellenőrzés és bontott egység felismerése (ÁT6), címke darabszáma (BT2), helyjavaslat (BT3) |
 | Cikk | kispolc minimum (db), kispolc feltöltési mennyiség (db) | automatikus utántöltés (ÁTT1) |
 | Vonalkód | kód, típus (EAN-13, EAN-8, ITF-14 gyűjtőkarton), cikk; egy cikkhez több is | azonosítás ügyfél + kód alapján |
@@ -275,7 +277,8 @@ Készletmozgás: a foglalás csökkenti az elérhető mennyiséget; kiszedéskor
 | Kérdés | Döntés |
 |---|---|
 | Milyen formában érkezik az áru? | Teli raklap, fél raklap, doboz és darabos (kispolcra) |
-| Mi a teendő, ha a cikk nincs a cikktörzsben? | Az ügyféltől bekérjük az adatokat, felvesszük |
+| Mi a teendő, ha a cikk nincs a cikktörzsben? | Az ügyfél felveszi a cikktörzsébe (vagy mi, az adatai alapján) |
+| Ki adja a cikktörzset, mi kötelező benne? | Az ügyfél (portálon egyenként vagy CSV fájlból); kötelező a cikkszám és a megnevezés, a többi nem |
 | Milyen raktárkezelő rendszer? | Egyedi fejlesztés |
 | Kell LOT / lejárat / sorozatszám kezelés? | Csak a beállított ügyfeleknél |
 | Betárolási határidő? | Beérkezéstől 24 órán belül |

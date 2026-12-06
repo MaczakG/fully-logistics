@@ -142,6 +142,7 @@ export function register(r) {
     unitTypes: C.UNIT_TYPES,
     storageModes: C.STORAGE_MODES,
     barcodeTypes: C.BARCODE_TYPES,
+    productImportColumns: C.PRODUCT_IMPORT_COLUMNS.map((c) => c[1]),
     issueTypes: C.ISSUE_TYPES,
     packagingKinds: C.PACKAGING_KINDS,
     carriers: C.CARRIERS,

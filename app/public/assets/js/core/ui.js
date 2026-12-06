@@ -664,12 +664,13 @@
   });
 
   /* ------------------------------------------------------------ CSV import
-     csvImport({ title, endpoint, help, templateName, templateColumns: [label...], extra: {...}, unit: 'tétel' })
+     csvImport({ title, endpoint, help, templateName, templateColumns: [label...], extra: {...}, fields: [ui.field config], unit: 'tétel' })
+     fields: form fields above the file (e.g. the client), sent along with the file.
      Flow: choose file -> POST endpoint with preview=1 -> server answers
-       { rows: n, valid: n, errors: [{ line, message }], sample: [...] }
+       { rows: n, valid: n, errors: [{ line, message }], created?: n, updated?: n }
      -> user confirms -> POST again with preview=0 -> { imported: n, ... }.
      Resolves with the final server response, or undefined if cancelled. */
-  ui.csvImport = ({ title, endpoint, help, templateName = 'sablon.csv', templateColumns = [], extra = {}, unit = 'tétel' }) => new Promise((resolve) => {
+  ui.csvImport = ({ title, endpoint, help, templateName = 'sablon.csv', templateColumns = [], extra = {}, fields = [], unit = 'tétel' }) => new Promise((resolve) => {
     let file = null;
     const dlg = ui.dialog({
       title,
@@ -678,6 +679,7 @@
       body: html`
         ${help ? html`<p>${help}</p>` : ''}
         ${templateColumns.length ? html`<p class="small muted">Oszlopok: ${templateColumns.join('; ')}. Elválasztó: pontosvessző vagy vessző. <button class="link-btn" type="button" data-template>Sablon letöltése</button></p>` : ''}
+        ${fields.map((f) => ui.field(f))}
         <div class="field"><label for="csv-file">CSV fájl</label><input class="input" id="csv-file" name="file" type="file" accept=".csv,text/csv" required></div>
         <div data-preview></div>`,
       onOpen: ({ form }) => {
@@ -693,11 +695,14 @@
       onSubmit: async (form) => {
         if (!file) throw new FL.ApiError(400, 'bad_request', 'Válassz ki egy CSV fájlt.', { file: 'Válassz ki egy fájlt.' });
         const preview = form.dataset.stage !== 'commit';
-        const res = await FL.api.upload(endpoint, file, { ...extra, preview: preview ? '1' : '0' });
+        const more = Object.fromEntries(fields.map((f) => [f.name, form.elements[f.name] ? form.elements[f.name].value : '']));
+        const res = await FL.api.upload(endpoint, file, { ...extra, ...more, preview: preview ? '1' : '0' });
         if (!preview) { ui.toast(`Importálva: ${FL.fmt.int(res.imported)} ${unit}.`, 'ok'); resolve(res); return true; }
         const box = form.querySelector('[data-preview]');
         box.innerHTML = String(html`
-          ${ui.facts([{ label: 'Sorok', value: FL.fmt.int(res.rows) }, { label: 'Importálható', value: FL.fmt.int(res.valid) }, { label: 'Hibás', value: FL.fmt.int(res.errors.length) }])}
+          ${ui.facts([{ label: 'Sorok', value: FL.fmt.int(res.rows) }, { label: 'Importálható', value: FL.fmt.int(res.valid) },
+            ...(res.created !== undefined ? [{ label: 'Ebből új', value: FL.fmt.int(res.created) }, { label: 'Ebből frissül', value: FL.fmt.int(res.updated) }] : []),
+            { label: 'Hibás', value: FL.fmt.int(res.errors.length) }])}
           ${res.errors.length ? ui.table({ columns: [{ key: 'line', label: 'Sor', align: 'r', cls: 'num' }, { key: 'message', label: 'Hiba' }], rows: res.errors.slice(0, 100) }) : ''}
           ${res.warnings && res.warnings.length ? ui.table({ caption: 'Figyelmeztetések (ezek a sorok is importálódnak)', columns: [{ key: 'line', label: 'Sor', align: 'r', cls: 'num' }, { key: 'message', label: 'Figyelmeztetés' }], rows: res.warnings.slice(0, 100) }) : ''}
           ${res.valid ? ui.notice(res.errors.length ? 'A hibás sorok kimaradnak. Az importálás a többit rögzíti.' : 'Minden sor rendben. Indíthatod az importálást.', res.errors.length ? 'warn' : 'ok') : ui.notice('Nincs importálható sor.', 'danger')}`);

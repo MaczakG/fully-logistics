@@ -9,6 +9,8 @@
   const { html, ui, api, fmt } = FL;
   const BASE = '#/torzsadatok';
   const yes = (b) => (b ? 'igen' : '');
+  // The client portal sees only its own articles (Cikkek); the server limits it to them too.
+  const portal = () => FL.role() === 'client';
   const exportBtn = html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>`;
 
   function search(root, base, keys) {
@@ -318,7 +320,7 @@
       size: 'wide',
       submitLabel: 'Mentés',
       body: html`<div class="form-grid">
-        ${p ? html`<div class="field"><span class="field__label">Ügyfél</span><p>${p.client_name}</p></div>`
+        ${portal() ? '' : p ? html`<div class="field"><span class="field__label">Ügyfél</span><p>${p.client_name}</p></div>`
           : ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz ügyfelet', options: clientOptions })}
         ${ui.field({ name: 'sku', label: 'Cikkszám', required: true, value: p ? p.sku : '' })}
         ${ui.field({ name: 'name', label: 'Megnevezés', required: true, value: p ? p.name : '', span: 2 })}
@@ -338,7 +340,8 @@
         for (const k of ['weight_g', 'pallet_qty', 'box_qty', 'length_cm', 'width_cm', 'height_cm']) if (v[k] === undefined) v[k] = null;
         if (p) { await api.patch(`/api/products/${p.id}`, v); FL.reload(); }
         else {
-          v.client_id = Number(v.client_id);
+          if (portal()) delete v.client_id; // the server takes the portal user's client
+          else v.client_id = Number(v.client_id);
           if (!v.barcode) delete v.barcode;
           const made = await api.post('/api/products', v);
           FL.go(`${BASE}/cikkek/${made.id}`);
@@ -362,7 +365,7 @@
         ${ui.field({ name: 'expiry_alert_days', label: 'Lejárati jelzés: ennyi nappal a lejárat előtt', type: 'number', int: true, min: 1, max: 3650, optional: true, value: p.expiry_alert_days ?? '',
           hint: 'A tételek, amelyek lejárata ennél közelebb van, a Lejáró készlet listába kerülnek. Üresen ez a cikk nem kerül bele.' })}
         <p class="small muted">Az ügyfél akkor kapja meg, ha az ügyfél Értesítések fülén be van kapcsolva a Fogyó készlet, illetve a Lejáró készlet értesítés.
-          ${p.client_id ? html`<a href="${BASE}/ugyfelek/${p.client_id}/ertesitesek">Az ügyfél értesítései</a>` : ''}</p>`,
+          ${p.client_id && !portal() ? html`<a href="${BASE}/ugyfelek/${p.client_id}/ertesitesek">Az ügyfél értesítései</a>` : ''}</p>`,
       onSubmit: async (form) => {
         const v = ui.formValues(form);
         await api.patch(`/api/products/${p.id}`, { alert_qty: v.alert_qty ?? null, expiry_alert_days: v.expiry_alert_days ?? null });
@@ -381,7 +384,7 @@
       { key: 'code', label: 'Kód', render: (b) => html`<span class="mono">${b.code}</span>` },
       { key: 'type', label: 'Típus' },
       { key: 'created_at', label: 'Felvéve', render: (b) => fmt.dateTime(b.created_at) },
-      { key: 'del', label: '', cls: 'w-actions', render: (b) => html`<button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="del-code" data-id="${b.id}" aria-label="${b.code} törlése">${FL.icon('trash')}</button>` },
+      ...(portal() ? [] : [{ key: 'del', label: '', cls: 'w-actions', render: (b) => html`<button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="del-code" data-id="${b.id}" aria-label="${b.code} törlése">${FL.icon('trash')}</button>` }]),
     ];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: `${p.sku} ${p.name}`, crumb: { href: `${BASE}/cikkek`, label: 'Cikkek' }, actions: html`
@@ -394,7 +397,7 @@
         <div class="profile__body">
           <div class="profile__name"><h2>${p.name}</h2><span class="mono muted">${p.sku}</span><span class="chip" data-tone="${p.active ? 'ok' : 'neutral'}">${p.active ? 'Aktív' : 'Inaktív'}</span></div>
           ${ui.facts([
-            { label: 'Ügyfél', value: html`<a href="${BASE}/ugyfelek/${p.client_id}">${p.client_name}</a>` },
+            ...(portal() ? [] : [{ label: 'Ügyfél', value: html`<a href="${BASE}/ugyfelek/${p.client_id}">${p.client_name}</a>` }]),
             { label: 'Tárolási mód', value: meta.storageModes[p.storage_mode] },
             { label: 'Súly', value: p.weight_g == null ? html`<span class="chip" data-tone="warn">nincs, betárolás előtt le kell mérni</span>` : gram(p.weight_g) },
             { label: 'Vonalkód', value: p.barcodes.length ? html`<span class="mono">${p.barcodes.map((b) => b.code).join(', ')}</span>` : 'nincs, saját kispolcra kerül' },
@@ -447,10 +450,10 @@
     const q = ctx.query.get('q') || '';
     const clientId = ctx.query.get('client_id') || '';
     const noWeight = ctx.query.get('no_weight') || '';
-    const [{ items }, clientOptions] = await Promise.all([api.get('/api/products', { q, client_id: clientId, no_weight: noWeight }), ui.clientOptions()]);
+    const [{ items }, clientOptions] = await Promise.all([api.get('/api/products', { q, client_id: clientId, no_weight: noWeight }), portal() ? [] : ui.clientOptions()]);
     const modes = FL.state.meta.storageModes;
     const columns = [
-      { key: 'client_name', label: 'Ügyfél' },
+      ...(portal() ? [] : [{ key: 'client_name', label: 'Ügyfél' }]),
       { key: 'photo', label: '', cls: 'w-thumb', render: (p) => thumb(p) },
       { key: 'sku', label: 'Cikkszám', render: (p) => html`<a class="mono" href="${BASE}/cikkek/${p.id}">${p.sku}</a>` },
       { key: 'name', label: 'Megnevezés' },
@@ -463,10 +466,12 @@
       { key: 'active', label: 'Állapot', render: (p) => (p.active ? 'Aktív' : 'Inaktív') },
     ];
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Cikkek', actions: html`${exportBtn}<button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új cikk</button>` })}
+      ${ui.pageHead({ title: 'Cikkek', actions: html`${exportBtn}<button class="btn" type="button" data-action="import">${FL.icon('upload-simple')}Importálás</button>
+        <button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új cikk</button>` })}
+      ${portal() ? ui.notice('A cikktörzsedet itt adod meg: egyenként (Új cikk) vagy fájlból (Importálás). Csak a cikkszám és a megnevezés kötelező; a vonalkód, a súly, a teli raklap és doboz mennyisége és a méret segíti az átvételt és a betárolást.', 'info') : ''}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="pr-q">Keresés</label><input class="input" id="pr-q" name="q" type="search" value="${q}" placeholder="Cikkszám, név vagy vonalkód" autocomplete="off"></div>
-        ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: clientId, placeholder: 'Mind', options: clientOptions })}
+        ${portal() ? '' : ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: clientId, placeholder: 'Mind', options: clientOptions })}
         ${ui.field({ name: 'no_weight', label: 'Súly', type: 'select', value: noWeight, placeholder: 'Mind', options: [['1', 'Súly hiányzik']] })}
         ${ui.searchButtons(q || clientId || noWeight ? { href: `${BASE}/cikkek` } : {})}
       </form>
@@ -475,8 +480,24 @@
     ui.enableRowLinks(root);
     ui.bind(root, {
       new: () => productDialog(null, clientOptions),
+      import: () => importProducts(clientOptions, clientId),
       export: () => ui.exportCsv('cikkek', columns, items),
     });
+  }
+
+  // The article master (cikktörzs) from a CSV file: the client's own, or the file a client sent (the
+  // shift lead picks the client). A known article number updates that article.
+  async function importProducts(clientOptions, clientId) {
+    const res = await ui.csvImport({
+      title: 'Cikkek importálása',
+      endpoint: '/api/products/import',
+      help: 'Kötelező oszlop: Cikkszám és Megnevezés; a többi üresen hagyható vagy el is hagyható. Ha egy cikkszám már szerepel, a cikk megnevezése és a kitöltött oszlopai frissülnek. Excelből: Mentés másként, CSV (pontosvesszővel tagolt).',
+      templateName: 'cikktorzs-sablon.csv',
+      templateColumns: FL.state.meta.productImportColumns,
+      fields: portal() ? [] : [{ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, value: clientId, placeholder: 'Válassz ügyfelet', options: clientOptions }],
+      unit: 'cikk',
+    });
+    if (res) FL.reload();
   }
 
   /* ------------------------------------------------------------ Helytípusok */
@@ -697,6 +718,7 @@
   FL.view('masterdata', {
     async render(root, ctx) {
       const [section, id] = ctx.params;
+      if (portal() && section !== 'cikkek') { location.replace(`${BASE}/cikkek`); return undefined; }
       if (section === 'cikkek' && id) return productPage(root, Number(id));
       if (section === 'ugyfelek' && id) return clientPage(root, Number(id), ['dijtabla', 'ertesitesek'].includes(ctx.params[2]) ? ctx.params[2] : 'adatok');
       root.classList.add('list-page');
