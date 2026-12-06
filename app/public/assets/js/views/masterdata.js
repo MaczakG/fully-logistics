@@ -305,6 +305,8 @@
   }
 
   /* ------------------------------------------------------------ Cikkek */
+  // A size in centimetres: "30 × 20 × 10 cm", or '' while any side is missing.
+  const cm = (xs) => (xs.every((x) => x > 0) ? `${xs.map((x) => fmt.num(x, Number.isInteger(x) ? 0 : 1)).join(' × ')} cm` : '');
   const gram = (g) => (g == null ? '' : `${fmt.int(g)} g`);
   const photoUrl = (id) => `/api/documents/${id}?inline=1`;
   const thumb = (p) => (p.photo_id ? html`<span class="thumbs"><img src="${photoUrl(p.photo_id)}" alt="" loading="lazy"></span>` : '');
@@ -324,13 +326,16 @@
         ${ui.field({ name: 'weight_g', label: 'Súly (g/db)', type: 'number', int: true, min: 1, optional: true, value: p ? p.weight_g : '', hint: 'Ha üres, betárolás előtt le kell mérni.' })}
         ${ui.field({ name: 'pallet_qty', label: 'Teli raklap (db/raklap)', type: 'number', int: true, min: 1, optional: true, value: p ? p.pallet_qty : '', hint: 'Átvételi ellenőrzés és a raklapcímke darabszáma.' })}
         ${ui.field({ name: 'box_qty', label: 'Teli doboz (db/doboz)', type: 'number', int: true, min: 1, optional: true, value: p ? p.box_qty : '', hint: 'Átvételi ellenőrzés és a dobozcímke darabszáma.' })}
+        ${ui.field({ name: 'length_cm', label: 'Egy darab hossza (cm)', type: 'number', min: 0.1, step: 0.1, optional: true, value: p ? p.length_cm : '', hint: 'A darab mérete alapján nézi betároláskor, hogy befér-e a helyre.' })}
+        ${ui.field({ name: 'width_cm', label: 'Egy darab szélessége (cm)', type: 'number', min: 0.1, step: 0.1, optional: true, value: p ? p.width_cm : '' })}
+        ${ui.field({ name: 'height_cm', label: 'Egy darab magassága (cm)', type: 'number', min: 0.1, step: 0.1, optional: true, value: p ? p.height_cm : '' })}
         ${p ? '' : ui.field({ name: 'barcode', label: 'Vonalkód (EAN)', optional: true, hint: 'Üresen: EAN nélküli cikk, saját kispolcra kerül.' })}
         ${p ? '' : ui.field({ name: 'barcode_type', label: 'Kódtípus', type: 'select', value: 'EAN-13', options: meta.barcodeTypes.map((t) => [t, t]) })}
         ${ui.field({ name: 'active', label: 'Aktív', type: 'checkbox', value: p ? p.active : true, span: 'all' })}
       </div>`,
       onSubmit: async (form) => {
         const v = ui.formValues(form);
-        for (const k of ['weight_g', 'pallet_qty', 'box_qty']) if (v[k] === undefined) v[k] = null;
+        for (const k of ['weight_g', 'pallet_qty', 'box_qty', 'length_cm', 'width_cm', 'height_cm']) if (v[k] === undefined) v[k] = null;
         if (p) { await api.patch(`/api/products/${p.id}`, v); FL.reload(); }
         else {
           v.client_id = Number(v.client_id);
@@ -395,6 +400,7 @@
             { label: 'Vonalkód', value: p.barcodes.length ? html`<span class="mono">${p.barcodes.map((b) => b.code).join(', ')}</span>` : 'nincs, saját kispolcra kerül' },
             { label: 'Teli raklap', value: p.pallet_qty ? `${fmt.int(p.pallet_qty)} db` : '' },
             { label: 'Teli doboz', value: p.box_qty ? `${fmt.int(p.box_qty)} db` : '' },
+            { label: 'Darab mérete', value: cm([p.length_cm, p.width_cm, p.height_cm]) || html`<span class="muted">nincs megadva</span>` },
             { label: 'Kispolc', value: p.pickfaces.length ? html`<span class="mono">${p.pickfaces.map((l) => l.code).join(', ')}</span>` : '' },
             { label: 'Fogyó készlet jelzés', value: html`${p.alert_qty == null ? html`<span class="muted">nincs beállítva</span>` : `${fmt.int(p.alert_qty)} db szabad készlet alatt`}${gear('Fogyó készlet jelzés beállítása')}` },
             { label: 'Lejárati jelzés', value: html`${p.expiry_alert_days == null ? html`<span class="muted">nincs beállítva</span>` : `${fmt.int(p.expiry_alert_days)} nappal a lejárat előtt`}${gear('Lejárati jelzés beállítása')}` },
@@ -483,7 +489,8 @@
       { key: 'code', label: 'Kód', render: (t) => html`<button class="link-btn mono" type="button" data-action="edit" data-id="${t.id}">${t.code}</button>` },
       { key: 'name', label: 'Megnevezés' },
       { key: 'kind', label: 'Helyfajta', render: (t) => kinds[t.kind] },
-      { key: 'size', label: 'Méret' },
+      { key: 'size', label: 'Belső méret', render: (t) => cm([t.width_cm, t.depth_cm, t.height_cm]) || (t.size ? html`<span class="muted" title="Szövegesen megadva: a befér-e ellenőrzéshez add meg számmal">${t.size}</span>` : '') },
+      { key: 'volume', label: 'Térfogat', align: 'r', cls: 'num', render: (t) => ([t.width_cm, t.depth_cm, t.height_cm].every((x) => x > 0) ? `${fmt.num((t.width_cm * t.depth_cm * t.height_cm) / 1000, 0)} l` : '') },
       { key: 'locations', label: 'Helyek', align: 'r', cls: 'num', render: (t) => html`<a href="${BASE}/helyek${FL.qs({ type_id: t.id })}">${fmt.int(t.locations)}</a>` },
       { key: 'occupied', label: 'Foglalt', align: 'r', cls: 'num', render: (t) => fmt.int(t.occupied) },
       { key: 'notes', label: 'Megjegyzés' },
@@ -498,13 +505,16 @@
           ${ui.field({ name: 'code', label: 'Kód', type: 'code', required: true, value: t ? t.code : '', hint: 'Rövid jel, pl. POLC-M.' })}
           ${ui.field({ name: 'name', label: 'Megnevezés', required: true, value: t ? t.name : '', hint: 'Így jelenik meg a díjtáblában és a számlán.' })}
           ${ui.field({ name: 'kind', label: 'Helyfajta', type: 'select', required: true, value: t ? t.kind : 'shelf', options: ['pallet', 'shelf', 'pickface', 'quarantine'].map((k) => [k, kinds[k]]) })}
-          ${ui.field({ name: 'size', label: 'Méret', optional: true, value: t ? t.size : '', hint: 'Pl. 120x80x180 cm, 60x40x40 cm.' })}
+          ${ui.field({ name: 'width_cm', label: 'Belső szélesség (cm)', type: 'number', min: 1, step: 0.1, optional: true, value: t ? t.width_cm : '', hint: 'A belső méret alapján nézi betároláskor, hogy befér-e az áru.' })}
+          ${ui.field({ name: 'depth_cm', label: 'Belső mélység (cm)', type: 'number', min: 1, step: 0.1, optional: true, value: t ? t.depth_cm : '' })}
+          ${ui.field({ name: 'height_cm', label: 'Belső magasság (cm)', type: 'number', min: 1, step: 0.1, optional: true, value: t ? t.height_cm : '' })}
           ${ui.field({ name: 'notes', label: 'Megjegyzés', type: 'textarea', rows: 2, optional: true, value: t ? t.notes : '', span: 'all' })}
           ${ui.field({ name: 'active', label: 'Aktív', type: 'checkbox', value: t ? t.active : true, span: 'all' })}
         </div>
         ${t && !t.locations ? html`<p><button class="btn btn--danger btn--sm" type="button" data-del-type>${FL.icon('trash')}Típus törlése</button></p>` : ''}`,
         onSubmit: async (form) => {
           const v = ui.formValues(form);
+          for (const k of ['width_cm', 'depth_cm', 'height_cm']) if (v[k] === undefined) v[k] = null;
           if (t) await api.patch(`/api/location-types/${t.id}`, v); else await api.post('/api/location-types', v);
           ui.toast('Helytípus mentve.', 'ok');
           FL.reload();
@@ -518,7 +528,7 @@
     };
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Helytípusok', actions: html`${exportBtn}<button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új helytípus</button>` })}
-      <p class="small muted list-note">A helyekhez rendelt típus szerint számolódik a tárolási díj; az árat az ügyfél díjtáblájában adod meg típusonként. A típus nélküli hely a helyfajta díját kapja.</p>
+      <p class="small muted list-note">A helyekhez rendelt típus szerint számolódik a tárolási díj; az árat az ügyfél díjtáblájában adod meg típusonként. A típus nélküli hely a helyfajta díját kapja. A belső méretből nézi betároláskor, hogy befér-e az áru (a cikk darabmérete alapján).</p>
       ${ui.table({ caption: 'Helytípusok', rows: items, columns, empty: 'Még nincs helytípus. Vegyél fel egyet, például Polc M vagy EUR raklaphely.' })}`);
     ui.bind(root, {
       new: () => dialog(null),

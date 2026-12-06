@@ -84,6 +84,10 @@ const PRODUCT = {
   weight_g: { type: 'int', min: 1, max: 2000000, nullable: true },
   pallet_qty: { type: 'int', min: 1, max: 1000000, nullable: true },
   box_qty: { type: 'int', min: 1, max: 1000000, nullable: true },
+  // the size of one piece (cm): whether it fits on a place at putaway
+  length_cm: { type: 'num', min: 0.1, max: 10000, nullable: true },
+  width_cm: { type: 'num', min: 0.1, max: 10000, nullable: true },
+  height_cm: { type: 'num', min: 0.1, max: 10000, nullable: true },
   alert_qty: { type: 'int', min: 1, max: 1000000, nullable: true },
   expiry_alert_days: { type: 'int', min: 1, max: 3650, nullable: true },
   active: { type: 'bool', default: true },
@@ -142,8 +146,17 @@ const LOCATION_TYPE = {
   name: { type: 'str', required: true, max: 120 },
   kind: { type: 'enum', values: TYPE_KINDS, required: true },
   size: { type: 'str', max: 60, default: '' },
+  // the inside (cm): whether goods fit on a place of this type at putaway
+  width_cm: { type: 'num', min: 1, max: 100000, nullable: true },
+  depth_cm: { type: 'num', min: 1, max: 100000, nullable: true },
+  height_cm: { type: 'num', min: 1, max: 100000, nullable: true },
   notes: { type: 'text', max: 500, default: '' },
   active: { type: 'bool', default: true },
+};
+// The size as text (the price table's note, lists) follows the numbers when all three are given.
+const typeSize = (d, t = {}) => {
+  const xs = ['width_cm', 'depth_cm', 'height_cm'].map((k) => (d[k] !== undefined ? d[k] : t[k]));
+  return xs.every((x) => x > 0) ? `${xs.map((x) => String(x).replace('.', ',')).join('x')} cm` : null;
 };
 // A location's type must be of the location's kind.
 async function checkType(db, kind, typeId) {
@@ -245,8 +258,9 @@ export function register(r) {
     const d = validate(body, PRODUCT);
     if (!(await first(db, 'SELECT id FROM clients WHERE id = ?', d.client_id))) throw badRequest('Ismeretlen ügyfél.', { client_id: 'Válassz ügyfelet.' });
     if (await first(db, 'SELECT id FROM products WHERE client_id = ? AND sku = ?', d.client_id, d.sku)) throw conflict('Ennél az ügyfélnél már van ilyen cikkszám.', { sku: 'Foglalt cikkszám.' });
-    const res = await run(db, `INSERT INTO products (client_id, sku, name, storage_mode, weight_g, pallet_qty, box_qty, alert_qty, expiry_alert_days, active)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.client_id, d.sku, d.name, d.storage_mode, d.weight_g, d.pallet_qty, d.box_qty ?? null, d.alert_qty ?? null, d.expiry_alert_days ?? null, d.active ? 1 : 0);
+    const res = await run(db, `INSERT INTO products (client_id, sku, name, storage_mode, weight_g, pallet_qty, box_qty, length_cm, width_cm, height_cm, alert_qty, expiry_alert_days, active)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.client_id, d.sku, d.name, d.storage_mode, d.weight_g, d.pallet_qty, d.box_qty ?? null,
+    d.length_cm ?? null, d.width_cm ?? null, d.height_cm ?? null, d.alert_qty ?? null, d.expiry_alert_days ?? null, d.active ? 1 : 0);
     const product = { id: res.meta.last_row_id, client_id: d.client_id, sku: d.sku };
     if (body.barcode) await addBarcode(ctx, product, body.barcode, body.barcode_type || 'EAN-13');
     await audit(ctx, { module: 'products', action: 'create', entity: 'product', entityId: product.id, summary: `Új cikk: ${d.sku} ${d.name}` });
@@ -311,7 +325,8 @@ export function register(r) {
     const d = validate(await ctx.body(), LOCATION_TYPE);
     d.code = d.code.toUpperCase();
     if (await first(db, 'SELECT id FROM location_types WHERE code = ?', d.code)) throw conflict('Ez a típuskód már foglalt.', { code: 'Foglalt kód.' });
-    const res = await run(db, 'INSERT INTO location_types (code, name, kind, size, notes, active) VALUES (?, ?, ?, ?, ?, ?)', d.code, d.name, d.kind, d.size, d.notes, d.active ? 1 : 0);
+    const res = await run(db, 'INSERT INTO location_types (code, name, kind, size, width_cm, depth_cm, height_cm, notes, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      d.code, d.name, d.kind, typeSize(d) || d.size, d.width_cm ?? null, d.depth_cm ?? null, d.height_cm ?? null, d.notes, d.active ? 1 : 0);
     await audit(ctx, { module: 'locations', action: 'type_create', entity: 'location_type', entityId: res.meta.last_row_id, summary: `Új helytípus: ${d.name}` });
     return bools(await first(db, 'SELECT * FROM location_types WHERE id = ?', res.meta.last_row_id), ['active']);
   }, { roles: LEADS });
@@ -324,6 +339,8 @@ export function register(r) {
     if (d.code) d.code = d.code.toUpperCase();
     if (d.code && await first(db, 'SELECT id FROM location_types WHERE code = ? AND id <> ?', d.code, id)) throw conflict('Ez a típuskód már foglalt.', { code: 'Foglalt kód.' });
     if (d.kind && d.kind !== t.kind && await first(db, 'SELECT id FROM locations WHERE type_id = ? LIMIT 1', id)) throw conflict('A helyfajta nem változtatható, amíg helyek tartoznak a típushoz.', { kind: 'Helyek tartoznak hozzá.' });
+    const size = typeSize(d, t);
+    if (size) d.size = size;
     await update(db, 'location_types', id, d);
     await audit(ctx, { module: 'locations', action: 'type_edit', entity: 'location_type', entityId: id, summary: `Helytípus módosítva: ${t.name}`, details: d });
     return bools(await first(db, 'SELECT * FROM location_types WHERE id = ?', id), ['active']);
