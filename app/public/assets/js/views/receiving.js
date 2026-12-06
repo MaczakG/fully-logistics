@@ -5,7 +5,9 @@
    unit pointed out, or a discrepancy), unknown codes (ÁT5, shift lead), pending items with a photo, discrepancies
    (ÁT7, damaged goods to the assigned quarantine location), closing with signatures (ÁT8).
    Asztali nézet és ügyfélportál (#/atvetelek): the list and a receipt with its lines,
-   discrepancies, photos and protocol; the shift lead gives a pending line its new article. */
+   discrepancies, photos and protocol; the shift lead gives a pending line its new article. Staff
+   can also start a receipt from the desktop (FL.actions.newReceipt, the taskbar) and work an open
+   one there: lines typed or scanned into a form, ÁT6, ÁT7, quarantine, ÁT8 with signatures. */
 (() => {
   'use strict';
   const FL = window.FL;
@@ -467,7 +469,8 @@
       ...(portal ? [] : [{ key: 'created_by_name', label: 'Átvevő' }]),
     ];
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Átvételek', actions: html`<a class="btn" href="#/rendelestortenet?type=AT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+      ${ui.pageHead({ title: 'Átvételek', actions: html`<a class="btn" href="#/rendelestortenet?type=AT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>
+        ${portal ? '' : html`<button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új átvétel</button>`}` })}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="rc-q">Keresés</label><input class="input" id="rc-q" name="q" type="search" value="${q}" placeholder="Szám, szállítólevél, rendszám, fuvarozó" autocomplete="off"></div>
         ${portal ? '' : ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
@@ -480,53 +483,306 @@
       const f = e.target;
       FL.go(`${BASE}${FL.qs({ q: f.q.value.trim(), client_id: f.client_id ? f.client_id.value : '' })}`);
     });
-    ui.bind(root, { export: () => ui.exportCsv('atvetelek', columns, items) });
+    ui.bind(root, { export: () => ui.exportCsv('atvetelek', columns, items), new: () => FL.actions.newReceipt() });
     return null;
   }
 
+  // The article typed or scanned into a desktop line form when nothing was picked from the list (a
+  // scanner sends Enter before the list shows): an exact code first, else a search with one hit.
+  FL.productFromText = async (clientId, text) => {
+    const t = String(text || '').trim();
+    if (!t) return null;
+    const exact = (await api.get('/api/products/find', { client_id: clientId, code: t })).items;
+    if (exact.length) return exact[0];
+    const { items } = await api.get('/api/products/find', { client_id: clientId, q: t });
+    return items.length === 1 ? items[0] : null;
+  };
+
+  // Új átvétel from the desktop (the taskbar, the list): the same start as ÁT2, then the receipt page.
+  FL.actions = FL.actions || {};
+  FL.actions.newReceipt = async () => {
+    const clients = await ui.clientOptions();
+    const dlg = ui.dialog({
+      title: 'Új átvétel',
+      submitLabel: 'Átvétel indítása',
+      body: html`${ui.notice('Egy átvétel = egy ügyfél. Szállítólevél vagy CMR nélkül az áru nem vehető át (ÁT3).', 'info')}
+        ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients })}
+        ${ui.field({ name: 'delivery_note', label: 'Szállítólevél / CMR szám', required: true })}
+        ${ui.field({ name: 'carrier_name', label: 'Fuvarozó', optional: true })}
+        ${ui.field({ name: 'plate', label: 'Rendszám', optional: true })}`,
+      onSubmit: async (form) => {
+        const v = ui.formValues(form);
+        const rc = await api.post('/api/receipts', { ...v, client_id: Number(v.client_id) || null });
+        ui.toast(`${rc.number} elindult: rögzítsd a tételeket.`, 'ok');
+        return rc;
+      },
+    });
+    // the page opens once the dialog is gone, so its article field can take the focus
+    const rc = await dlg.done;
+    if (rc && rc.id) FL.go(`${BASE}/${rc.id}`);
+  };
+
   async function detail(root, id) {
-    const rc = await api.get(`/api/receipts/${id}`);
+    let rc = await api.get(`/api/receipts/${id}`);
     const lead = FL.isLead();
     const issueTypes = FL.state.meta.issueTypes;
-    const lineCols = [
+    // staff can work an open receipt from the desktop too: lines (ÁT4), the check (ÁT6),
+    // discrepancies (ÁT7), quarantine, closing (ÁT8)
+    const editable = () => rc.status !== 'closed' && STAFF.includes(FL.role());
+    let product = null; // the article chosen in the line form
+    const sizeMissing = (unit) => product && ((unit === 'pallet' && !product.pallet_qty) || (unit === 'box' && !product.box_qty));
+    const lineCols = () => [
       { key: 'name', label: 'Cikk', render: (l) => lineName(l) },
       { key: 'qty', label: 'Mennyiség', align: 'num', render: (l) => lineQty(l) },
       { key: 'note_qty', label: 'Szállítólevél', align: 'num', render: (l) => (l.note_qty == null ? '' : `${fmt.int(l.note_qty)} db`) },
-      { key: 'check', label: 'Ellenőrzés (ÁT6)', render: (l) => checkChip(checkOf(rc, l)) },
+      { key: 'check', label: 'Ellenőrzés (ÁT6)', render: (l) => {
+        const c = checkOf(rc, l);
+        return c && editable() && c.state !== 'ok' ? html`<button class="link-btn" type="button" data-action="check" data-product="${l.product_id}">${checkChip(c)}</button>` : checkChip(c);
+      } },
       ...(rc.track_lot ? [{ key: 'lot', label: 'LOT' }] : []),
       ...(rc.track_expiry ? [{ key: 'expiry', label: 'Lejárat', render: (l) => fmt.date(l.expiry) }] : []),
       ...(rc.track_serial ? [{ key: 'serial', label: 'Sorozatszám' }] : []),
       { key: 'status', label: 'Állapot', render: (l) => FL.status('receipt_line', l.status) },
       { key: 'photos', label: 'Fotó', render: (l) => thumbs(l.photos) },
       { key: 'created_by_name', label: 'Rögzítette' },
-      ...(lead ? [{ key: 'act', label: '', cls: 'w-actions', render: (l) => (l.status === 'pending'
-        ? html`<button class="btn btn--sm" type="button" data-action="resolve" data-id="${l.id}">${FL.icon('link-simple')}Cikk hozzárendelése</button>` : '') }] : []),
+      ...(lead || editable() ? [{ key: 'act', label: '', cls: 'w-actions', render: (l) => html`
+        ${lead && l.status === 'pending' ? html`<button class="btn btn--sm" type="button" data-action="resolve" data-id="${l.id}">${FL.icon('link-simple')}Cikk hozzárendelése</button>` : ''}
+        ${editable() ? html`<button class="btn btn--sm" type="button" data-action="issue" data-id="${l.id}">Eltérés</button>
+          <button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="del" data-id="${l.id}" aria-label="Tétel törlése">${FL.icon('trash')}</button>` : ''}` }] : []),
     ];
-    const issueCols = [
+    const issueCols = () => [
       { key: 'name', label: 'Cikk', render: (i) => (i.sku ? `${i.sku} ${i.name}` : 'Függőben') },
       { key: 'type', label: 'Típus', render: (i) => issueTypes[i.type] || i.type },
       { key: 'qty', label: 'Mennyiség', align: 'num', render: (i) => `${fmt.int(i.qty)} db` },
       { key: 'description', label: 'Leírás' },
-      { key: 'quarantine_location', label: 'Karantén', render: (i) => (i.quarantine_location ? html`${i.quarantine_location} ${FL.status('stock', i.quarantine_status)}` : '') },
+      { key: 'quarantine_location', label: 'Karantén', render: (i) => (i.quarantine_location ? html`${i.quarantine_location} ${FL.status('stock', i.quarantine_status)}
+        ${editable() && i.quarantine_status === 'to_quarantine' ? html` <button class="btn btn--sm" type="button" data-action="quarantine" data-id="${i.id}">Karantén helyen</button>` : ''}` : '') },
       { key: 'photos', label: 'Fotó', render: (i) => thumbs(i.photos) },
     ];
     const doc = (docId, label) => (docId ? html`<a href="${photoUrl(docId)}" target="_blank" rel="noopener">${label}</a>` : '');
-    root.innerHTML = String(html`
-      ${ui.pageHead({ title: `${rc.number} · ${rc.client_name}`, crumb: { href: BASE, label: 'Átvételek' } })}
-      <section class="panel">${ui.facts([
-        { label: 'Állapot', value: FL.status('receipt', rc.status) },
-        { label: 'Szállítólevél / CMR', value: rc.delivery_note },
-        { label: 'Fuvarozó', value: rc.carrier_name || '-' },
-        { label: 'Rendszám', value: rc.plate || '-' },
-        { label: 'Érkezett', value: fmt.dateTime(rc.created_at) },
-        { label: 'Átvevő', value: rc.created_by_name || '-' },
-        { label: 'Lezárva', value: rc.closed_at ? fmt.dateTime(rc.closed_at) : '-' },
-        { label: 'Jegyzőkönyv', value: rc.protocol_number ? html`${doc(rc.protocol_id, `${rc.protocol_number} (PDF)`)} ${FL.status('protocol', rc.protocol_status)}` : 'Nincs (eltérés nélkül)' },
-        ...(rc.warehouse_signature_id ? [{ label: 'Aláírások', value: html`${doc(rc.warehouse_signature_id, 'Raktáros')}${rc.driver_signature_id ? html`, ${doc(rc.driver_signature_id, 'Sofőr')}` : ', a sofőr megtagadta'}` }] : []),
-      ])}</section>
-      <section class="panel"><h2>Tételek</h2>${ui.table({ caption: 'Tételek', rows: rc.lines, columns: lineCols, empty: 'Nincs rögzített tétel.' })}</section>
-      <section class="panel"><h2>Eltérések</h2>${ui.table({ caption: 'Eltérések', rows: rc.issues, columns: issueCols, empty: 'Eltérés nem volt.' })}</section>`);
+    const lineForm = () => html`<section class="panel"><h2>Tétel rögzítése (ÁT4)</h2>
+      <form class="toolbar" data-add-line novalidate>
+        <div class="field field--grow"><label for="rc-p">Cikk</label><input class="input" id="rc-p" name="product" type="search" placeholder="Cikkszám, név vagy vonalkód" autocomplete="off"><p class="field__error" hidden></p></div>
+        ${ui.field({ name: 'unit_type', label: 'Egység', type: 'select', required: true, placeholder: 'Válassz', options: Object.entries(FL.state.meta.unitTypes) })}
+        ${ui.field({ name: 'qty', label: 'Egységek száma', type: 'number', int: true, min: 1, required: true })}
+        ${ui.field({ name: 'note_qty', label: 'Szállítólevél szerint (db)', type: 'number', int: true, min: 0, required: true })}
+        <div data-size hidden>${ui.field({ name: 'unit_size', label: 'Db egy teli egységben', type: 'number', int: true, min: 1 })}</div>
+        ${rc.track_lot ? ui.field({ name: 'lot', label: 'LOT', required: true }) : ''}
+        ${rc.track_expiry ? ui.field({ name: 'expiry', label: 'Lejárat', type: 'date', required: true }) : ''}
+        ${rc.track_serial ? ui.field({ name: 'serial', label: 'Sorozatszám', required: true }) : ''}
+        <div class="actions toolbar__buttons"><button class="btn btn--primary" type="submit">${FL.icon('plus')}Hozzáadás</button>
+          <button class="btn" type="button" data-action="pending">${FL.icon('camera')}Nincs a cikktörzsben</button></div>
+      </form>
+      <p class="muted small">A szállítólevél szerinti darabszám a cikk teljes darabszáma, ha több sorban jön (pl. doboz és darab). Vonalkódolvasóval a Cikk mezőbe is olvashatsz.</p></section>`;
+
+    const draw = (focus) => {
+      const edit = editable();
+      root.innerHTML = String(html`
+        ${ui.pageHead({ title: `${rc.number} · ${rc.client_name}`, crumb: { href: BASE, label: 'Átvételek' },
+          actions: edit ? html`<button class="btn btn--primary" type="button" data-action="close">${FL.icon('check-circle')}Lezárás (ÁT8)</button>` : '' })}
+        <section class="panel">${ui.facts([
+          { label: 'Állapot', value: FL.status('receipt', rc.status) },
+          { label: 'Szállítólevél / CMR', value: rc.delivery_note },
+          { label: 'Fuvarozó', value: rc.carrier_name || '-' },
+          { label: 'Rendszám', value: rc.plate || '-' },
+          { label: 'Érkezett', value: fmt.dateTime(rc.created_at) },
+          { label: 'Átvevő', value: rc.created_by_name || '-' },
+          { label: 'Lezárva', value: rc.closed_at ? fmt.dateTime(rc.closed_at) : '-' },
+          { label: 'Jegyzőkönyv', value: rc.protocol_number ? html`${doc(rc.protocol_id, `${rc.protocol_number} (PDF)`)} ${FL.status('protocol', rc.protocol_status)}` : (edit ? 'Eltérésnél a lezáráskor készül' : 'Nincs (eltérés nélkül)') },
+          ...(rc.warehouse_signature_id ? [{ label: 'Aláírások', value: html`${doc(rc.warehouse_signature_id, 'Raktáros')}${rc.driver_signature_id ? html`, ${doc(rc.driver_signature_id, 'Sofőr')}` : ', a sofőr megtagadta'}` }] : []),
+        ])}</section>
+        ${edit ? lineForm() : ''}
+        <section class="panel"><h2>Tételek</h2>${ui.table({ caption: 'Tételek', rows: rc.lines, columns: lineCols(), empty: 'Nincs rögzített tétel.' })}</section>
+        <section class="panel"><h2>Eltérések</h2>${ui.table({ caption: 'Eltérések', rows: rc.issues, columns: issueCols(), empty: 'Eltérés nem volt.' })}</section>`);
+      if (edit) wireLineForm();
+      if (focus) { const el = root.querySelector(focus); if (el) el.focus(); }
+    };
+    const refresh = async () => { rc = await api.get(`/api/receipts/${rc.id}`); draw(); };
+
+    function wireLineForm() {
+      const form = root.querySelector('[data-add-line]');
+      const sizeBox = form.querySelector('[data-size]');
+      const showSize = () => { sizeBox.hidden = !sizeMissing(form.unit_type.value); };
+      ui.autocomplete(form.product, {
+        source: async (q) => (await api.get('/api/products/find', { client_id: rc.client_id, q })).items,
+        label: (p) => `${p.sku} ${p.name}`,
+        sub: (p) => [p.codes, p.pallet_qty && `raklap ${fmt.int(p.pallet_qty)} db`, p.box_qty && `doboz ${fmt.int(p.box_qty)} db`].filter(Boolean).join(' · '),
+        onSelect: (p) => { product = p; form.product.value = `${p.sku} ${p.name}`; showSize(); form.unit_type.focus(); },
+      });
+      form.product.addEventListener('input', () => { product = null; showSize(); });
+      form.unit_type.addEventListener('change', showSize);
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const v = ui.formValues(form);
+        const btn = form.querySelector('[type="submit"]');
+        try {
+          btn.disabled = true;
+          if (!product) product = await FL.productFromText(rc.client_id, v.product);
+          if (!product) throw Object.assign(new Error('Válassz cikket a listából.'), { fields: { product: 'Válassz a listából.' } });
+          rc = await api.post(`/api/receipts/${rc.id}/lines`, {
+            product_id: product.id, unit_type: v.unit_type, qty: v.qty, note_qty: v.note_qty ?? null,
+            unit_size: sizeMissing(v.unit_type) ? v.unit_size ?? null : null, lot: v.lot || '', expiry: v.expiry || null, serial: v.serial || '',
+          });
+          product = null;
+          const added = rc.lines[rc.lines.length - 1];
+          draw('#rc-p');
+          afterLine(added);
+        } catch (err) {
+          btn.disabled = false;
+          ui.showErrors(form, err);
+        }
+      });
+    }
+
+    // ÁT6 right after a line: the one broken unit to point out, or a discrepancy to record
+    const backToArticle = (dlg) => dlg.done.then(() => { const el = root.querySelector('#rc-p'); if (el) el.focus(); });
+    const afterLine = (added) => {
+      const c = checkOf(rc, added);
+      if (c && c.state === 'broken') return backToArticle(brokenDialog(c));
+      if (c && c.state === 'mismatch' && !c.has_issue) return backToArticle(issueDialog(rc.lines.find((l) => l.id === c.line_ids[c.line_ids.length - 1]), c));
+      ui.toast(`Rögzítve: ${lineName(added)}, ${lineQty(added)}${c && c.state === 'ok' ? `. Egyezik a szállítólevéllel (${fmt.int(c.note_qty)} db).` : '.'}`, 'ok');
+      return null;
+    };
+
+    const brokenDialog = (c) => {
+      let next = null; // "not this": the discrepancy dialog instead
+      const opts = c.broken.candidates.flatMap((x) => {
+        const l = rc.lines.find((y) => y.id === x.line_id);
+        return Array.from({ length: x.units }, (_, k) => [`${x.line_id}:${k + 1}`, `${k + 1}. ${unitLabel(x.unit_type).toLowerCase()}${l ? ` (${lineQty(l)} sorból)` : ''}, benne ${fmt.int(x.qty)} db`]);
+      });
+      const dlg = ui.dialog({
+        title: 'Bontott egység (ÁT6)',
+        submitLabel: 'Ez a bontott',
+        body: html`<p><b>${c.sku} ${c.name}</b></p>
+          <p>A szállítólevél szerint ${fmt.int(c.note_qty)} db, a teli egységekből ${fmt.int(c.full_qty)} db lenne: <b>egy bontott egység, ${fmt.int(c.broken.qty)} db</b>.</p>
+          ${ui.field({ name: 'unit', label: 'Melyik egység a bontott?', type: 'select', required: true, placeholder: 'Válassz', options: opts })}
+          <p><button class="link-btn" type="button" data-to-issue>Nem ez a helyzet: eltérés rögzítése</button></p>`,
+        onOpen: (dlg) => {
+          dlg.form.querySelector('[data-to-issue]').addEventListener('click', () => {
+            next = rc.lines.find((l) => l.id === c.line_ids[c.line_ids.length - 1]);
+            dlg.close();
+          });
+        },
+        onSubmit: async (form) => {
+          const [lineId, no] = form.unit.value.split(':').map(Number);
+          if (!lineId) throw Object.assign(new Error('Válaszd ki a bontott egységet.'), { fields: { unit: 'Kötelező.' } });
+          rc = await api.post(`/api/receipts/${rc.id}/lines/${lineId}/broken`, { no });
+          ui.toast(`Rögzítve: a(z) ${no}. egység bontott. A címkéjén ez áll majd.`, 'ok');
+          draw();
+        },
+      });
+      // the discrepancy dialog opens once this one is gone; done waits for both
+      return { done: dlg.done.then(() => (next ? issueDialog(next, null).done : null)) };
+    };
+
+    const issueDialog = (line, c) => ui.dialog({
+      title: 'Eltérés (ÁT7)',
+      submitLabel: 'Eltérés rögzítése',
+      body: html`${c ? ui.notice(`A szállítólevél szerint ${fmt.int(c.note_qty)} db, a beírt egységekből ${fmt.int(c.full_qty)} db jön ki. Rögzítsd a valós helyzetet eltérésként; jegyzőkönyv készül.`, 'warn') : ''}
+        <p><b>${lineName(line)}</b> · ${lineQty(line)}${tracking(line) ? ` · ${tracking(line)}` : ''}</p>
+        ${ui.field({ name: 'type', label: 'Típus', type: 'select', required: true, placeholder: 'Válassz', options: Object.entries(issueTypes) })}
+        ${ui.field({ name: 'qty', label: 'Mennyiség (db)', type: 'number', int: true, min: 0, required: true })}
+        ${ui.field({ name: 'description', label: 'Leírás', type: 'textarea', rows: 3, optional: true })}
+        ${FL.hh.photoField({ name: 'photo_ids', label: 'Fotó', hint: 'Sérült árunál kötelező.' })}`,
+      onSubmit: async (form) => {
+        const v = ui.formValues(form);
+        const input = form.querySelector('[name="photo_ids"]');
+        if (v.type === 'damaged' && !input.files.length) throw Object.assign(new Error('Sérült árunál a fotó kötelező.'), { fields: { photo_ids: 'Fotó kötelező.' } });
+        const photoIds = await FL.hh.uploadPhotos(input, rc.client_id);
+        rc = await api.post(`/api/receipts/${rc.id}/issues`, { line_id: line.id, type: v.type, qty: v.qty, description: v.description, photo_ids: photoIds });
+        ui.toast(rc.quarantine ? `Eltérés rögzítve. Vidd a sérült árut ide: ${rc.quarantine.location}.` : 'Eltérés rögzítve.', 'ok');
+        draw();
+      },
+    });
+
+    // ÁT8: without a discrepancy just a confirmation; with one the protocol and two signatures
+    const closeReceipt = async () => {
+      const done = (r) => {
+        rc = r;
+        ui.toast(`${rc.number} lezárva${rc.protocol_number ? `, jegyzőkönyv: ${rc.protocol_number}` : ''}. Az értesítő elkészült az ügyfélnek, a tételek a betárolási listára kerültek.`, 'ok');
+        draw();
+      };
+      if (!rc.issues.length) {
+        if (!(await ui.confirm({ title: 'Átvétel lezárása', text: `${rc.lines.length} tétel. Eltérés nem volt, jegyzőkönyv nem készül. Írd alá a papír szállítólevelet / CMR-t.`, confirmLabel: 'Lezárás' }))) return;
+        try { done(await api.post(`/api/receipts/${rc.id}/close`, {})); } catch (err) { ui.toast(err.message, 'error'); }
+        return;
+      }
+      const pads = {};
+      ui.dialog({
+        title: 'Lezárás jegyzőkönyvvel (ÁT8)',
+        submitLabel: 'Lezárás',
+        body: html`<p>${rc.issues.length} eltérés: jegyzőkönyv készül, a raktáros és a sofőr aláírásával.</p>
+          <div class="field"><label>Raktáros aláírása</label><canvas class="hh-sign" data-sign="warehouse" aria-label="Raktáros aláírása"></canvas>
+            <button class="link-btn" type="button" data-clear="warehouse">Törlés</button></div>
+          <div class="field" data-driver><label>Sofőr aláírása</label><canvas class="hh-sign" data-sign="driver" aria-label="Sofőr aláírása"></canvas>
+            <button class="link-btn" type="button" data-clear="driver">Törlés</button></div>
+          ${ui.field({ name: 'driver_refused', label: 'A sofőr megtagadta az aláírást', type: 'checkbox' })}`,
+        onOpen: (dlg) => {
+          dlg.form.querySelectorAll('[data-sign]').forEach((cv) => { pads[cv.dataset.sign] = FL.hh.signature(cv); });
+          dlg.form.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', () => pads[b.dataset.clear].clear()));
+          dlg.form.driver_refused.addEventListener('change', (e) => { dlg.form.querySelector('[data-driver]').hidden = e.target.checked; });
+        },
+        onSubmit: async (form) => {
+          const refused = form.driver_refused.checked;
+          if (pads.warehouse.empty) throw new Error('A raktárosnak alá kell írnia a jegyzőkönyvet.');
+          if (!refused && pads.driver.empty) throw new Error('Kell a sofőr aláírása, vagy jelöld, hogy megtagadta.');
+          done(await api.post(`/api/receipts/${rc.id}/close`, {
+            warehouse_signature: pads.warehouse.jpeg(), driver_refused: refused, ...(refused ? {} : { driver_signature: pads.driver.jpeg() }),
+          }));
+        },
+      });
+    };
+
     ui.bind(root, {
+      close: closeReceipt,
+      check: (el) => {
+        const c = (rc.checks || []).find((x) => x.product_id === Number(el.dataset.product));
+        if (!c) return;
+        if (c.state === 'broken') brokenDialog(c);
+        else if (c.state === 'mismatch') issueDialog(rc.lines.find((l) => l.id === c.line_ids[c.line_ids.length - 1]), c);
+        else if (c.state === 'broken_confirmed') ui.toast(`${c.sku}: a bontott egység ${brokenText(c)}. Ha nem ez, válaszd ki újra.`, 'info');
+      },
+      issue: (el) => issueDialog(rc.lines.find((l) => l.id === Number(el.dataset.id)), null),
+      del: async (el) => {
+        const l = rc.lines.find((x) => x.id === Number(el.dataset.id));
+        if (!(await ui.confirm({ title: 'Tétel törlése', text: `${lineName(l)}, ${lineQty(l)}. Biztosan törlöd?`, confirmLabel: 'Törlés', tone: 'danger' }))) return;
+        try { rc = await api.del(`/api/receipts/${rc.id}/lines/${l.id}`); draw(); } catch (err) { ui.toast(err.message, 'error'); }
+      },
+      quarantine: (el) => {
+        const i = rc.issues.find((x) => x.id === Number(el.dataset.id));
+        ui.dialog({
+          title: 'Karantén hely',
+          size: 'narrow',
+          submitLabel: 'A helyén van',
+          body: html`<p>Vidd a sérült árut (${i.sku}, ${fmt.int(i.qty)} db) erre a helyre, és olvasd be vagy írd be a hely kódját:</p><p class="mono"><b>${i.quarantine_location}</b></p>
+            ${ui.field({ name: 'code', label: 'Karantén hely kódja', required: true })}`,
+          onSubmit: async (form) => {
+            const r = await api.post(`/api/stock/${i.stock_id}/quarantine`, { code: form.code.value });
+            ui.toast(`A sérült áru a karantén helyen van: ${r.location}.`, 'ok');
+            await refresh();
+          },
+        });
+      },
+      pending: () => ui.dialog({
+        title: 'Nincs a cikktörzsben',
+        submitLabel: 'Rögzítés függőben',
+        body: html`${ui.notice('A tétel függőben marad, a műszakvezető bekéri az adatait az ügyféltől. Fényképezd le.', 'info')}
+          ${ui.field({ name: 'pending_text', label: 'Mi ez? (felirat, kód a terméken)', required: true })}
+          ${ui.field({ name: 'unit_type', label: 'Egység', type: 'select', required: true, placeholder: 'Válassz', options: Object.entries(FL.state.meta.unitTypes) })}
+          ${ui.field({ name: 'qty', label: 'Egységek száma (darabnál a darabszám)', type: 'number', int: true, min: 1, required: true })}
+          ${ui.field({ name: 'note_qty', label: 'Szállítólevél szerint (db)', type: 'number', int: true, min: 0, optional: true })}
+          ${FL.hh.photoField({ name: 'photo_ids', label: 'Fotó', required: true })}`,
+        onSubmit: async (form) => {
+          const v = ui.formValues(form);
+          const input = form.querySelector('[name="photo_ids"]');
+          if (!input.files.length) throw Object.assign(new Error('Fényképezd le a tételt.'), { fields: { photo_ids: 'Fotó kötelező.' } });
+          rc = await api.post(`/api/receipts/${rc.id}/lines`, {
+            pending_text: v.pending_text, unit_type: v.unit_type, qty: v.qty, note_qty: v.note_qty ?? null, photo_ids: await FL.hh.uploadPhotos(input, rc.client_id),
+          });
+          ui.toast('Függőben lévő tétel rögzítve: a műszakvezető Teendői közé került.', 'ok');
+          draw();
+        },
+      }),
       resolve: (el) => {
         const l = rc.lines.find((x) => x.id === Number(el.dataset.id));
         let chosen = null;
@@ -547,11 +803,12 @@
             if (!chosen) throw Object.assign(new Error('Válassz cikket a listából.'), { fields: { q: 'Válassz a listából.' } });
             await api.post(`/api/receipt-lines/${l.id}/resolve`, { product_id: chosen.id });
             ui.toast(`A tétel cikke: ${chosen.sku}.`, 'ok');
-            FL.reload();
+            await refresh();
           },
         });
       },
     });
+    draw(rc.lines.length || !editable() ? null : '#rc-p');
     return null;
   }
 

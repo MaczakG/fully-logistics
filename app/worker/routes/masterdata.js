@@ -247,7 +247,7 @@ export function register(r) {
     const code = ctx.query.get('code');
     if (code) {
       const p = await productByCode(ctx.env.DB, clientId, code);
-      return { items: p ? [{ id: p.id, sku: p.sku, name: p.name, photo_id: p.photo_id, storage_mode: p.storage_mode, weight_g: p.weight_g, codes: p.scanned_code }] : [] };
+      return { items: p ? [{ id: p.id, sku: p.sku, name: p.name, photo_id: p.photo_id, storage_mode: p.storage_mode, weight_g: p.weight_g, pallet_qty: p.pallet_qty, box_qty: p.box_qty, codes: p.scanned_code }] : [] };
     }
     return { items: await searchProducts(ctx.env.DB, clientId, ctx.query.get('q') || '') };
   });

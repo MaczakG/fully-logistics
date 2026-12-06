@@ -320,6 +320,14 @@
   };
   const navLink = (i) => html`<li><a class="nav__link" href="#/${i.path}" data-path="${i.path}"><span class="nav__label">${i.label}</span><span class="nav__count" ${COUNTS[i.path] ? raw(`data-count="${COUNTS[i.path]}"`) : ''}></span></a></li>`;
   let docBound = false;
+  // The taskbar at the bottom of the desktop: a new order, receipt or return from any page. The
+  // shift lead and the administrator (the operator works on the handheld screens).
+  const taskbar = () => (FL.isLead() && !FL.handheld() ? html`<nav class="taskbar" aria-label="Gyors műveletek">
+    <button class="btn" type="button" data-action="quick" data-kind="newOrder">${FL.icon('package')}Új megrendelés</button>
+    <button class="btn" type="button" data-action="quick" data-kind="newReceipt">${FL.icon('truck')}Új átvétel</button>
+    <button class="btn" type="button" data-action="quick" data-kind="newReturn">${FL.icon('arrow-u-up-left')}Új visszáru</button>
+  </nav>` : '');
+
   function renderShell() {
     const me = FL.state.me;
     const open = navOpen();
@@ -360,6 +368,7 @@
           ${userMenu(me, 'top')}
         </header>
         <main class="content" id="content" tabindex="-1"></main>
+        ${taskbar()}
       </div>
     </div>`);
 
@@ -393,8 +402,9 @@
       group: (el) => setGroup(el.closest('.nav__group'), el.getAttribute('aria-expanded') !== 'true'),
       nav: () => setNav(root.dataset.nav !== 'open'),
       'nav-close': () => setNav(false),
+      quick: (el) => ui.run(el, () => FL.actions[el.dataset.kind]()),
     };
-    for (const el of root.querySelectorAll('.sidebar, .topbar, .scrim, .side-open')) ui.bind(el, shellActions);
+    for (const el of root.querySelectorAll('.sidebar, .topbar, .scrim, .side-open, .taskbar')) ui.bind(el, shellActions);
     root.querySelector('.nav').addEventListener('click', (e) => { if (e.target.closest('a')) setNav(false); });
     if (!docBound) {
       docBound = true;

@@ -40,7 +40,7 @@ export function productByCode(db, clientId, code) {
 // Products of a client by name or article number, for items without a code (photo in the list).
 export function searchProducts(db, clientId, q, limit = 20) {
   const like = `%${String(q || '').trim()}%`;
-  return all(db, `SELECT p.id, p.sku, p.name, p.photo_id, p.storage_mode, p.weight_g,
+  return all(db, `SELECT p.id, p.sku, p.name, p.photo_id, p.storage_mode, p.weight_g, p.pallet_qty, p.box_qty,
       (SELECT GROUP_CONCAT(code, ' ') FROM barcodes WHERE product_id = p.id) AS codes
     FROM products p WHERE p.client_id = ? AND p.active = 1 AND (p.sku LIKE ? OR p.name LIKE ?
       OR EXISTS (SELECT 1 FROM barcodes b WHERE b.product_id = p.id AND b.code LIKE ?))

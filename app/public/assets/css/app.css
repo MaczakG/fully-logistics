@@ -70,6 +70,8 @@ img, svg { max-width: 100%; }
 .content > section { display: grid; gap: var(--gap); align-content: start; }
 .content > section > * { min-width: 0; }
 .content > section > :first-child:not(.page-head) { margin-top: var(--pad); }
+/* the taskbar under the page (desktop, shift lead): new order, receipt, return */
+.taskbar { display: flex; flex: none; flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem var(--pad); background: #fff; border-top: 1px solid var(--line); }
 
 .sidebar {
   position: sticky; top: 0; z-index: 30; display: flex; flex: none; flex-direction: column;
@@ -516,7 +518,7 @@ dialog.camscan::backdrop { background: #000; }
 /* ---------- Print: only the content, no app chrome ---------- */
 @media print {
   @page { size: A4; margin: 12mm; }
-  .sidebar, .topbar, .scrim, .toasts, .no-print, .page-actions, .toolbar { display: none !important; }
+  .sidebar, .topbar, .scrim, .toasts, .no-print, .page-actions, .toolbar, .taskbar { display: none !important; }
   .shell { display: block; height: auto; }
   .content, .list-page, .list-page .table-wrap { padding: 0; overflow: visible !important; }
   .page-head { position: static; margin: 0 0 4mm; padding: 0; border: 0; }

@@ -53,7 +53,9 @@
     return null;
   }
 
-  // A manual order: when the webshop cannot send it (the shift lead types it in).
+  // A manual order: when the webshop cannot send it (the shift lead types it in). Also on the taskbar.
+  FL.actions = FL.actions || {};
+  FL.actions.newOrder = async () => manualOrder(await ui.clientOptions());
   function manualOrder(clients) {
     const lines = [{ product: null, qty: '' }];
     let clientId = '';
