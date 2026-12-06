@@ -33,8 +33,7 @@
       { key: 'created_at', label: 'Beérkezett', render: (o) => fmt.dateTime(o.created_at) },
     ];
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Rendelések', actions: html`<a class="btn" href="#/rendelestortenet?type=R">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>
-        ${FL.isLead() ? html`<button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Kézi rendelés</button>` : ''}` })}
+      ${ui.pageHead({ title: 'Rendelések', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=R">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="or-q">Keresés</label><input class="input" id="or-q" name="q" type="search" value="${q}" placeholder="Szám, webshop szám, vásárló, város" autocomplete="off"></div>
         ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
@@ -49,7 +48,7 @@
       const f = e.target;
       FL.go(`${BASE}${FL.qs({ q: f.q.value.trim(), client_id: f.client_id.value, status: f.status.value, ship_date: f.ship_date.value })}`);
     });
-    ui.bind(root, { export: () => ui.exportCsv('rendelesek', columns, items), new: () => manualOrder(clients) });
+    ui.bind(root, { export: () => ui.exportCsv('rendelesek', columns, items) });
     return null;
   }
 

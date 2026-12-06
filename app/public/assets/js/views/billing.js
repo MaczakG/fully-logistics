@@ -57,7 +57,7 @@
     for (const x of d.items) totals[x.currency] = (totals[x.currency] || 0) + (x.net || 0);
     const total = Object.entries(totals).sort(([a], [b]) => (a === 'HUF' ? -1 : b === 'HUF' ? 1 : a.localeCompare(b))).map(([c, n]) => money(Math.round(n * 100) / 100, c)).join(' + ') || money(0);
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: `Számlázás: ${monthLabel(period)}`, actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>
+      ${ui.pageHead({ title: `Számlázás: ${monthLabel(period)}`, actions: html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>
         ${FL.role() === 'admin' ? html`<a class="btn" href="${BASE}/beallitasok">${FL.icon('gear-six')}Beállítások</a>` : ''}` })}
       ${monthPicker(period, BASE)}
       ${d.billingo ? '' : ui.notice(html`A Billingo még nincs beállítva: az elszámolások elkészülnek, de számla nem állítható ki. ${FL.role() === 'admin' ? html`<a href="${BASE}/beallitasok">Beállítás</a>` : ''}`, 'warn')}

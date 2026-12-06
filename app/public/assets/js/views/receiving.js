@@ -469,8 +469,7 @@
       ...(portal ? [] : [{ key: 'created_by_name', label: 'Átvevő' }]),
     ];
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Átvételek', actions: html`<a class="btn" href="#/rendelestortenet?type=AT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>
-        ${portal ? '' : html`<button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új átvétel</button>`}` })}
+      ${ui.pageHead({ title: 'Átvételek', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=AT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="rc-q">Keresés</label><input class="input" id="rc-q" name="q" type="search" value="${q}" placeholder="Szám, szállítólevél, rendszám, fuvarozó" autocomplete="off"></div>
         ${portal ? '' : ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
@@ -483,7 +482,7 @@
       const f = e.target;
       FL.go(`${BASE}${FL.qs({ q: f.q.value.trim(), client_id: f.client_id ? f.client_id.value : '' })}`);
     });
-    ui.bind(root, { export: () => ui.exportCsv('atvetelek', columns, items), new: () => FL.actions.newReceipt() });
+    ui.bind(root, { export: () => ui.exportCsv('atvetelek', columns, items) });
     return null;
   }
 

@@ -237,7 +237,7 @@
       ];
       const waiting = d.waiting.map((w) => `${carrierName(w.carrier)}: ${w.n}`).join(', ');
       root.innerHTML = String(html`
-        ${ui.pageHead({ title: 'Átadások', actions: html`<a class="btn" href="#/rendelestortenet?type=FA">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+        ${ui.pageHead({ title: 'Átadások', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=FA">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
         ${ui.notice(waiting ? `Átadásra vár: ${waiting} csomag.` : 'Nincs átadásra váró csomag.', 'info')}
         <form class="toolbar" data-filters role="search">
           ${ui.field({ name: 'carrier', label: 'Futár', type: 'select', value: carrier, placeholder: 'Mind', options: Object.entries(FL.state.meta.carriers) })}

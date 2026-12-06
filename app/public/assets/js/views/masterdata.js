@@ -9,7 +9,7 @@
   const { html, ui, api, fmt } = FL;
   const BASE = '#/torzsadatok';
   const yes = (b) => (b ? 'igen' : '');
-  const exportBtn = html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>`;
+  const exportBtn = html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>`;
 
   function search(root, base, keys) {
     root.querySelector('[data-filters]').addEventListener('submit', (e) => {

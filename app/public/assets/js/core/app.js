@@ -320,13 +320,38 @@
   };
   const navLink = (i) => html`<li><a class="nav__link" href="#/${i.path}" data-path="${i.path}"><span class="nav__label">${i.label}</span><span class="nav__count" ${COUNTS[i.path] ? raw(`data-count="${COUNTS[i.path]}"`) : ''}></span></a></li>`;
   let docBound = false;
-  // The taskbar at the bottom of the desktop: a new order, receipt or return from any page. The
-  // shift lead and the administrator (the operator works on the handheld screens).
-  const taskbar = () => (FL.isLead() && !FL.handheld() ? html`<nav class="taskbar" aria-label="Gyors műveletek">
-    <button class="btn" type="button" data-action="quick" data-kind="newOrder">${FL.icon('package')}Új megrendelés</button>
-    <button class="btn" type="button" data-action="quick" data-kind="newReceipt">${FL.icon('truck')}Új átvétel</button>
-    <button class="btn" type="button" data-action="quick" data-kind="newReturn">${FL.icon('arrow-u-up-left')}Új visszáru</button>
-  </nav>` : '');
+  // The taskbar at the bottom of the desktop. Left: a new order, receipt or return from any page
+  // (the shift lead and the administrator; the operator works on the handheld screens). Right: the
+  // page's Lezártak and Exportálás (syncTools).
+  const taskbar = () => (FL.handheld() ? '' : html`<nav class="taskbar" aria-label="Gyors műveletek" hidden>
+    ${FL.isLead() ? html`<div class="taskbar__quick">
+      <button class="btn" type="button" data-action="quick" data-kind="newOrder">${FL.icon('package')}Új megrendelés</button>
+      <button class="btn" type="button" data-action="quick" data-kind="newReceipt">${FL.icon('truck')}Új átvétel</button>
+      <button class="btn" type="button" data-action="quick" data-kind="newReturn">${FL.icon('arrow-u-up-left')}Új visszáru</button>
+    </div>` : ''}
+    <div class="taskbar__tools"></div>
+  </nav>`);
+
+  // The page's [data-tool] buttons (Lezártak, Exportálás) show on the right of the taskbar. They
+  // stay in the page, hidden by the css, so the page's own handlers run: the taskbar's copy of a
+  // button clicks the page's one; a link is just copied.
+  let toolsKey = null;
+  function syncTools() {
+    const bar = document.querySelector('.taskbar');
+    if (!bar) return;
+    const tools = [...document.querySelectorAll('#content .page-head [data-tool]')];
+    const key = tools.map((t) => t.outerHTML).join('');
+    if (key === toolsKey) return;
+    toolsKey = key;
+    bar.querySelector('.taskbar__tools').replaceChildren(...tools.map((t) => {
+      const copy = t.cloneNode(true);
+      copy.removeAttribute('aria-busy');
+      copy.disabled = false;
+      if (copy.tagName !== 'A') copy.dataset.action = 'tool';
+      return copy;
+    }));
+    bar.hidden = !bar.querySelector('.taskbar__quick') && !tools.length;
+  }
 
   function renderShell() {
     const me = FL.state.me;
@@ -403,6 +428,10 @@
       nav: () => setNav(root.dataset.nav !== 'open'),
       'nav-close': () => setNav(false),
       quick: (el) => ui.run(el, () => FL.actions[el.dataset.kind]()),
+      tool: (el) => {
+        const page = document.querySelector(`#content .page-head [data-tool="${el.dataset.tool}"]`);
+        if (page) page.click();
+      },
     };
     for (const el of root.querySelectorAll('.sidebar, .topbar, .scrim, .side-open, .taskbar')) ui.bind(el, shellActions);
     root.querySelector('.nav').addEventListener('click', (e) => { if (e.target.closest('a')) setNav(false); });
@@ -412,6 +441,10 @@
       document.addEventListener('click', (e) => { if (!e.target.closest('.user-menu')) closePops(); });
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePops(); setNav(false); } });
     }
+    appEl().classList.toggle('app--taskbar', !!root.querySelector('.taskbar'));
+    toolsKey = null;
+    syncTools();
+    new MutationObserver(FL.debounce(syncTools, 50)).observe(root.querySelector('#content'), { childList: true, subtree: true });
     countsAt = 0;
     tickCutoff();
     refreshCounts();

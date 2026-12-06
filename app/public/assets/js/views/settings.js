@@ -70,7 +70,7 @@
       },
     });
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Felhasználók', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>
+      ${ui.pageHead({ title: 'Felhasználók', actions: html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>
         <button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új felhasználó</button>` })}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="us-q">Keresés</label><input class="input" id="us-q" name="q" type="search" value="${q}" placeholder="Név vagy e-mail" autocomplete="off"></div>
@@ -137,7 +137,7 @@
       { key: 'error', label: 'Hiba' },
     ];
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Kimenő e-mailek', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+      ${ui.pageHead({ title: 'Kimenő e-mailek', actions: html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
       ${ui.notice('Az átvételi és a visszáru értesítők itt gyűlnek. Küldésük akkor indul, amikor a levélküldés be van állítva (AWS SES).', 'info')}
       ${ui.table({ caption: 'Kimenő e-mailek', rows: items, columns, empty: 'Még nincs kimenő e-mail.' })}`);
     ui.bind(root, { export: () => ui.exportCsv('emailek', columns, items) });

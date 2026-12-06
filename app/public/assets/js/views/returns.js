@@ -232,8 +232,7 @@
       { key: 'created_at', label: 'Érkezett', render: (x) => fmt.dateTime(x.created_at) },
     ];
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Visszáruk', actions: html`<a class="btn" href="#/rendelestortenet?type=VR">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>
-        ${portal ? '' : html`<button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új visszáru</button>`}` })}
+      ${ui.pageHead({ title: 'Visszáruk', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=VR">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="vr-q">Keresés</label><input class="input" id="vr-q" name="q" type="search" value="${q}" placeholder="Szám, csomagszám, rendelés, vásárló" autocomplete="off"></div>
         ${ui.searchButtons(q ? { href: BASE } : {})}
@@ -241,7 +240,7 @@
       ${ui.table({ caption: 'Visszáruk', rows: items, columns, rowHref: (x) => `${BASE}/${x.id}`, empty: 'Nincs nyitott visszáru.' })}`);
     ui.enableRowLinks(root);
     root.querySelector('[data-filters]').addEventListener('submit', (e) => { e.preventDefault(); FL.go(`${BASE}${FL.qs({ q: e.target.q.value.trim() })}`); });
-    ui.bind(root, { export: () => ui.exportCsv('visszaruk', columns, items), new: () => FL.actions.newReturn() });
+    ui.bind(root, { export: () => ui.exportCsv('visszaruk', columns, items) });
     return null;
   }
 

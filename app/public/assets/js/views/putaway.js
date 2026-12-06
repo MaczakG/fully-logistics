@@ -404,7 +404,7 @@
         { key: 'label', label: 'Felcímkézve', render: (x) => (x.label ? html`<span class="chip" data-tone="ok">Igen: ${x.label}</span>` : x.label === null ? 'Nem kell' : 'Nem') },
       ];
       root.innerHTML = String(html`
-        ${ui.pageHead({ title: 'Betárolás', actions: html`<a class="btn" href="#/rendelestortenet?type=BT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+        ${ui.pageHead({ title: 'Betárolás', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=BT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
         <form class="toolbar" data-filters role="search">
           <div class="field field--grow"><label for="pa-q">Keresés</label><input class="input" id="pa-q" name="q" type="search" value="${q}" placeholder="BT szám, cikkszám, név, átvétel száma" autocomplete="off"></div>
           ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}

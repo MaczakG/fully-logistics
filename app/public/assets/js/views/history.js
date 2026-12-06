@@ -41,7 +41,7 @@
     ];
     const filtered = q || type || client || state !== 'closed' || from;
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Rendeléstörténet', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+      ${ui.pageHead({ title: 'Rendeléstörténet', actions: html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="hi-q">Keresés</label><input class="input" id="hi-q" name="q" type="search" value="${q}" placeholder="Bizonylatszám, kapcsolódó szám, cikk" autocomplete="off"></div>
         ${ui.field({ name: 'type', label: 'Típus', type: 'select', value: type, placeholder: 'Mind', options: types.map((t) => [t, `${TYPES[t]} (${t === 'AT' ? 'ÁT' : t === 'ATT' ? 'ÁTT' : t})`]) })}

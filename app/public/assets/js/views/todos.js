@@ -33,7 +33,7 @@
         },
       ];
       root.innerHTML = String(html`
-        ${ui.pageHead({ title: 'Teendők', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+        ${ui.pageHead({ title: 'Teendők', actions: html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
         <form class="toolbar" data-filters role="search">
           ${ui.field({ name: 'status', label: 'Állapot', type: 'select', value: status, options: [['open', 'Nyitott'], ['closed', 'Lezárt'], ['all', 'Mind']] })}
           ${portal ? '' : ui.field({ name: 'kind', label: 'Típus', type: 'select', value: kind, placeholder: 'Mind', options: Object.entries(kinds) })}

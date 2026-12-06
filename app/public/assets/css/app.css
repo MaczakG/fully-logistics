@@ -70,8 +70,12 @@ img, svg { max-width: 100%; }
 .content > section { display: grid; gap: var(--gap); align-content: start; }
 .content > section > * { min-width: 0; }
 .content > section > :first-child:not(.page-head) { margin-top: var(--pad); }
-/* the taskbar under the page (desktop, shift lead): new order, receipt, return */
+/* the taskbar under the page (desktop): new order, receipt, return (shift lead) on the left, the
+   page's Lezártak and Exportálás on the right (they stay in the page head, hidden there) */
 .taskbar { display: flex; flex: none; flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem var(--pad); background: #fff; border-top: 1px solid var(--line); }
+.taskbar__quick, .taskbar__tools { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.taskbar__tools { margin-left: auto; }
+.app--taskbar .page-head [data-tool] { display: none; }
 
 .sidebar {
   position: sticky; top: 0; z-index: 30; display: flex; flex: none; flex-direction: column;

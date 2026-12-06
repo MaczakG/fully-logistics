@@ -35,7 +35,7 @@
       { key: 'status', label: 'Állapot', render: (s) => FL.status('stock', s.status) },
     ];
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Készlet', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+      ${ui.pageHead({ title: 'Készlet', actions: html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="st-q">Keresés</label><input class="input" id="st-q" name="q" type="search" value="${q}" placeholder="Cikkszám, név, hely, egység, LOT" autocomplete="off"></div>
         ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: clientId, placeholder: 'Mind', options: clients })}
@@ -64,7 +64,7 @@
       { key: 'device', label: 'Eszköz' },
     ];
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Szkennelésnapló', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+      ${ui.pageHead({ title: 'Szkennelésnapló', actions: html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="sc-q">Keresés</label><input class="input" id="sc-q" name="q" type="search" value="${q}" placeholder="Kód, lépés, felhasználó" autocomplete="off"></div>
         ${ui.field({ name: 'errors', label: 'Csak a hibás szkennelések', type: 'checkbox', value: errors })}

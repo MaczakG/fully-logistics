@@ -164,7 +164,7 @@
         { key: 'done_at', label: 'Lezárva', render: (r) => (r.done_at ? fmt.dateTime(r.done_at) : '') },
       ];
       root.innerHTML = String(html`
-        ${ui.pageHead({ title: 'Kiszedés', actions: html`<a class="btn" href="#/rendelestortenet?type=K">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+        ${ui.pageHead({ title: 'Kiszedés', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=K">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
         ${ui.notice(`${fmt.int(d.waiting)} kiszedhető rendelés vár. A köröket a raktárosok a kézi eszközön indítják.`, 'info')}
         ${ui.table({ caption: 'Kiszedési körök', rows: d.rounds, columns, rowHref: (r) => `#/rendelestortenet/k/${r.id}`, empty: 'Nincs folyamatban kiszedési kör.' })}`);
       ui.bind(root, { export: () => ui.exportCsv('kiszedes', columns, d.rounds) });

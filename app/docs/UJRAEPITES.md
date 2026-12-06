@@ -25,7 +25,7 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
 | Táblázatok | Minden sor egysoros: nincs második sor a cellában, a hosszú szöveg levágva (…), a teljes szöveg a cella súgójában. |
 | Kézi rendelés | A műszakvezető kézzel is rögzíthet rendelést (ha a webshop nem tudja elküldeni); ugyanúgy foglal, mint a webshopos. |
 | Ügyfélválasztó | Mindenhol, ahol ügyfelet kell választani (szűrők, új átvétel, rendelés, cikk, felhasználó, webshop kapcsolat, kézi eszköz): kereshető lista, mint a managementben. Gépelésre szűr név, kód, adószám, irányítószám, város vagy utca szerint; oszlopok: Név, Adószám, Irsz. Helység, Utca. |
-| Alsó tálca (asztali nézet) | A műszakvezető és az adminisztrátor minden oldal alján: Új megrendelés, Új átvétel, Új visszáru. Az átvétel és a visszáru tételei gépről is beírhatók (cikk kereséssel vagy vonalkódolvasóval, ÁT6 ellenőrzés, eltérés fotóval, karantén hely kódja, lezárás aláírással). |
+| Alsó tálca (asztali nézet) | Minden oldal alján. Bal oldalt (műszakvezető, adminisztrátor): Új megrendelés, Új átvétel, Új visszáru; ezek gombja az oldalak fejlécéből kikerült. Jobb oldalt (minden szerepkör, az ügyfél is) az oldal Lezártak és Exportálás gombja; telefonon ezek a fejlécben maradnak. Az átvétel és a visszáru tételei gépről is beírhatók (cikk kereséssel vagy vonalkódolvasóval, ÁT6 ellenőrzés, eltérés fotóval, karantén hely kódja, lezárás aláírással). |
 | Futárok súlyhatára (CS5) | Alapértékek: GLS 40 kg, DPD 31,5 kg, Foxpost 25 kg, MPL 40 kg, DHL 70 kg (worker/lib/constants.js); a szerződések szerint egyeztetendő. |
 | Kézbesítés követése | A régi „Kézbesítve” állapot megszűnt (nincs a folyamatban); a futár követési API-k a várható visszáruhoz (VR) kellhetnek. |
 | Készlet visszaküldése a webshopba | Nincs a folyamatban, ezért kikerült (a webshop kapcsolat csak rendelést hoz és feladást küld vissza). |
@@ -73,7 +73,7 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   PDF (`JK-2026-0001`) fotókkal és két aláírással vagy „A sofőr az aláírást megtagadta”, betárolási
   tételek 24 órás határidővel, átvételi értesítő e-mail a kimenő levelek közé. Asztali nézet és
   ügyfélportál: Folyamatok > Átvételek (lista, részletek, fotók, jegyzőkönyv); a műszakvezető itt
-  rendeli a függő tételhez az új cikket, és itt gépről is indíthat és rögzíthet átvételt (Új átvétel).
+  rendeli a függő tételhez az új cikket, és itt gépről is indíthat és rögzíthet átvételt (Új átvétel az alsó tálcán).
 - [x] **2. Betárolás (BT1–BT9):** kézi eszközön (Kézi eszköz > Betárolás), a legsürgősebb elöl,
   a 24 órás határidő kiemelve. Súly nélküli cikknél előbb „Mérd le a terméket” (a súly a
   cikktörzsbe kerül, a „Súly hiányzik” teendő lezárul). Raklap / doboz: egységcímke `E-000123`
@@ -130,7 +130,7 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   ügyfélnek, a döntést igénylő tételek az ügyfélportál Teendői közé kerülnek fotóval, két gombbal,
   „Biztosan …?” megerősítéssel; a döntésből a műszakvezető végrehajtási teendőt kap, a
   „Végrehajtva” jelölés kiveszi az árut a karanténból. Asztali nézet és ügyfélportál:
-  Folyamatok > Visszáruk; a műszakvezető gépről is indíthat és feldolgozhat visszárut (Új visszáru).
+  Folyamatok > Visszáruk; a műszakvezető gépről is indíthat és feldolgozhat visszárut (Új visszáru az alsó tálcán).
 
   Nincs még: „Várható visszáru” lista. Ehhez a futárok követési API-jából kellene a „visszaküldve a
   feladónak” állapot, és visszáru címkét sem generálunk még; külön egyeztetendő.
