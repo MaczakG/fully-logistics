@@ -5,6 +5,12 @@
   // folder would be rejected for containing files over the 25 MiB asset limit.
   "name": "fully-logistics",
   "compatibility_date": "2026-09-21",
+  // fully.hu and www.fully.hu are this site (custom domains; mail.fully.hu and ftp.fully.hu stay on
+  // the old host, DNS only, and the MX points at mail.fully.hu)
+  "routes": [
+    { "pattern": "fully.hu", "custom_domain": true },
+    { "pattern": "www.fully.hu", "custom_domain": true }
+  ],
   "assets": {
     "directory": "./dist"
   }

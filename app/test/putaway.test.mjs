@@ -227,3 +227,48 @@ test('BT2: a label for every box at once, pieces from the article, the broken on
   const sheet = ok(await admin.get(`/api/history/bt/${it.id}`));
   assert.deepEqual(sheet.units.map((u) => [u.seq, u.broken, u.waiting_qty || u.stored_qty]), [[1, 1, 4], [2, 1, 2], [3, 1, 2]]);
 });
+
+test('Befér-e: the size of a piece against the inside of the place, with what is there already', async () => {
+  const ean13 = (b) => b + ((10 - (b.split('').reduce((a, x, i) => a + Number(x) * (i % 2 ? 3 : 1), 0) % 10)) % 10);
+  const code = ean13('599000009999');
+  // a location type with its inside as numbers; the size text follows
+  const xs = ok(await admin.post('/api/location-types', { code: 'KIS-XS', name: 'Kispolc XS', kind: 'pickface', width_cm: 20, depth_cm: 20, height_cm: 20 }));
+  const fitT = ok(await admin.post('/api/location-types', { code: 'KIS-FIT', name: 'Kispolc 36 l', kind: 'pickface', width_cm: 40, depth_cm: 30, height_cm: 30 }));
+  assert.equal(fitT.size, '40x30x30 cm');
+  await srv.sql(`INSERT INTO locations (id, code, zone, kind, seq, type_id) VALUES (90, 'A-09-01', 'A', 'pickface', 1, ${xs.id}), (91, 'A-09-02', 'A', 'pickface', 2, ${fitT.id})`);
+  // one piece: 30 x 20 x 10 cm = 6 l; it does not fit into 20 x 20 x 20 by any turn
+  const p = ok(await admin.post('/api/products', { client_id: 102, sku: 'KG-FIT', name: 'Tálca', storage_mode: 'piece', weight_g: 300, length_cm: 30, width_cm: 20, height_cm: 10, barcode: code, barcode_type: 'EAN-13' }));
+  assert.deepEqual([p.length_cm, p.width_cm, p.height_cm], [30, 20, 10]);
+  const receive = async (qty) => {
+    const rc = ok(await op.post('/api/receipts', { client_id: 102, delivery_note: `SZL-FIT-${qty}` }));
+    ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: p.id, unit_type: 'piece', qty, note_qty: qty }));
+    ok(await op.post(`/api/receipts/${rc.id}/close`, {}));
+    return ok(await op.get('/api/putaway')).items.find((x) => x.source_number === rc.number);
+  };
+  const it = await receive(5);
+  const d = ok(await op.get(`/api/putaway/${it.id}`));
+  assert.equal(d.suggestion.code, 'A-09-02', 'A-09-01 is passed over: a piece does not fit');
+  assert.match(d.suggestion.reason, /Befér: 30 l a 36 l-ből/);
+  ok(await op.post(`/api/putaway/${it.id}/product`, { code }));
+  const tooSmall = await op.post(`/api/putaway/${it.id}/store`, { location: 'A-09-01', qty: 1 });
+  assert.equal(tooSmall.status, 409);
+  assert.match(tooSmall.data.error.message, /KG-FIT egy darabja \(30 × 20 × 10 cm\) nem fér be a helyre \(20 × 20 × 20 cm\)/);
+  ok(await op.post(`/api/putaway/${it.id}/store`, { location: 'A-09-02', qty: 5 }));
+
+  // 3 more: 30 l there + 18 l > 36 l; the suggestion is another place, A-09-02 needs a confirmation
+  const it2 = await receive(3);
+  const s2 = ok(await op.get(`/api/putaway/${it2.id}`)).suggestion;
+  assert.ok(!s2 || s2.code !== 'A-09-02', 'not where it does not fit');
+  ok(await op.post(`/api/putaway/${it2.id}/product`, { code }));
+  const full = await op.post(`/api/putaway/${it2.id}/store`, { location: 'A-09-02', qty: 3 });
+  assert.equal(full.status, 409);
+  assert.equal(full.data.error.code, 'needs_confirm');
+  assert.match(full.data.error.message, /Nem fér be: a helyen már 30 l van, az új áru 18 l, a hely 36 l/);
+  ok(await op.post(`/api/putaway/${it2.id}/store`, { location: 'A-09-02', qty: 3, confirm: true }), 'the sizes may be rough: accepted on confirmation');
+
+  // a size typed in as text before becomes the numbers (migration 0011)
+  const sql = (await import('node:fs')).readFileSync(new URL('../migrations/0011_sizes.sql', import.meta.url), 'utf8');
+  await srv.sql("INSERT INTO location_types (id, code, name, kind, size) VALUES (900, 'EUR-OLD', 'Régi raklaphely', 'pallet', '120 x 80 x 180 cm')");
+  await srv.sql(sql.slice(sql.indexOf('UPDATE location_types')));
+  assert.deepEqual(Object.values((await srv.query('SELECT width_cm, depth_cm, height_cm FROM location_types WHERE id = 900'))[0]), [120, 80, 180]);
+});

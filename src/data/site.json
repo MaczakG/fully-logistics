@@ -2,10 +2,13 @@
   "name": "Fully Logistics",
   "url": "https://fully.hu",
   "year": 2026,
-  "languages": ["hu", "de", "en", "es", "fr", "ro", "pl"],
+  "languages": [
+    "hu"
+  ],
   "email": "hello@fullylogistics.example",
   "phone": "+36 1 555 0142",
   "phoneHref": "+3615550142",
   "address1": "Depó út 14",
-  "address2": "2351 Alsónémedi"
+  "address2": "2351 Alsónémedi",
+  "appUrl": "https://app.fully.hu"
 }

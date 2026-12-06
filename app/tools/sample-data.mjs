@@ -105,8 +105,13 @@ for (const c of CLIENTS) clientId[c.code] = (await admin.post('/api/clients', c)
 users.portal = { name: 'Kutyabarát ügyfél', email: 'ugyfel@kutyabarat.example', role: 'client', client_id: clientId.KUTYA };
 users.portal.password = (await admin.post('/api/users', { ...users.portal, active: true })).password;
 const product = {};
+// the size of one piece (cm), length x width x height: whether it fits at putaway
+const PIECE_SIZES = { 'KB-1001': [60, 40, 12], 'KB-1002': [30, 20, 15], 'KB-1003': [12, 6, 4], 'KB-1004': [15, 10, 4], 'KG-2001': [40, 30, 30],
+  'KG-2002': [30, 8, 8], 'KG-2004': [30, 25, 35], 'DK-3001': [25, 20, 2] };
 for (const [c, sku, name, mode, weight, pallet, box, base] of PRODUCTS) {
+  const [l, w, h] = PIECE_SIZES[sku] || [];
   const p = await admin.post('/api/products', { client_id: clientId[c], sku, name, storage_mode: mode, weight_g: weight, pallet_qty: pallet, box_qty: box,
+    length_cm: l ?? null, width_cm: w ?? null, height_cm: h ?? null,
     ...(base ? { barcode: ean13(base), barcode_type: 'EAN-13' } : {}) });
   product[sku] = { id: p.id, ean: base ? ean13(base) : null, client: c };
 }
@@ -124,8 +129,10 @@ const material = [];
 for (let i = 1; i <= 5; i++) material.push(await one(`ANYAG-0${i}`, 'packaging', { zone: 'C' }));
 // location types: storage is priced per type (Díjtábla)
 const types = {};
-for (const t of [{ code: 'EUR', name: 'EUR raklaphely', kind: 'pallet', size: '120x80x180' }, { code: 'POLC-M', name: 'Polc M', kind: 'shelf', size: '60x40x40' },
-  { code: 'POLC-L', name: 'Polc L', kind: 'shelf', size: '120x60x60' }, { code: 'KIS-S', name: 'Kispolc S', kind: 'pickface', size: '30x40x30' }]) types[t.code] = (await admin.post('/api/location-types', t)).id;
+// the inside in cm: whether goods fit at putaway
+const inside = (w, d, h) => ({ width_cm: w, depth_cm: d, height_cm: h });
+for (const t of [{ code: 'EUR', name: 'EUR raklaphely', kind: 'pallet', ...inside(120, 80, 180) }, { code: 'POLC-M', name: 'Polc M', kind: 'shelf', ...inside(60, 40, 40) },
+  { code: 'POLC-L', name: 'Polc L', kind: 'shelf', ...inside(120, 60, 60) }, { code: 'KIS-S', name: 'Kispolc S', kind: 'pickface', ...inside(40, 60, 40) }]) types[t.code] = (await admin.post('/api/location-types', t)).id;
 await admin.post('/api/locations/bulk', { prefix: 'P', rack_from: 1, rack_to: 3, level_from: 1, level_to: 3, kind: 'pallet', zone: 'P', seq_start: 100, type_id: types.EUR });
 await admin.post('/api/locations/bulk', { prefix: 'B', rack_from: 1, rack_to: 1, level_from: 1, level_to: 4, kind: 'shelf', zone: 'B', seq_start: 200, type_id: types['POLC-M'] });
 await admin.post('/api/locations/bulk', { prefix: 'B', rack_from: 2, rack_to: 2, level_from: 1, level_to: 4, kind: 'shelf', zone: 'B', seq_start: 204, type_id: types['POLC-L'] });

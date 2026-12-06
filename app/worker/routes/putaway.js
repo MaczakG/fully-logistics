@@ -28,6 +28,7 @@ import { nowIso } from '../lib/time.js';
 import { recheckShortages } from '../lib/orders.js';
 import { suggestForPieces, suggestForUnit } from '../lib/slotting.js';
 import { unitSize } from '../lib/receiptcheck.js';
+import { fitCheck } from '../lib/fit.js';
 
 const ITEM_SQL = `SELECT pi.*, p.sku, p.name, p.photo_id, p.weight_g, p.storage_mode, p.pallet_qty, p.box_qty,
     EXISTS (SELECT 1 FROM barcodes b WHERE b.product_id = p.id) AS has_barcode, c.code AS client_code, c.name AS client_name,
@@ -153,7 +154,7 @@ export function register(r) {
 
   r.get('/api/putaway/:id', async (ctx) => {
     const it = await loadItem(ctx.env.DB, ctx.params.id);
-    const suggestion = it.unit_type === 'piece' && it.status === 'waiting' ? await suggestForPieces(ctx.env.DB, { id: it.product_id, has_barcode: it.has_barcode }) : null;
+    const suggestion = it.unit_type === 'piece' && it.status === 'waiting' ? await suggestForPieces(ctx.env.DB, { id: it.product_id, has_barcode: it.has_barcode }, it.remaining) : null;
     // other waiting items of the same client and unit type, for a mixed unit (BT2)
     const others = it.unit_type === 'piece' ? [] : await all(ctx.env.DB, `${ITEM_SQL} WHERE pi.status = 'waiting' AND pi.done_qty < pi.qty AND pi.client_id = ?
       AND pi.unit_type = ? AND pi.id <> ? ORDER BY pi.deadline_at LIMIT 100`, it.client_id, it.unit_type, it.id);
@@ -264,6 +265,12 @@ export function register(r) {
     if (loc.kind === 'pallet' && await occupied(db, loc.id)) throw await scanError(ctx, { step: 'BT4', code: d.location, locationId: loc.id, message: `A(z) ${loc.code} raklaphely foglalt.` });
     if (await otherClientOn(db, loc.id, unit.client_id)) throw await scanError(ctx, { step: 'BT4', code: d.location, locationId: loc.id, message: otherClientMessage(loc.code) });
     const suggestion = await suggestForUnit(db, unit, unit.contents);
+    // Befér-e: the unit's pieces with what is on the place already
+    const fit = await fitCheck(db, loc.id, unit.contents.map((c) => ({ product_id: c.product_id, qty: c.qty })));
+    if (!d.confirm && fit.ok === false) {
+      await logScan(ctx, { step: 'BT4', code: d.location, locationId: loc.id, ok: false, message: fit.reason });
+      throw needConfirm(`${fit.reason} Biztosan a(z) ${loc.code} helyre teszed?`, suggestion);
+    }
     if (!d.confirm && suggestion && suggestion.id !== loc.id) {
       await logScan(ctx, { step: 'BT4', code: d.location, locationId: loc.id, ok: false, message: `Eltér a javaslattól (${suggestion.code})` });
       throw needConfirm(`Nem a javasolt hely (${suggestion.code}). Biztosan a(z) ${loc.code} helyre teszed?`, suggestion);
@@ -311,7 +318,12 @@ export function register(r) {
     if (await otherClientOn(db, loc.id, it.client_id)) throw await scanError(ctx, { step: 'BT8', code: d.location, locationId: loc.id, message: otherClientMessage(loc.code) });
     const other = await first(db, 'SELECT id FROM stock WHERE location_id = ? AND product_id <> ? AND qty > 0 LIMIT 1', loc.id, it.product_id);
     if (!it.has_barcode && other) throw await scanError(ctx, { step: 'BT8', code: d.location, locationId: loc.id, message: `EAN nélküli cikk csak üres vagy saját kispolcra kerülhet; a(z) ${loc.code} helyen más cikk van.` });
-    const suggestion = await suggestForPieces(db, { id: it.product_id, has_barcode: it.has_barcode });
+    const suggestion = await suggestForPieces(db, { id: it.product_id, has_barcode: it.has_barcode }, d.qty);
+    const fit = await fitCheck(db, loc.id, [{ product_id: it.product_id, qty: d.qty }]);
+    if (!d.confirm && fit.ok === false) {
+      await logScan(ctx, { step: 'BT8', code: d.location, locationId: loc.id, ok: false, message: fit.reason });
+      throw needConfirm(`${fit.reason} Biztosan a(z) ${loc.code} helyre teszed?`, suggestion);
+    }
     if (!d.confirm && suggestion && suggestion.id !== loc.id) {
       await logScan(ctx, { step: 'BT8', code: d.location, locationId: loc.id, ok: false, message: `Eltér a javaslattól (${suggestion.code})` });
       throw needConfirm(`Nem a javasolt hely (${suggestion.code}). Biztosan a(z) ${loc.code} helyre teszed?`, suggestion);

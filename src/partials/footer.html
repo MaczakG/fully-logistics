@@ -5,19 +5,21 @@
         {{> brand}}
         <p>{{t.common.blurb}}</p>
       </div>
-      <nav aria-label="{{t.common.nav.solutions}}">
-        <h2 class="footer__h">{{t.common.nav.solutions}}</h2>
+      <nav aria-label="{{t.common.nav.page}}">
+        <h2 class="footer__h">{{t.common.nav.page}}</h2>
         <ul class="footer__list">
-          <li><a href="{{base}}solutions/fulfillment.html">{{t.common.nav.fulfillment}}</a></li>
-          <li><a href="{{base}}solutions/manufacturers.html">{{t.common.nav.manufacturers}}</a></li>
+          <li><a href="{{base}}index.html#szolgaltatasok">{{t.common.nav.services}}</a></li>
+          <li><a href="{{base}}index.html#folyamat">{{t.common.nav.route}}</a></li>
+          <li><a href="{{base}}index.html#integraciok">{{t.common.nav.stack}}</a></li>
+          <li><a href="{{base}}index.html#arazas">{{t.common.nav.pricing}}</a></li>
+          <li><a href="{{base}}index.html#gyik">{{t.common.nav.faq}}</a></li>
         </ul>
       </nav>
-      <nav aria-label="{{t.common.nav.company}}">
-        <h2 class="footer__h">{{t.common.nav.company}}</h2>
+      <nav aria-label="{{t.common.nav.portal}}">
+        <h2 class="footer__h">{{t.common.nav.portal}}</h2>
         <ul class="footer__list">
-          <li><a href="{{base}}index.html">{{t.common.nav.home}}</a></li>
-          <li><a href="{{base}}about.html">{{t.common.nav.about}}</a></li>
-          <li><a href="{{base}}contact.html">{{t.common.nav.contact}}</a></li>
+          <li><a href="{{site.appUrl}}">{{t.home.portal.login}}</a></li>
+          <li><a href="{{base}}index.html#ajanlat">{{t.common.quote}}</a></li>
         </ul>
       </nav>
       <div>
@@ -31,11 +33,6 @@
     </div>
     <div class="footer__bottom">
       <p>&copy; {{site.year}} {{site.name}}</p>
-      <nav class="footer__langs" aria-label="{{t.common.nav.language}}">
-        <ul class="lang-list lang-list--inline">
-          {{languages}}
-        </ul>
-      </nav>
     </div>
   </div>
 </footer>
