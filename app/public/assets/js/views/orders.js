@@ -119,10 +119,16 @@
   async function detail(root, id) {
     const o = await api.get(`/api/orders/${id}`);
     const lead = FL.isLead();
+    // A line can be reserved on several locations: one entry per location, one below the other, in
+    // the location, quantity (and LOT) columns alike.
+    const each = (l, fn) => html`${l.reservations.map((r) => html`<div>${fn(r)}</div>`)}`;
+    const lots = o.lines.some((l) => l.reservations.some((r) => r.lot || r.expiry));
     const lineCols = [
       { key: 'name', label: 'Cikk', render: (l) => `${l.sku} ${l.name}` },
       { key: 'qty', label: 'Rendelt', align: 'num', render: (l) => fmt.int(l.qty) },
-      { key: 'reservations', label: 'Foglalás (hely: db)', render: (l) => l.reservations.map((r) => `${r.location}: ${fmt.int(r.qty)}${r.lot ? ` (LOT ${r.lot}${r.expiry ? `, ${fmt.date(r.expiry)}` : ''})` : ''}`).join('; ') },
+      { key: 'location', label: 'Foglalási hely', render: (l) => each(l, (r) => r.location) },
+      { key: 'reserved', label: 'Foglalt db', align: 'num', render: (l) => each(l, (r) => fmt.int(r.qty)) },
+      ...(lots ? [{ key: 'lot', label: 'LOT / lejárat', render: (l) => each(l, (r) => [r.lot, r.expiry && fmt.date(r.expiry)].filter(Boolean).join(' · ') || '-') }] : []),
       { key: 'picked_qty', label: 'Kiszedve', align: 'num', render: (l) => fmt.int(l.picked_qty) },
       { key: 'packed_qty', label: 'Csomagolva', align: 'num', render: (l) => fmt.int(l.packed_qty) },
     ];
