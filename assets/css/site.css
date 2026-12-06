@@ -268,6 +268,11 @@ a:hover { text-decoration-thickness: 3px; }
 .btn--dark:active { --btn-bg: #000; --btn-bd: #000; }
 .btn--dark:focus-visible { outline-color: var(--ink-fixed); }
 
+/* secondary action next to a primary one */
+.btn--outline { --btn-bg: transparent; --btn-fg: var(--ink); --btn-bd: var(--ink); }
+.btn--outline:hover { --btn-bg: var(--ink); --btn-fg: var(--paper); --btn-bd: var(--ink); }
+.btn--outline:active { --btn-bg: var(--ink); --btn-fg: var(--paper); --btn-bd: var(--ink); }
+
 .link {
   display: inline-flex;
   align-items: center;
@@ -462,6 +467,7 @@ a:hover { text-decoration-thickness: 3px; }
 
 .site-header__actions { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
 .site-header__cta { display: none; }
+.site-header__portal { display: none; }
 
 .theme-toggle { display: none; }
 .js .theme-toggle { display: grid; }
@@ -554,6 +560,10 @@ a:hover { text-decoration-thickness: 3px; }
   .site-header__cta { display: inline-flex; }
   .js .lang-switch { display: block; }
 }
+@media (min-width: 1200px) {
+  .site-header__portal { display: inline-flex; align-items: center; gap: 0.25rem; }
+  .site-header__portal .icon { width: 1em; height: 1em; }
+}
 @media (min-width: 900px) {
   .nav { display: block; }
   .site-header__actions { margin-left: 0; }
@@ -631,6 +641,7 @@ a:hover { text-decoration-thickness: 3px; }
   gap: 1.5rem;
   container-type: inline-size;
 }
+.hero__actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 .hero__media {
   position: relative;
   grid-column: full-start / full-end;
@@ -1001,6 +1012,7 @@ a:hover { text-decoration-thickness: 3px; }
 .included__media { aspect-ratio: 4 / 3; }
 .included__media img { object-position: 50% 45%; }
 .included__body { display: grid; gap: 0.5rem; }
+.included__action { margin-top: 1.5rem; }
 .included__groups { display: grid; gap: 2.5rem 3rem; }
 .group { display: grid; gap: 1.25rem; align-content: start; }
 @media (min-width: 640px) {
@@ -1009,6 +1021,7 @@ a:hover { text-decoration-thickness: 3px; }
 @media (min-width: 900px) {
   .included { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 5rem; align-items: start; }
   .included__media { position: sticky; top: calc(var(--header-h) + 2rem); aspect-ratio: 4 / 5; }
+  .included--flip { grid-template-columns: minmax(0, 8fr) minmax(0, 4fr); }
 }
 
 .pricing { display: grid; gap: 2.5rem; }

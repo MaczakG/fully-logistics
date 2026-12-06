@@ -1,30 +1,23 @@
 # Fully Logistics website
 
-Marketing site for a fulfillment and contract logistics company. Five pages in seven languages, plain HTML, CSS and JavaScript, no framework and no runtime dependencies.
+Marketing site for a fulfillment and contract logistics company: one Hungarian landing page at fully.hu, plain HTML, CSS and JavaScript, no framework and no runtime dependencies.
 
-The staff app (warehouse management, partners, billing) lives in [`app/`](app/README.md) and is deployed separately to app.fully.hu.
+The staff and client app (warehouse management, partners, billing) lives in [`app/`](app/README.md) and runs at app.fully.hu. The landing links to it from the header, the hero and the portal section.
 
-| Page | Built file (in `dist/`) |
+The page is `dist/index.html`, built from `src/pages/index.html` and the text in `src/i18n/hu.json`. Its sections, each with an anchor for the header menu:
+
+| Section | Anchor |
 | --- | --- |
-| Home | `index.html` |
-| Solutions: Fulfillment (webshops) | `solutions/fulfillment.html` |
-| Solutions: Manufacturers | `solutions/manufacturers.html` |
-| About | `about.html` |
-| Contact | `contact.html` |
+| Hero with the quote and portal buttons | top |
+| Services (átvétel, raktározás, kiszedés, feladás) | `#szolgaltatasok` |
+| The six steps of the goods | `#folyamat` |
+| Client portal (what the client sees and gets by email) | `#portal` |
+| Webshop, courier and billing integrations | `#integraciok` |
+| Pricing structure, no figures | `#arazas` |
+| FAQ | `#gyik` |
+| Quote request form and contact details | `#ajanlat` |
 
-Hungarian is the default language and lives at the root of the site. Every other language has its own folder with the same file names:
-
-| Language | Folder | Text |
-| --- | --- | --- |
-| Magyar (default) | `/` | `src/i18n/hu.json` |
-| Deutsch | `/de/` | `src/i18n/de.json` |
-| English | `/en/` | `src/i18n/en.json` |
-| Español | `/es/` | `src/i18n/es.json` |
-| Français | `/fr/` | `src/i18n/fr.json` |
-| Română | `/ro/` | `src/i18n/ro.json` |
-| Polski | `/pl/` | `src/i18n/pl.json` |
-
-So the German About page is `/de/about.html`. A language switcher in the header (in the menu on phones, and as a row of links in the footer) leads to the same page in the chosen language.
+The earlier pages (`/about`, `/contact`, `/solutions/*`) and the six other languages (`/de/` ... `/ro/`) are gone; `_redirects` sends their old addresses to the landing with a 301.
 
 ## Run it
 
@@ -56,59 +49,47 @@ Edit the sources, then rebuild with `node build.mjs`. The header, footer, icons,
 
 ```
 src/pages/           page structure; text is referenced as {{t.home.hero.lead}} and so on
-src/i18n/<lang>.json all visible text of one language: pages, titles and descriptions, image alt
-                     texts, FAQ (also emitted as schema.org FAQPage data), form and script messages
+src/i18n/hu.json     all visible text: sections, title and description, image alt texts,
+                     FAQ (also emitted as schema.org FAQPage data), form and script messages
 src/partials/        header, footer, brand mark, call-to-action panel
-src/data/site.json   site name, URL, language list, contact details (address, phone, email)
+src/data/site.json   site name, URL, language list, app URL, contact details (address, phone, email)
 src/icons/           Phosphor "bold" icon subset, inlined at build time
 src/images.json      photo manifest (sizes and Unsplash source)
 assets/css/site.css  all styling; colour, type and spacing tokens are at the top
 assets/js/site.js    theme toggle, menus, reveal, counters, tabs, form
 assets/              also holds the images, fonts and favicon; copied into dist/ as they are
 robots.txt           copied into dist/ as it is
+_redirects           301s from the old multi-page and multi-language URLs, copied into dist/
 dist/                the finished site (generated, not committed, never edit by hand)
 wrangler.jsonc       Cloudflare deployment settings
 ```
 
-## Languages
+## Text
 
-**Changing text.** Edit the string in every language file that needs it, then rebuild. All seven files have the same keys in the same order, so the German version of a Hungarian string sits at the same place in `de.json`. Write characters as they are (á, ő, ș, ł, „…”), never as HTML entities, and write a non-breaking space as `\u00a0` (for example between a number and its unit). A few strings carry markup, such as the highlighted word in the home headline: keep the tags.
-
-**The build checks the translations.** Every language file must have exactly the keys, list lengths, HTML tags and `{placeholders}` of `hu.json`, and may not use HTML entities, ASCII double quotes or em and en dashes. A missing or extra string fails the build with the exact key, so no page can go out half translated.
-
-**Adding a language.** Copy `src/i18n/hu.json` to `src/i18n/<code>.json`, translate the values (set `meta.name` to the language's own name and `meta.locale`, for example `it_IT`), add the code to `languages` in `src/data/site.json` and rebuild. The first code in that list is the default language served at the root.
-
-**Numbers** on the statistics are formatted for each language at build time (`98,7%`, `41 860`, `41.860`), and the count-up animation uses the same format. The unit after a figure comes from `units` in the language file.
+Edit the string in `src/i18n/hu.json`, then rebuild. Write characters as they are (á, ő, „…”), never as HTML entities, and write a non-breaking space as `\u00a0`. A few strings carry markup, such as the highlighted words in the hero headline: keep the tags. The build still supports more languages (add a code to `languages` in `src/data/site.json` and a matching file with the same keys), but the site is Hungarian only for now.
 
 ## Replace before launch
 
-Everything below is sample content written to make the design realistic. None of it comes from a real company.
+- **Contact details** in `src/data/site.json`: the address, phone number and the `.example` email address are placeholders. The quote form falls back to that email address, so requests go nowhere until you replace it. The opening hours are text in `common.hours` of `hu.json`.
+- **Commercial claims:** 14:00 cut-off, stock available within 24 hours, returns checked within one working day, first order in about two weeks. Keep only what you commit to.
 
-- **Translations:** the German, English, Spanish, French, Romanian and Polish texts were drafted with AI from the same source. Have a native speaker proofread each language before launch, in particular headlines, the price terms and the contact form.
-
-- **Proof section (home) and facility figures (About):** percentages, parcel counts, floor space, dock doors, staff numbers and the two client quotes with their names.
-- **Commercial claims:** 2 pm cut-off, "no minimum volume", "30 days' notice", three-month start period, 12 hour goods-in time, "first order in about two weeks".
-- **Platform and carrier lists:** Shopify, WooCommerce, Shoprenter, UNAS, Magento, GLS, DPD, Foxpost, MPL, DHL. Keep only what you actually integrate with.
-- **Contact details** in `src/data/site.json`: the address, phone number and the `.example` email address are placeholders. The contact form falls back to that email address, so messages go nowhere until you replace it. The opening hours and the country name are text, so they live in `common.hours` and `common.country` of each language file.
-- **Working day timetable** on About (06:00 to 17:30).
-
-Search the source for `SAMPLE CONTENT` to find the marked blocks.
+The service, portal and integration lists describe what the app in `app/` actually does (couriers, webshops, Billingo, MNB rates, notification reports).
 
 ## Contact form
 
-The form validates inline. To make it send, set `data-endpoint` on the `<form>` in `src/pages/contact.html` to a form service URL (Formspree, Netlify Forms, your own API) and rebuild. Until then it opens the visitor's email app with the request pre-filled, so nothing is ever reported as "sent" when it was not.
+The form validates inline. To make it send, set `data-endpoint` on the `<form>` in the `#ajanlat` section of `src/pages/index.html` to a form service URL (Formspree, Netlify Forms, your own API) and rebuild. Until then it opens the visitor's email app with the request pre-filled, so nothing is ever reported as "sent" when it was not.
 
 ## SEO
 
-`"url"` in `src/data/site.json` is `https://fully.hu`. Change it there (and rebuild) if the domain changes. It is used for the canonical and Open Graph URLs and the `hreflang` links that tell search engines which page is the same content in which language (Hungarian is also the `x-default`). These URLs have no `.html` ending (`/de/about`, `/solutions/fulfillment`, `/de/`), because Cloudflare redirects `about.html` to `about` and search engines should see the final address. On another host, make sure it serves `about.html` at `/about` too (Netlify and GitHub Pages do; Vercel needs `cleanUrls`). Every page sets its `lang` attribute and Open Graph locale. `assets/img/og.jpg` is the social sharing image.
+`"url"` in `src/data/site.json` is `https://fully.hu`. It is used for the canonical and Open Graph URLs. The page sets `lang="hu"` and the Hungarian Open Graph locale. `assets/img/og.jpg` is the social sharing image.
 
 ## Design notes
 
 - **Direction:** industrial and warehouse. Concrete greys, one hi-vis yellow accent (`#E8BE3C`), hazard-stripe and floor-tape details, hard edges everywhere (no rounded corners), signage-weight Archivo type with Geist Mono for small labels.
 - **Themes:** light and dark, following the visitor's system setting, with a manual toggle in the header that remembers the choice. Both are defined once with `light-dark()` tokens.
-- **Motion:** the hero photo lifts like a dock door, content reveals on scroll, statistics count up once. All of it is switched off for visitors who prefer reduced motion, and every page works without JavaScript.
+- **Motion:** the hero photo lifts like a dock door and content reveals on scroll. All of it is switched off for visitors who prefer reduced motion, and every page works without JavaScript.
 - **Fonts** are self-hosted (`assets/fonts/`), so no request goes to Google. **Images** are WebP at three widths with `srcset`.
-- **Checked:** all 35 pages (five pages in seven languages) have no horizontal overflow and no header collisions at 360, 390, 640, 820, 900, 1024, 1280 and 1440 px wide; axe-core reports zero WCAG 2.2 AA violations on all of them in both themes.
+- **Checked:** no horizontal overflow at 390, 960 and 1280 px wide.
 
 ## Credits and licences
 

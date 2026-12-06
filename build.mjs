@@ -45,7 +45,7 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
 const SRC = join(ROOT, 'src');
 const OUT = join(ROOT, 'dist');
 // Files and folders copied verbatim into dist/ (paths relative to the project root).
-const STATIC = ['assets', 'robots.txt'];
+const STATIC = ['assets', 'robots.txt', '_redirects'];
 const read = (p) => readFileSync(p, 'utf8');
 const json = (p) => JSON.parse(read(p));
 
