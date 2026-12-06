@@ -1,5 +1,5 @@
 // The part of Cloudflare's R2 API the app uses, on a local folder (development, tests) or on an
-// S3 bucket (the Lightsail bucket in production).
+// S3 bucket (FILES_DRIVER=s3).
 //
 //   bucket.put(key, value, { httpMetadata: { contentType } }) -> { key, size, etag, httpMetadata }
 //   bucket.get(key)    -> { key, size, etag, httpMetadata, body, arrayBuffer(), text(), json() } or null
@@ -115,7 +115,7 @@ export class DiskBucket {
   }
 }
 
-// ---------------------------------------------------------------- S3 (Lightsail bucket)
+// ---------------------------------------------------------------- S3
 
 const xmlValues = (xml, tag) => [...xml.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'g'))].map((m) => m[1]);
 const unxml = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');

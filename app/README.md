@@ -2,7 +2,7 @@
 
 Raktárkezelő és adminisztrációs rendszer a Fully Logistics munkatársainak: betárolás, megrendelések, komissió, leltár, készlet, rendeléstörténet, fuvarszervezés, partnerek tarifákkal, ajánlatkészítő, havi elszámolás és számlázás, beállítások, felhasználók és jogosultsági mátrix.
 
-**Üzemeltetés: AWS Lightsail** (Frankfurt). Egy Node.js szerver szolgálja ki az API-t és a felületet. Az adatok egy SQLite adatbázisban vannak a szerveren, óránkénti mentéssel. A fájlok (szerződések, címkék, számlák) a Lightsail tárhelyen vannak, a HTTPS-t a Caddy adja. Telepítés, frissítés, domain, mentések: **[deploy/aws/README.md](deploy/aws/README.md)**. A weboldal (fully.hu) ettől függetlenül, a repó gyökeréből települ a Cloudflare-re.
+**Üzemeltetés: saját VPS** (Docker). Egy Node.js szerver szolgálja ki az API-t és a felületet, két példányban: app.fully.hu (éles, a `main` ág) és teszt.fully.hu (a fejlesztési ág). Az adatok egy SQLite adatbázisban, a fájlok (szerződések, címkék, számlák) egy mappában vannak a szerveren, napi mentéssel; a HTTPS-t a Caddy adja. Telepítés, frissítés, mentések: **[deploy/vps/README.md](deploy/vps/README.md)**. A weboldal (fully.hu) ettől függetlenül, a repó gyökeréből települ a Cloudflare-re.
 
 Ugyanez a kód Cloudflare Workers-en (D1, R2) is fut. Ezt az alábbi, „Alternatíva” részben leírt út használja.
 
@@ -10,7 +10,7 @@ Fejlesztői leírás: [DEVELOPING.md](DEVELOPING.md). Partner API dokumentáció
 
 ## Első belépés után
 
-Nyisd meg az alkalmazás címét. Az első indításkor a rendszer a telepítési kódot kéri (AWS-en a `provision.mjs` írja ki), és létrehozza az első adminisztrátort. Utána érdemes a lenti 8. pont sorrendjében haladni (Cégadatok, Raktár, Raktárhelyek, Alap tarifák, Futárok és számlázó, Partnerek, Felhasználók).
+Nyisd meg az alkalmazás címét. Az első indításkor a rendszer a telepítési kódot kéri (a VPS-en a `/opt/fully-wms/app.env` fájlban van, lásd [deploy/vps/README.md](deploy/vps/README.md)), és létrehozza az első adminisztrátort. Utána érdemes a lenti 8. pont sorrendjében haladni (Cégadatok, Raktár, Raktárhelyek, Alap tarifák, Futárok és számlázó, Partnerek, Felhasználók).
 
 ## Telefonon és PDA-n
 
