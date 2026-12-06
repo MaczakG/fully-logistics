@@ -11,7 +11,7 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
 
 | Kérdés | Döntés |
 | --- | --- |
-| Technika | Marad: Node.js + SQLite (Cloudflare Worker-kompatibilis API), sima JS felület, ugyanaz a build és telepítés (AWS Lambda, irodai Docker szerver). |
+| Technika | Marad: Node.js + SQLite (Cloudflare Worker-kompatibilis API), sima JS felület, ugyanaz a build és telepítés (Docker: VPS, irodai szerver). |
 | Régi adatok | Nem költöznek át. Az új verzió új adatbázissal indul (új migrációk 0001-től); éles üzembe állításkor a régi adatbázist félre kell tenni. |
 | Ami megszűnik | Számlázás, ajánlatok, fuvarszervezés és fuvartervező, leltár, rendeléstörténet, partner API (v1), számlázó integráció, beszállítók, a régi demóadatok és a Lightsail telepítés. |
 | Ami marad és átalakul | Bejelentkezés, felhasználók, beállítások, fájltárolás, napló; webshop integrációk (MR1); futár integrációk (CS6, VR). |

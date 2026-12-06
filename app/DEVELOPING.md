@@ -3,7 +3,7 @@
 The app is written as one Cloudflare Worker: `worker/` is the API, `public/` is the single page app (built into `dist/` by `build.mjs`), `migrations/` is the D1 schema. No framework and no runtime dependencies; `wrangler` is the only dev dependency.
 
 It runs in two runtimes from the same code:
-- **Node.js** (production on AWS Lightsail, see `deploy/aws/README.md`): `server/` provides the bindings. `env.DB` is D1's API on a SQLite file (`node:sqlite`), `env.FILES` is R2's API on the Lightsail bucket (S3, own SigV4) or a folder, `env.ASSETS` serves `dist/` with `_headers`, and a minute timer runs the cron schedules. Start: `npm start` (settings in `server/config.mjs`).
+- **Node.js** (production on a VPS with Docker, see `deploy/vps/README.md`): `server/` provides the bindings. `env.DB` is D1's API on a SQLite file (`node:sqlite`), `env.FILES` is R2's API on a folder or an S3 bucket (own SigV4), `env.ASSETS` serves `dist/` with `_headers`, and a minute timer runs the cron schedules. Start: `npm start` (settings in `server/config.mjs`).
 - **Cloudflare Workers** (`wrangler dev` / `wrangler deploy`), with D1, R2 and the assets binding.
 
 Stick to what both have: Web APIs (fetch, Request, Response, crypto.subtle, streams), the D1 calls `prepare/bind/all/first/run/raw/batch`, and the R2 calls `put/get/head/delete/list`.

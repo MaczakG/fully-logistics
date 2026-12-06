@@ -13,7 +13,7 @@ migrációk, a beállító kóddal létrejön az első admin, a belépés műkö
 
 ## Szabályok (kötelező)
 
-- **Nincs AWS.** Az `app/deploy/aws/` szkripteket ne használd.
+- **Nincs AWS.** AWS-telepítés már nincs a repóban.
 - **Titkot soha ne kérj a chatbe** (jelszó, token, kulcs). A titkok a szerveren keletkeznek,
   és a szerveren lévő `.env` fájlban maradnak. Ha a felhasználónak kell beírnia valamit
   (pl. a Cloudflare tunnel tokenjét), azt a szerver termináljába írja (`sudo nano .env`), ne a

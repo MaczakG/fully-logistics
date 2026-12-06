@@ -1,5 +1,5 @@
-// AWS Signature Version 4 for the few AWS calls the app and the deploy scripts make (S3 objects of
-// the Lightsail bucket, the Lightsail API). No SDK: node:crypto and fetch.
+// AWS Signature Version 4 for the S3 calls of the optional S3 file storage (FILES_DRIVER=s3).
+// No SDK: node:crypto and fetch.
 //
 //   const res = await awsFetch(url, { method, headers, body, service: 's3', region, credentials })
 //   credentials: { accessKeyId, secretAccessKey, sessionToken? }
@@ -92,29 +92,4 @@ export function presignS3({ method = 'GET', bucket, region, key, credentials, ex
 export async function awsFetch(url, { method = 'GET', headers = {}, body, service, region, credentials, fetchImpl = fetch } = {}) {
   const { headers: signed } = signRequest({ method, url, headers, body: body ?? '', service, region, credentials });
   return fetchImpl(url, { method, headers: signed, body: body === undefined || method === 'GET' || method === 'HEAD' ? undefined : body });
-}
-
-// The Lightsail JSON API: lightsail('CreateBucket', { ... }) -> parsed JSON, or throws with AWS's message.
-export async function lightsail(action, params, { region, credentials, fetchImpl } = {}) {
-  const url = `https://lightsail.${region}.amazonaws.com/`;
-  const body = JSON.stringify(params || {});
-  const res = await awsFetch(url, {
-    method: 'POST',
-    service: 'lightsail',
-    region,
-    credentials,
-    body,
-    fetchImpl,
-    headers: { 'content-type': 'application/x-amz-json-1.1', 'x-amz-target': `Lightsail_20161128.${action}` },
-  });
-  const text = await res.text();
-  let data = {};
-  try { data = text ? JSON.parse(text) : {}; } catch { data = { message: text }; }
-  if (!res.ok) {
-    const err = new Error(`Lightsail ${action}: ${data.message || data.Message || res.status}`);
-    err.status = res.status;
-    err.code = data.__type || data.code || '';
-    throw err;
-  }
-  return data;
 }
