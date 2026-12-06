@@ -367,44 +367,16 @@
     });
   }
 
-  // The article's page: its photo top left, its data beside it; its stock by location, its codes
-  // and its latest movements under them.
+  // The article's page: its photo top left, its data beside it, its codes under them. Its stock and
+  // movements are on the Készlet and Rendeléstörténet pages.
   async function productPage(root, id) {
-    const [p, stock, moves] = await Promise.all([
-      api.get(`/api/products/${id}`),
-      api.get('/api/stock', { product_id: id }),
-      api.get('/api/movements', { product_id: id }),
-    ]);
+    const p = await api.get(`/api/products/${id}`);
     const meta = FL.state.meta;
-    const reasons = meta.movementReasons || {};
-    const total = stock.items.reduce((a, x) => a + x.qty, 0);
-    const reserved = stock.items.reduce((a, x) => a + (x.reserved || 0), 0);
-    const stockCols = [
-      { key: 'location', label: 'Hely', render: (x) => html`<span class="mono">${x.location}</span>` },
-      { key: 'location_kind', label: 'Helytípus', render: (x) => meta.locationKinds[x.location_kind] },
-      { key: 'unit', label: 'Egység', render: (x) => (x.unit ? html`<span class="mono">${x.unit}</span>` : '') },
-      { key: 'lot', label: 'LOT' },
-      { key: 'expiry', label: 'Lejárat', render: (x) => (x.expiry ? fmt.date(x.expiry) : '') },
-      { key: 'received_on', label: 'Beérkezett', render: (x) => fmt.date(x.received_on) },
-      { key: 'qty', label: 'Mennyiség', align: 'r', cls: 'num', render: (x) => fmt.int(x.qty) },
-      { key: 'reserved', label: 'Foglalt', align: 'r', cls: 'num', render: (x) => (x.reserved ? fmt.int(x.reserved) : '') },
-      { key: 'status', label: 'Állapot', render: (x) => FL.status('stock', x.status) },
-    ];
     const codeCols = [
       { key: 'code', label: 'Kód', render: (b) => html`<span class="mono">${b.code}</span>` },
       { key: 'type', label: 'Típus' },
       { key: 'created_at', label: 'Felvéve', render: (b) => fmt.dateTime(b.created_at) },
       { key: 'del', label: '', cls: 'w-actions', render: (b) => html`<button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="del-code" data-id="${b.id}" aria-label="${b.code} törlése">${FL.icon('trash')}</button>` },
-    ];
-    const moveCols = [
-      { key: 'at', label: 'Időpont', render: (m) => fmt.dateTime(m.at) },
-      { key: 'reason', label: 'Mozgás', render: (m) => reasons[m.reason] || m.reason },
-      { key: 'qty', label: 'Mennyiség', align: 'r', cls: 'num', render: (m) => fmt.int(m.qty) },
-      { key: 'from_code', label: 'Honnan', render: (m) => html`<span class="mono">${m.from_code || ''}</span>` },
-      { key: 'to_code', label: 'Hova', render: (m) => html`<span class="mono">${m.to_code || ''}</span>` },
-      { key: 'unit', label: 'Egység', render: (m) => html`<span class="mono">${m.unit || ''}</span>` },
-      { key: 'lot', label: 'LOT' },
-      { key: 'user_name', label: 'Felhasználó' },
     ];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: `${p.sku} ${p.name}`, crumb: { href: `${BASE}/cikkek`, label: 'Cikkek' }, actions: html`
@@ -426,21 +398,16 @@
             { label: 'Kispolc', value: p.pickfaces.length ? html`<span class="mono">${p.pickfaces.map((l) => l.code).join(', ')}</span>` : '' },
             { label: 'Fogyó készlet jelzés', value: html`${p.alert_qty == null ? html`<span class="muted">nincs beállítva</span>` : `${fmt.int(p.alert_qty)} db szabad készlet alatt`}${gear('Fogyó készlet jelzés beállítása')}` },
             { label: 'Lejárati jelzés', value: html`${p.expiry_alert_days == null ? html`<span class="muted">nincs beállítva</span>` : `${fmt.int(p.expiry_alert_days)} nappal a lejárat előtt`}${gear('Lejárati jelzés beállítása')}` },
-            { label: 'Készlet', value: `${fmt.int(total)} db` },
-            { label: 'Foglalt', value: `${fmt.int(reserved)} db` },
           ])}
         </div>
       </section>
-      <section class="panel"><h2>Készlet helyenként</h2>${ui.table({ caption: 'Készlet helyenként', rows: stock.items, columns: stockCols, empty: 'Nincs készleten.' })}</section>
       <section class="panel"><h2>Vonalkódok</h2>
         ${ui.table({ caption: 'Vonalkódok', rows: p.barcodes, columns: codeCols, empty: 'Nincs kódja: EAN nélküli cikk, dedikált kispolcra kerül, a raktáros név vagy cikkszám alapján keresi.' })}
         <form class="toolbar" data-add-code>
           <div class="field"><label for="bc-new">Új kód</label><input class="input mono" id="bc-new" name="code" autocomplete="off" required></div>
           <div class="field"><label for="bc-type">Típus</label><select class="select" id="bc-type" name="type">${ui.options(meta.barcodeTypes.map((t) => [t, t]), 'EAN-13')}</select></div>
           <div class="actions toolbar__buttons"><button class="btn" type="submit">${FL.icon('plus')}Kód hozzáadása</button></div>
-        </form></section>
-      <section class="panel"><h2>Mozgások</h2>${ui.table({ caption: 'Mozgások', rows: moves.items.slice(0, 100), columns: moveCols, empty: 'Még nem mozgott.' })}
-        ${moves.items.length > 100 ? html`<p class="small muted">A legutóbbi 100 mozgás a ${fmt.int(moves.items.length)}-ból.</p>` : ''}</section>`);
+        </form></section>`);
     const file = root.querySelector('[data-photo-file]');
     file.addEventListener('change', async () => {
       if (!file.files[0]) return;
