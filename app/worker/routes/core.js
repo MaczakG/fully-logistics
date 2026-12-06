@@ -161,7 +161,7 @@ export function register(r) {
 
   // ---------------------------------------------------------------- lookups for pickers
   r.get('/api/lookup/clients', async (ctx) => ({
-    items: await all(ctx.env.DB, `SELECT id, code, name, track_lot, track_expiry, track_serial FROM clients
+    items: await all(ctx.env.DB, `SELECT id, code, name, track_lot, track_expiry, track_serial, tax_number, zip, city, address FROM clients
       WHERE (? = '1' OR active = 1) ORDER BY name`, ctx.query.get('all') || '0'),
   }));
 

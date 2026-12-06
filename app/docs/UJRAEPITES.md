@@ -24,6 +24,7 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
 | Címkék (hely, egység, rekesz) | Böngészőből nyomtatható címkelap (címkenyomtatóra méretezve). |
 | Táblázatok | Minden sor egysoros: nincs második sor a cellában, a hosszú szöveg levágva (…), a teljes szöveg a cella súgójában. |
 | Kézi rendelés | A műszakvezető kézzel is rögzíthet rendelést (ha a webshop nem tudja elküldeni); ugyanúgy foglal, mint a webshopos. |
+| Ügyfélválasztó | Mindenhol, ahol ügyfelet kell választani (szűrők, új átvétel, rendelés, cikk, felhasználó, webshop kapcsolat, kézi eszköz): kereshető lista, mint a managementben. Gépelésre szűr név, kód, adószám, irányítószám, város vagy utca szerint; oszlopok: Név, Adószám, Irsz. Helység, Utca. |
 | Alsó tálca (asztali nézet) | A műszakvezető és az adminisztrátor minden oldal alján: Új megrendelés, Új átvétel, Új visszáru. Az átvétel és a visszáru tételei gépről is beírhatók (cikk kereséssel vagy vonalkódolvasóval, ÁT6 ellenőrzés, eltérés fotóval, karantén hely kódja, lezárás aláírással). |
 | Futárok súlyhatára (CS5) | Alapértékek: GLS 40 kg, DPD 31,5 kg, Foxpost 25 kg, MPL 40 kg, DHL 70 kg (worker/lib/constants.js); a szerződések szerint egyeztetendő. |
 | Kézbesítés követése | A régi „Kézbesítve” állapot megszűnt (nincs a folyamatban); a futár követési API-k a várható visszáruhoz (VR) kellhetnek. |

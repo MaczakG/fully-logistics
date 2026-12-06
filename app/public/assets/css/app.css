@@ -343,6 +343,27 @@ legend { padding: 0; }
 .ac-list li[aria-selected="true"], .ac-list li:hover { background: var(--selected); }
 .ac-list .ac-none { color: var(--text-2); cursor: default; }
 
+/* the client picker (ui.clientPicker), as on the management: a text field, and under it the clients
+   in columns (Név, Adószám, Irsz. Helység, Utca), narrowed by what is typed */
+.cp { position: relative; min-width: 0; }
+.cp-input { width: 100%; }
+.cp-list { position: fixed; z-index: 60; overflow-y: auto; background: #fff; border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16); }
+.cp-row { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.1fr) minmax(0, 1.4fr) minmax(0, 1.6fr); gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line-soft); cursor: pointer; font-size: 0.875rem; }
+.cp-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-head { position: sticky; top: 0; z-index: 1; background: var(--head); color: var(--text-2); cursor: default; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; }
+.cp-row[role="option"]:hover, .cp-row.is-active { background: var(--hover); }
+.cp-row[aria-selected="true"] .cp-name { font-weight: 700; }
+.cp-name { color: var(--text); }
+.cp-tax, .cp-place, .cp-street { color: var(--text-2); }
+.cp-dim { color: var(--text-3) !important; }
+.cp-none { grid-template-columns: 1fr; color: var(--text-2); }
+.cp-nothing { margin: 0; padding: 10px; color: var(--text-3); }
+@media (max-width: 640px) { /* phones: the name on top, the rest under it */
+  .cp-row { grid-template-columns: 1fr 1fr; gap: 2px 10px; }
+  .cp-head { display: none; }
+  .cp-name { grid-column: 1 / -1; font-weight: 600; }
+}
+
 /* ---------- Tables: the full width, every row one line ---------- */
 .table-wrap { position: relative; overflow-x: auto; background: #fff; }
 .table { width: 100%; font-size: 0.8125rem; font-variant-numeric: tabular-nums; border-collapse: separate; border-spacing: 0; } /* separate: sticky heads keep their background */

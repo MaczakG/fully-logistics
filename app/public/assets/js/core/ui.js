@@ -130,7 +130,8 @@
   /* ------------------------------------------------------------ forms
      field({ name, label, type, value, required, options, placeholder, hint, optional, span, attrs, id, rows })
        type: text | number | email | tel | date | time | password | textarea | select | checkbox | hidden | code
-       options (select): [{ value, label }] or [[value, label]]
+       options (select): [{ value, label, data }] or [[value, label]]; data: { key: value } -> data-key="value"
+       a select named client_id (or picker: true) becomes the searchable client picker
        data-type="int" | "num" | "bool" on inputs makes formValues return numbers/booleans */
   let uid = 0;
   ui.field = (f) => {
@@ -146,7 +147,9 @@
     }
     let control;
     if (f.type === 'select') {
-      control = html`<select class="select" ${common}>${ui.options(f.options || [], f.value, f.placeholder)}</select>`;
+      // a client select (client_id) becomes the searchable client picker (ui.clientPicker)
+      const picker = f.picker ?? f.name === 'client_id';
+      control = html`<select class="select" ${common} ${picker ? raw('data-client-picker') : ''}>${ui.options(f.options || [], f.value, f.placeholder)}</select>`;
     } else if (f.type === 'textarea') {
       control = html`<textarea class="textarea" rows="${f.rows || 4}" ${common} placeholder="${f.placeholder || ''}">${f.value ?? ''}</textarea>`;
     } else {
@@ -168,7 +171,7 @@
   ui.options = (list, value, placeholder) => {
     const items = list.map((o) => (Array.isArray(o) ? { value: o[0], label: o[1] } : o));
     return html`${placeholder !== undefined ? html`<option value="">${placeholder}</option>` : ''}${items.map((o) =>
-      html`<option value="${o.value}" ${String(o.value) === String(value ?? '') ? raw('selected') : ''}>${o.label}</option>`)}`;
+      html`<option value="${o.value}" ${String(o.value) === String(value ?? '') ? raw('selected') : ''}${o.data ? Object.entries(o.data).filter(([, v]) => v).map(([k, v]) => html` data-${k}="${v}"`) : ''}>${o.label}</option>`)}`;
   };
 
   // Reads a form into an object. Respects data-type on inputs; unchecked checkboxes are false.
@@ -197,8 +200,9 @@
     let shown = false;
     if (err && err.fields) {
       for (const [name, msg] of Object.entries(err.fields)) {
-        const el = form.querySelector(`[name="${CSS.escape(name)}"]`);
+        let el = form.querySelector(`[name="${CSS.escape(name)}"]`);
         if (!el) continue;
+        if (el.hidden && el.nextElementSibling && el.nextElementSibling.classList.contains('cp')) el = el.nextElementSibling.querySelector('input'); // a client picker
         el.setAttribute('aria-invalid', 'true');
         const box = el.closest('.field') && el.closest('.field').querySelector('.field__error');
         if (box) { box.hidden = false; box.textContent = msg; }
@@ -315,9 +319,10 @@
         if (d.open) api.setBusy(false);
       }
     });
+    ui.enhancePickers(d);
     d.showModal();
     if (opts.onOpen) opts.onOpen(api);
-    const first = form.querySelector('.dialog__body input:not([type="hidden"]), .dialog__body select, .dialog__body textarea');
+    const first = form.querySelector('.dialog__body input:not([type="hidden"]), .dialog__body select:not([hidden]), .dialog__body textarea');
     if (first && !opts.noAutofocus) first.focus();
     return api;
   };
@@ -378,6 +383,155 @@
     return { close };
   };
 
+  /* ------------------------------------------------------------ client picker
+     Every client select (<select data-client-picker>, a field named client_id) as a searchable list,
+     as on the management: a text field showing the chosen client; clicking or typing in it opens the
+     list under it, in columns (Név, Adószám, Irsz. Helység, Utca), narrowed by what is typed (name,
+     code, tax number, postcode, town or street, accents or not). The arrow keys move, Enter picks,
+     Escape closes. The <select> stays (hidden) and carries the value: picking sets it and fires its
+     "change", so the forms and the scripts listening to it work as before. Built for every such
+     select that appears on the page (a MutationObserver below; ui.dialog builds its own first). */
+  const fold = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  let openPicker = null;
+
+  ui.clientPicker = (select) => {
+    if (select.dataset.pickerReady) return;
+    select.dataset.pickerReady = '1';
+    const rows = [...select.options].map((option) => {
+      const d = option.dataset;
+      const name = option.textContent.trim();
+      const place = [d.zip, d.city].filter(Boolean).join(' ');
+      return { option, name, tax: d.tax || '', place, street: d.street || '', haystack: fold([name, d.code, d.tax, place, d.street].join(' ')) };
+    });
+    const empty = rows.find((r) => r.option.value === '');
+    const box = document.createElement('div');
+    box.className = 'cp';
+    const input = document.createElement('input');
+    input.className = 'input cp-input';
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-expanded', 'false');
+    input.setAttribute('aria-autocomplete', 'list');
+    const list = document.createElement('div');
+    list.className = 'cp-list';
+    list.setAttribute('role', 'listbox');
+    list.hidden = true;
+    list.id = `${select.id || `cp${++uid}`}-list`;
+    input.setAttribute('aria-controls', list.id);
+    // the field's label names the text field now
+    if (select.id) {
+      input.id = `${select.id}-kereso`;
+      const label = select.closest('.field') && select.closest('.field').querySelector(`label[for="${CSS.escape(select.id)}"]`);
+      if (label) label.htmlFor = input.id;
+    }
+    select.hidden = true;
+    select.tabIndex = -1;
+    select.after(box);
+    box.append(input, list);
+
+    const PLACEHOLDER = 'Keresés: név, adószám, cím…';
+    const showChosen = () => {
+      const r = rows.find((x) => x.option.value === select.value);
+      input.value = r && r.option.value !== '' ? r.name : '';
+      input.placeholder = empty && (!r || r.option.value === '') ? `${empty.name} · keresés…` : PLACEHOLDER;
+    };
+    let visible = [];
+    let active = -1;
+    const items = () => [...list.querySelectorAll('.cp-row[role="option"]')];
+    const setActive = (i) => {
+      active = i;
+      items().forEach((el, j) => el.classList.toggle('is-active', j === i));
+      const el = items()[i];
+      if (el) { input.setAttribute('aria-activedescendant', el.id); el.scrollIntoView({ block: 'nearest' }); } else input.removeAttribute('aria-activedescendant');
+    };
+    const render = (query) => {
+      const words = fold(query).split(/\s+/).filter(Boolean);
+      visible = rows.filter((r) => r.option.value === '' || words.every((w) => r.haystack.includes(w)));
+      list.innerHTML = String(html`<div class="cp-row cp-head"><span>Név</span><span>Adószám</span><span>Irsz. Helység</span><span>Utca</span></div>
+        ${visible.map((r, i) => html`<div class="cp-row ${r.option.value === '' ? 'cp-none' : ''}" role="option" id="${list.id}-${i}" data-i="${i}" aria-selected="${String(r.option.value === select.value)}">${r.option.value === ''
+    ? html`<span>${r.name}</span>`
+    : [[r.name, 'cp-name'], [r.tax, 'cp-tax'], [r.place, 'cp-place'], [r.street, 'cp-street']].map(([t, cls]) => html`<span class="${cls}${t ? '' : ' cp-dim'}" title="${t}">${t || '-'}</span>`)}</div>`)}
+        ${visible.length === (empty ? 1 : 0) && query.trim() ? html`<p class="cp-nothing">Nincs ilyen ügyfél.</p>` : ''}`);
+      // without a search the chosen one is lit; with one, the first match
+      setActive(query.trim() ? visible.findIndex((r) => r.option.value !== '') : visible.findIndex((r) => r.option.value === select.value));
+    };
+    // the list floats over the page (also over a dialog's edge), under the field, or over it when
+    // there is more room above; as wide as its columns want, within the window
+    const place = () => {
+      const r = input.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth;
+      const vh = window.innerHeight;
+      const width = Math.min(Math.max(r.width, 720), vw - 16);
+      list.style.width = `${width}px`;
+      list.style.left = `${Math.max(8, Math.min(r.left, vw - width - 8))}px`;
+      const below = vh - r.bottom - 10;
+      const above = r.top - 10;
+      const up = below < 220 && above > below;
+      list.style.maxHeight = `${Math.max(160, Math.min(360, up ? above : below))}px`;
+      list.style.top = up ? '' : `${r.bottom + 2}px`;
+      list.style.bottom = up ? `${vh - r.top + 2}px` : '';
+    };
+    const follow = () => { if (!list.hidden) place(); };
+    const close = () => {
+      window.removeEventListener('scroll', follow, true);
+      window.removeEventListener('resize', follow);
+      list.hidden = true;
+      input.setAttribute('aria-expanded', 'false');
+      if (openPicker === close) openPicker = null;
+      showChosen();
+    };
+    const open = (query = '') => {
+      if (openPicker && openPicker !== close) openPicker();
+      openPicker = close;
+      render(query);
+      list.hidden = false;
+      place();
+      window.addEventListener('scroll', follow, true);
+      window.addEventListener('resize', follow);
+      input.setAttribute('aria-expanded', 'true');
+    };
+    const pick = (r) => {
+      const changed = select.value !== r.option.value;
+      select.value = r.option.value;
+      close();
+      input.removeAttribute('aria-invalid');
+      const err = box.closest('.field') && box.closest('.field').querySelector('.field__error');
+      if (err) { err.hidden = true; err.textContent = ''; }
+      if (changed) select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    list.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps the focus
+    list.addEventListener('click', (e) => { const row = e.target.closest('[data-i]'); if (row) pick(visible[Number(row.dataset.i)]); });
+    input.addEventListener('focus', () => { if (list.hidden) showChosen(); input.select(); });
+    input.addEventListener('click', () => { if (list.hidden) open(); });
+    input.addEventListener('input', () => open(input.value));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (list.hidden) { open(); return; }
+        const n = items().length;
+        if (n) setActive(e.key === 'ArrowDown' ? (active + 1) % n : (active - 1 + n) % n);
+      } else if (e.key === 'Enter') {
+        if (!list.hidden) { e.preventDefault(); if (visible[active]) pick(visible[active]); }
+      } else if (e.key === 'Escape') {
+        if (!list.hidden) { e.preventDefault(); e.stopPropagation(); close(); } // not the dialog
+      } else if (e.key === 'Tab') close();
+    });
+    input.addEventListener('blur', () => setTimeout(() => { if (!box.contains(document.activeElement)) close(); }, 120));
+    select.addEventListener('change', showChosen); // a script changed the select
+    showChosen();
+  };
+
+  ui.enhancePickers = (root) => {
+    if (root.matches && root.matches('select[data-client-picker]')) ui.clientPicker(root);
+    if (root.querySelectorAll) root.querySelectorAll('select[data-client-picker]').forEach(ui.clientPicker);
+  };
+  new MutationObserver((records) => {
+    for (const rec of records) for (const n of rec.addedNodes) if (n.nodeType === 1) ui.enhancePickers(n);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('mousedown', (e) => { if (openPicker && !e.target.closest('.cp')) openPicker(); });
+
   /* printLabels([{ code, title, flag, lines: [] }], { width, height }) prints one label per page for a
      label printer (millimetres, default 100 x 50): the code as a Code 128 barcode (vendor/jsbarcode),
      the code in big letters, a title and a few short lines (a dedicated pick face shows its
@@ -406,8 +560,10 @@
     setTimeout(done, 60000);
   };
 
-  // Client <select> options: clientOptions() -> [{ value, label }]
-  ui.clientOptions = async () => (await FL.api.get('/api/lookup/clients')).items.map((c) => ({ value: c.id, label: c.name }));
+  // Client <select> options: clientOptions() -> [{ value, label, data }]; data feeds the picker's columns.
+  ui.clientOptions = async () => (await FL.api.get('/api/lookup/clients')).items.map((c) => ({
+    value: c.id, label: c.name, data: { code: c.code, tax: c.tax_number, zip: c.zip, city: c.city, street: c.address },
+  }));
 
   /* ------------------------------------------------------------ barcode scanning
      scan({ id, label, placeholder }) renders the input; bindScan(root, id, onScan) handles Enter.
