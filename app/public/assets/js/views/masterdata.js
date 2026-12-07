@@ -821,17 +821,18 @@
     });
     // where a packaging is kept: a place added, or moved (its count goes with it), or an empty one
     // given up. The count is shown only: it changes by a BT (putaway) and by packing (CS5).
-    // A place another packaging holds shows its name, the server refuses it.
+    // The place list is in two columns: the place, and the packaging on it (the server refuses one
+    // another packaging holds).
     const holder = new Map(items.flatMap((p) => p.places.map((x) => [x.location_id, p])));
     const stockDialog = (p) => {
       const rows = p.places.length ? p.places.map((x) => ({ from: x.location_id, location_id: String(x.location_id), qty: x.qty })) : [{ from: null, location_id: '', qty: 0 }];
       const options = locs.items.map((l) => {
-        const other = holder.get(l.id);
-        return [l.id, other && other.id !== p.id ? `${l.code} (${other.name})` : l.code];
+        const on = holder.get(l.id);
+        return { value: l.id, label: l.code, data: { c0: l.code, c1: on ? on.name : '' } };
       });
       const row = (r, i) => html`<tr>
         <td class="num et-n muted">${i + 1}.</td>
-        <td>${ui.field({ name: `location_id_${i}`, label: 'Csomagolóanyag-hely', type: 'select', placeholder: 'Válassz helyet', options, value: r.location_id })}</td>
+        <td>${ui.field({ name: `location_id_${i}`, label: 'Csomagolóanyag-hely', type: 'select', placeholder: 'Válassz helyet', options, value: r.location_id, picker: { cols: ['Tárhely', 'Csomagolóanyag'], empty: 'üres' } })}</td>
         <td class="num et-fixed">${fmt.int(r.qty)}</td>
         <td><button class="btn btn--ghost btn--icon" type="button" data-drop="${i}" aria-label="Sor törlése" ${r.qty > 0 ? FL.raw('disabled title="Készletes hely nem törölhető, csak áthelyezhető."') : ''}>${FL.icon('trash')}</button></td>
       </tr>`;

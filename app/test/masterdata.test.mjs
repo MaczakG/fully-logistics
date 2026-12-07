@@ -171,7 +171,7 @@ test('article import: preview, then new and updated articles with their codes', 
   assert.equal((await upload(op, 'Cikkszám;Megnevezés\r\nX;Y\r\n', { preview: 1, client_id: 102 })).status, 403);
 });
 
-test('packaging import: a supplier list updates by name, adds new ones with their place and stock', async () => {
+test('packaging import: a supplier list updates by name, adds new ones with their place, never sets stock', async () => {
   const pk = (who, text, fields = {}) => {
     const f = csv(text);
     for (const [k, v] of Object.entries(fields)) f.append(k, String(v));
@@ -187,20 +187,19 @@ test('packaging import: a supplier list updates by name, adds new ones with thei
     'Buborékfólia;Fólia;;;;;',
     'Futártasak L;Boríték;32,5x42,5;15;40;B-01-01;10',
     'Doboz M;;;;;ANYAG-01;5',
-    'Papír töltőanyag;;;;;;12',
     ';Doboz;;;;;',
   ].join('\r\n');
   const pre = ok(await pk(admin, text, { preview: 1 }));
-  assert.deepEqual([pre.rows, pre.valid, pre.created, pre.updated], [10, 4, 2, 2]);
-  assert.deepEqual(pre.errors.map((e) => e.line), [6, 7, 8, 9, 10, 11]);
+  assert.deepEqual([pre.rows, pre.valid, pre.created, pre.updated], [9, 4, 2, 2]);
+  assert.deepEqual(pre.errors.map((e) => e.line), [6, 7, 8, 9, 10]);
   const msg = pre.errors.map((e) => e.message);
   assert.match(msg[0], /Futártasak XL: új csomagolóanyagnál a típus kötelező/);
   assert.match(msg[1], /ismeretlen típus: Fólia/);
   assert.match(msg[2], /B-01-01 nem csomagolóanyag-hely/);
   assert.match(msg[3], /ANYAG-01 helyen Doboz S van/);
-  assert.match(msg[4], /a készlethez add meg a raktárhelyet is/);
-  assert.match(msg[5], /Hiányzik a megnevezés/);
-  assert.deepEqual(pre.warnings.map((w) => w.message), ['Futártasak S: új csomagolóanyag-hely készül (ANYAG-06).', 'Futártasak M: új csomagolóanyag-hely készül (ANYAG-07).']);
+  assert.match(msg[4], /Hiányzik a megnevezés/);
+  // an old file with a Készlet column: skipped with a warning, stock comes in by putaway (BT) alone
+  assert.deepEqual(pre.warnings.map((w) => w.message), ['A Készlet oszlopot nem vesszük figyelembe: a készlet csak betárolással (BT) kerül be.', 'Futártasak S: új csomagolóanyag-hely készül (ANYAG-06).', 'Futártasak M: új csomagolóanyag-hely készül (ANYAG-07).']);
   assert.equal((await srv.query("SELECT COUNT(*) AS n FROM packaging WHERE name LIKE 'Futártasak%'"))[0].n, 0, 'the preview saves nothing');
 
   assert.equal(ok(await pk(admin, text, { preview: 0 })).imported, 4);
@@ -209,14 +208,14 @@ test('packaging import: a supplier list updates by name, adds new ones with thei
   assert.deepEqual([by('Doboz S').weight_g, by('Doboz S').list_price, by('Doboz S').size, by('Doboz S').qty], [63, 77, '20x15x10', 500], 'only the columns filled in');
   assert.deepEqual([by('Doboz L').list_price, by('Doboz L').locations, by('Doboz L').qty], [278, 'ANYAG-02', 80], 'its place, the count stays');
   assert.deepEqual([by('Futártasak S').kind, by('Futártasak S').size, by('Futártasak S').weight_g, by('Futártasak S').locations, by('Futártasak S').qty, by('Futártasak S').active],
-    ['envelope', '17,5x25,5', 5, 'ANYAG-06', 300, true]);
+    ['envelope', '17,5x25,5', 5, 'ANYAG-06', 0, true]);
   assert.deepEqual([by('Futártasak M').list_price, by('Futártasak M').locations, by('Futártasak M').qty], [26.5, 'ANYAG-07', 0]);
   assert.deepEqual(await srv.query("SELECT code, kind FROM locations WHERE code IN ('ANYAG-06', 'ANYAG-07') ORDER BY code"), [{ code: 'ANYAG-06', kind: 'packaging' }, { code: 'ANYAG-07', kind: 'packaging' }]);
 
-  // again: the count and the state change, nothing is added twice
+  // again: the state changes, the count does not, nothing is added twice
   ok(await pk(admin, 'Megnevezés;Raktárhely;Készlet (db);Aktív\r\nFutártasak S;ANYAG-06;250;nem\r\n', { preview: 0 }));
   list = ok(await op.get('/api/packaging')).items;
-  assert.deepEqual([by('Futártasak S').qty, by('Futártasak S').active, list.filter((p) => p.name === 'Futártasak S').length], [250, false, 1]);
+  assert.deepEqual([by('Futártasak S').qty, by('Futártasak S').active, list.filter((p) => p.name === 'Futártasak S').length], [0, false, 1]);
   // the operator may not import; a file without Megnevezés is refused
   assert.equal((await op.post('/api/packaging/import', csv('Megnevezés\r\nX\r\n'))).status, 403);
   assert.equal((await admin.post('/api/packaging/import', csv('Név nélkül;Ár\r\nX;1\r\n'))).status, 400);

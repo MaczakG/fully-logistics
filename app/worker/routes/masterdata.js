@@ -254,8 +254,9 @@ const PACKAGING = {
 // The packaging list from a CSV file (a supplier's price list, say). Megnevezés is required; a row
 // whose name is already in the list (case does not matter) updates it with the columns filled in,
 // any other row adds a new one (then Típus is required too). Raktárhely links it to a packaging
-// location, made if there is none with that code; Készlet sets how many are there (empty: an
-// existing count stays, a new place starts at 0). preview=1 only checks.
+// location, made if there is none with that code (a new place starts at 0, an existing count
+// stays). There is no stock column: stock comes in by putaway (BT) alone, so a Készlet column
+// left in an old file is skipped with a warning. preview=1 only checks.
 const PACKAGING_IMPORT_FIELDS = Object.fromEntries(PACKAGING_IMPORT_COLUMNS.flatMap(([field, label, more]) =>
   [normalizeHeader(label), ...more].map((h) => [h, field])));
 const KIND_WORDS = {
@@ -284,6 +285,9 @@ async function checkPackagingImport(ctx, headers, records) {
   const rows = [];
   const errors = [];
   const warnings = [];
+  if (headers.some((h) => ['keszlet', 'keszlet_db', 'qty'].includes(h))) {
+    warnings.push({ line: 1, message: 'A Készlet oszlopot nem vesszük figyelembe: a készlet csak betárolással (BT) kerül be.' });
+  }
   for (const raw of records) {
     const rec = {};
     headers.forEach((h, i) => { if (fields[i] && rec[fields[i]] === undefined) rec[fields[i]] = String(raw[h] ?? '').trim(); });
@@ -335,12 +339,6 @@ async function checkPackagingImport(ctx, headers, records) {
       places.add(code);
       row.location = { id: loc ? loc.id : null, code: loc ? loc.code : code };
     }
-    if (rec.qty) {
-      const n = importNumber(rec.qty, { int: true, max: 10000000 });
-      if (!rec.location) problems.push('a készlethez add meg a raktárhelyet is');
-      else if (n === null) problems.push(`hibás készlet: ${rec.qty}`);
-      else row.qty = n;
-    }
     if (problems.length) { errors.push({ line, message: `${name}: ${problems.join('; ')}.` }); continue; }
     if (row.location && !row.location.id) warnings.push({ line, message: `${name}: új csomagolóanyag-hely készül (${row.location.code}).` });
     rows.push(row);
@@ -378,8 +376,8 @@ async function importPackaging(ctx) {
       locationId = res.meta.last_row_id;
       places++;
     }
-    if (r.qty === undefined) await run(db, 'INSERT INTO packaging_stock (location_id, packaging_id, qty) VALUES (?, ?, 0) ON CONFLICT (location_id) DO NOTHING', locationId, id);
-    else await run(db, 'INSERT INTO packaging_stock (location_id, packaging_id, qty) VALUES (?, ?, ?) ON CONFLICT (location_id) DO UPDATE SET qty = excluded.qty', locationId, id, r.qty);
+    // Only the place is assigned: stock comes in by putaway (BT) alone, so an existing count stays.
+    await run(db, 'INSERT INTO packaging_stock (location_id, packaging_id, qty) VALUES (?, ?, 0) ON CONFLICT (location_id) DO NOTHING', locationId, id);
   }
   await packagingAlerts(ctx, touched);
   await audit(ctx, { module: 'packaging', action: 'import', entity: 'packaging',

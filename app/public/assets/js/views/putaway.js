@@ -502,17 +502,19 @@
     const active = packs.filter((p) => p.active);
     const holder = new Map(packs.flatMap((p) => p.places.map((x) => [x.location_id, p])));
     const blank = () => ({ packaging_id: '', qty: '', location_id: '' });
+    const LOC_COLS = { cols: ['Tárhely', 'Csomagolóanyag'], empty: 'üres' };
     const rows = [blank()];
     let box = null;
-    const locOptions = (r) => locs.items.map((l) => {
-      const other = holder.get(l.id);
-      return [l.id, other && String(other.id) !== String(r.packaging_id) ? `${l.code} (${other.name})` : l.code];
+    // in two columns: the place, and the packaging on it (the server refuses one another packaging holds)
+    const locOptions = () => locs.items.map((l) => {
+      const on = holder.get(l.id);
+      return { value: l.id, label: l.code, data: { c0: l.code, c1: on ? on.name : '' } };
     });
     const row = (r, i) => html`<tr>
       <td class="num et-n muted">${i + 1}.</td>
       <td>${ui.field({ name: `packaging_id_${i}`, label: 'Csomagolóanyag', type: 'select', placeholder: 'Válassz', options: active.map((p) => [p.id, p.size ? `${p.name} (${p.size})` : p.name]), value: r.packaging_id })}</td>
       <td>${ui.field({ name: `qty_${i}`, label: 'Mennyiség (db)', type: 'number', int: true, min: 1, value: r.qty })}</td>
-      <td>${ui.field({ name: `location_id_${i}`, label: 'Hely', type: 'select', placeholder: 'Válassz helyet', options: locOptions(r), value: r.location_id })}</td>
+      <td>${ui.field({ name: `location_id_${i}`, label: 'Hely', type: 'select', placeholder: 'Válassz helyet', options: locOptions(), value: r.location_id, picker: LOC_COLS })}</td>
       <td><button class="btn btn--ghost btn--icon" type="button" data-drop="${i}" aria-label="Sor törlése" ${rows.length === 1 ? 'disabled' : ''}>${FL.icon('trash')}</button></td>
     </tr>`;
     const keep = () => rows.forEach((r, i) => {

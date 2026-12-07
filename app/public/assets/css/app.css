@@ -450,7 +450,8 @@ legend { padding: 0; }
 .cp-row[role="option"]:hover, .cp-row.is-active { background: var(--hover); }
 .cp-row[aria-selected="true"] .cp-name { font-weight: 700; }
 .cp-name { color: var(--text); }
-.cp-tax, .cp-place, .cp-street { color: var(--text-2); }
+.cp-tax, .cp-place, .cp-street, .cp-sub { color: var(--text-2); }
+.cp--cols-2 .cp-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); } /* Tárhely, Csomagolóanyag */
 .cp-dim { color: var(--text-3) !important; }
 .cp-none { grid-template-columns: 1fr; color: var(--text-2); }
 .cp-nothing { margin: 0; padding: 10px; color: var(--text-3); }

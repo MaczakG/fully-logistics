@@ -285,7 +285,9 @@
      field({ name, label, type, value, required, options, placeholder, hint, optional, span, attrs, id, rows })
        type: text | number | email | tel | date | time | password | textarea | select | checkbox | hidden | code
        options (select): [{ value, label, data }] or [[value, label]]; data: { key: value } -> data-key="value"
-       a select named client_id (or picker: true) becomes the searchable client picker
+       a select named client_id (or picker: true) becomes the searchable client picker;
+       picker: { cols: ['Tárhely', 'Csomagolóanyag'], empty } the same list in the columns given, each
+       option's cells in data: { c0, c1, ... } (an empty cell shows empty, default "-")
        data-type="int" | "num" | "bool" on inputs makes formValues return numbers/booleans */
   let uid = 0;
   ui.field = (f) => {
@@ -303,7 +305,8 @@
     if (f.type === 'select') {
       // a client select (client_id) becomes the searchable client picker (ui.clientPicker)
       const picker = f.picker ?? f.name === 'client_id';
-      control = html`<select class="select" ${common} ${picker ? raw('data-client-picker') : ''}>${ui.options(f.options || [], f.value, f.placeholder)}</select>`;
+      const cols = picker && picker.cols ? html` data-cols="${picker.cols.join('|')}" data-cols-empty="${picker.empty || ''}"` : '';
+      control = html`<select class="select" ${common} ${picker ? raw('data-client-picker') : ''}${cols}>${ui.options(f.options || [], f.value, f.placeholder)}</select>`;
     } else if (f.type === 'textarea') {
       control = html`<textarea class="textarea" rows="${f.rows || 4}" ${common} placeholder="${f.placeholder || ''}">${f.value ?? ''}</textarea>`;
     } else {
@@ -595,22 +598,30 @@
      code, tax number, postcode, town or street, accents or not). The arrow keys move, Enter picks,
      Escape closes. The <select> stays (hidden) and carries the value: picking sets it and fires its
      "change", so the forms and the scripts listening to it work as before. Built for every such
-     select that appears on the page (a MutationObserver below; ui.dialog builds its own first). */
+     select that appears on the page (a MutationObserver below; ui.dialog builds its own first).
+     A select with data-cols="A|B" is the same list in those columns (cells from data-c0, data-c1),
+     e.g. the packaging places: Tárhely, Csomagolóanyag. */
   const fold = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   let openPicker = null;
 
   ui.clientPicker = (select) => {
     if (select.dataset.pickerReady) return;
     select.dataset.pickerReady = '1';
+    const heads = select.dataset.cols ? select.dataset.cols.split('|') : null;
     const rows = [...select.options].map((option) => {
       const d = option.dataset;
       const name = option.textContent.trim();
+      if (heads) {
+        const cells = heads.map((h, k) => d[`c${k}`] || '');
+        // an empty cell is found by its word too ("üres": the free places)
+        return { option, name, cells, haystack: fold([name, ...cells.map((c) => c || select.dataset.colsEmpty)].join(' ')) };
+      }
       const place = [d.zip, d.city].filter(Boolean).join(' ');
       return { option, name, tax: d.tax || '', place, street: d.street || '', haystack: fold([name, d.code, d.tax, place, d.street].join(' ')) };
     });
     const empty = rows.find((r) => r.option.value === '');
     const box = document.createElement('div');
-    box.className = 'cp';
+    box.className = heads ? `cp cp--cols cp--cols-${heads.length}` : 'cp';
     const input = document.createElement('input');
     input.className = 'input cp-input';
     input.type = 'text';
@@ -636,7 +647,7 @@
     select.after(box);
     box.append(input, list);
 
-    const PLACEHOLDER = 'Keresés: név, adószám, cím…';
+    const PLACEHOLDER = heads ? 'Keresés…' : 'Keresés: név, adószám, cím…';
     const showChosen = () => {
       const r = rows.find((x) => x.option.value === select.value);
       input.value = r && r.option.value !== '' ? r.name : '';
@@ -654,11 +665,14 @@
     const render = (query) => {
       const words = fold(query).split(/\s+/).filter(Boolean);
       visible = rows.filter((r) => r.option.value === '' || words.every((w) => r.haystack.includes(w)));
-      list.innerHTML = String(html`<div class="cp-row cp-head"><span>Név</span><span>Adószám</span><span>Irsz. Helység</span><span>Utca</span></div>
+      const blank = (heads && select.dataset.colsEmpty) || '-';
+      const cells = (r) => (heads ? r.cells.map((t, k) => [t, k ? 'cp-sub' : 'cp-name'])
+        : [[r.name, 'cp-name'], [r.tax, 'cp-tax'], [r.place, 'cp-place'], [r.street, 'cp-street']]);
+      list.innerHTML = String(html`<div class="cp-row cp-head">${(heads || ['Név', 'Adószám', 'Irsz. Helység', 'Utca']).map((h) => html`<span>${h}</span>`)}</div>
         ${visible.map((r, i) => html`<div class="cp-row ${r.option.value === '' ? 'cp-none' : ''}" role="option" id="${list.id}-${i}" data-i="${i}" aria-selected="${String(r.option.value === select.value)}">${r.option.value === ''
     ? html`<span>${r.name}</span>`
-    : [[r.name, 'cp-name'], [r.tax, 'cp-tax'], [r.place, 'cp-place'], [r.street, 'cp-street']].map(([t, cls]) => html`<span class="${cls}${t ? '' : ' cp-dim'}" title="${t}">${t || '-'}</span>`)}</div>`)}
-        ${visible.length === (empty ? 1 : 0) && query.trim() ? html`<p class="cp-nothing">Nincs ilyen ügyfél.</p>` : ''}`);
+    : cells(r).map(([t, cls]) => html`<span class="${cls}${t ? '' : ' cp-dim'}" title="${t}">${t || blank}</span>`)}</div>`)}
+        ${visible.length === (empty ? 1 : 0) && query.trim() ? html`<p class="cp-nothing">${heads ? 'Nincs találat.' : 'Nincs ilyen ügyfél.'}</p>` : ''}`);
       // without a search the chosen one is lit; with one, the first match
       setActive(query.trim() ? visible.findIndex((r) => r.option.value !== '') : visible.findIndex((r) => r.option.value === select.value));
     };
@@ -668,7 +682,7 @@
       const r = input.getBoundingClientRect();
       const vw = document.documentElement.clientWidth;
       const vh = window.innerHeight;
-      const width = Math.min(Math.max(r.width, 720), vw - 16);
+      const width = Math.min(Math.max(r.width, heads ? 180 * heads.length : 720), vw - 16);
       list.style.width = `${width}px`;
       list.style.left = `${Math.max(8, Math.min(r.left, vw - width - 8))}px`;
       const below = vh - r.bottom - 10;

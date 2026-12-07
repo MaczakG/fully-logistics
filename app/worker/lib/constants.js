@@ -175,7 +175,6 @@ export const PACKAGING_IMPORT_COLUMNS = [
   ['weight_g', 'Súly (g)', ['suly', 'suly_g_db', 'weight_g']],
   ['list_price', 'Listaár (nettó Ft/db)', ['listaar', 'listaar_netto', 'netto_ar_ft_db', 'netto_ar', 'ar', 'list_price']],
   ['location', 'Raktárhely', ['hely', 'helykod', 'csomagoloanyag_hely', 'location']],
-  ['qty', 'Készlet (db)', ['keszlet', 'qty']],
   ['active', 'Aktív', ['aktiv', 'active']],
 ];
 
