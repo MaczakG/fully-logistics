@@ -67,7 +67,7 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
 - **Visszáru** (`returns`, `return_lines`): futárcímke, rendelés, tételenként értékesíthető-e, fotók,
   ügyfél döntése.
 - **Áttár feladat** (`transfer_tasks`): utántöltés (sürgős jelöléssel).
-- **Csomagolóanyag** (`packaging`, `packaging_stock`): típus, méret, súly, listaár (ügyfélár: + `packaging_markup_pct`, raklapos ár: − `packaging_pallet_discount_pct`, mindkettő a `billing` beállításban), raktárhely, készlet;
+- **Csomagolóanyag** (`packaging`, `packaging_stock`): típus, méret, súly, listaár (ügyfélár: + `clients.packaging_markup_pct`, migráció 0022, ha üres, a `billing` beállítás `packaging_markup_pct`-je; raklapos ár: − `packaging_pallet_discount_pct`), raktárhely, készlet;
   CSV import (`POST /api/packaging/import`, előbb ellenőrzés): megnevezés szerint frissít, a hiányzó helyet létrehozza;
   helyei és készlete a Hely és készlet ablakban (`PUT /api/packaging/:id/locations`); beszerzés a csomagolóanyag BT-vel (`putaway_packaging`).
 - **Teendő** (`todos`): műszakvezetőnek vagy ügyfélnek; döntéssel zárul.

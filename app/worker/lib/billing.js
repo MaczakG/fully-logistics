@@ -68,10 +68,11 @@ export const inboundStmt = (ctx, receipt, line) => entryStmt(ctx, {
 });
 
 // CS2 and CS5, when the order is packed: the pieces above the first, and every packaging piece of
-// its parcels at its list price plus the markup of the day (rows already made keep their price).
+// its parcels at its list price plus the client's markup of the day (rows already made keep their
+// price).
 export async function packedStmts(ctx, order) {
   const db = ctx.env.DB;
-  const { markup_pct: markup } = await packagingPricing(ctx.env);
+  const { pct: markup } = await clientPackagingMarkup(ctx.env, order.client_id);
   const pieces = (await first(db, 'SELECT COALESCE(SUM(packed_qty), 0) AS n FROM order_lines WHERE order_id = ?', order.id)).n;
   const out = [];
   if (pieces > 1) out.push(entryStmt(ctx, { clientId: order.client_id, item: 'extra_piece', qty: pieces - 1, refType: 'order', refId: order.id, refNumber: order.number, key: `extra:${order.id}` }));
@@ -218,6 +219,13 @@ export const packagingPalletPrice = (list, pct) => round2((Number(list) || 0) * 
 export async function packagingPricing(env) {
   const s = { ...BILLING_DEFAULTS, ...((await getSetting(env.DB, SETTINGS_KEY, {})) || {}) };
   return { markup_pct: Number(s.packaging_markup_pct) || 0, pallet_discount_pct: Number(s.packaging_pallet_discount_pct) || 0 };
+}
+// The markup a client pays: its own (Tarifák) if set, else the general one.
+export async function clientPackagingMarkup(env, clientId) {
+  const general = (await packagingPricing(env)).markup_pct;
+  const c = await first(env.DB, 'SELECT packaging_markup_pct AS pct FROM clients WHERE id = ?', clientId);
+  const own = c && c.pct != null ? Number(c.pct) : null;
+  return { pct: own ?? general, own, general };
 }
 
 export async function billingSettings(env) {

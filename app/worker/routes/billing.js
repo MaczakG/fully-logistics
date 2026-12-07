@@ -3,6 +3,7 @@
 //   GET  /api/clients/:id/prices                 the price table: every fee item, its current price and history
 //   POST /api/clients/:id/prices                 { item, price, valid_from }   a price from a day, in the client's currency (admin)
 //   DELETE /api/prices/:id                       a price not used by a closed month (admin)
+//   PUT  /api/clients/:id/packaging-markup       { pct }  the client's packaging markup; null: the general one (admin)
 //   GET  /api/billing?period=YYYY-MM             the month of every client: amount, missing prices, state, margin
 //   GET  /api/billing/:clientId/:period          a client's month: lines, ledger rows, state
 //   POST /api/billing/:clientId/:period/entries  { item: custom_work | inventory | correction, day, qty, amount, note }
@@ -24,7 +25,7 @@ import { budapestDate, isDate, monthRange, nowIso } from '../lib/time.js';
 import { maskCredentials } from '../lib/crypto.js';
 import { registerJob } from '../cron.js';
 import {
-  BILLING_DEFAULTS, billingSettings, computeStatement, feeItem, feeItemsWithTypes, issueInvoice, locationTypes, marginOf, monthOver, pricesOf, priceOn, saveBillingSettings,
+  BILLING_DEFAULTS, billingSettings, clientPackagingMarkup, computeStatement, feeItem, feeItemsWithTypes, issueInvoice, locationTypes, marginOf, monthOver, pricesOf, priceOn, saveBillingSettings,
   statementRow, storageSnapshot, testBilling,
 } from '../lib/billing.js';
 import { FOREIGN, fxFor, invoiceOpen, latestRates, rateTypeLabel, ratesJob, refreshRates, spreadOf } from '../lib/fx.js';
@@ -94,6 +95,7 @@ export function register(r) {
       fx_rate_type: c.fx_rate_type || 'mid',
       fx_label: rateTypeLabel(c.fx_rate_type || 'mid', await spreadOf(db)),
       other_currency: prices.filter((p) => p.currency !== (c.currency || 'HUF') && (p.valid_from > today || priceOn(prices, p.item, today) === p)).length,
+      packaging_markup: await clientPackagingMarkup(ctx.env, c.id),
       items: (await feeItemsWithTypes(db)).map((f) => ({
         ...f,
         current: f.listPrice ? null : priceOn(prices, f.key, today),
@@ -122,6 +124,19 @@ export function register(r) {
     c.id, d.item, d.price, d.currency, d.valid_from, ctx.user.id);
     await audit(ctx, { module: 'billing', action: 'price', entity: 'client', entityId: c.id, summary: `Ár: ${c.name}, ${feeItem(d.item, await locationTypes(db)).label} ${d.price} ${d.currency} ${d.valid_from}-tól` });
     return { ok: true };
+  }, { roles: ADMIN });
+
+  // Csomagolóanyag felára (Tarifák): the percentage on the list price this client pays for packaging,
+  // from the next packed parcel on; null gives the client the general markup again.
+  r.put('/api/clients/:id/packaging-markup', async (ctx) => {
+    const db = ctx.env.DB;
+    const c = await clientOf(db, ctx.params.id);
+    const body = await ctx.body();
+    const d = validate({ pct: body.pct === '' ? null : body.pct }, { pct: { type: 'num', min: 0, max: 1000, nullable: true } });
+    const pct = d.pct ?? null;
+    await run(db, 'UPDATE clients SET packaging_markup_pct = ? WHERE id = ?', pct, c.id);
+    await audit(ctx, { module: 'billing', action: 'price', entity: 'client', entityId: c.id, summary: `Csomagolóanyag felára: ${c.name}, ${pct === null ? 'az általános' : `${pct} %`}` });
+    return clientPackagingMarkup(ctx.env, c.id);
   }, { roles: ADMIN });
 
   r.delete('/api/prices/:id', async (ctx) => {

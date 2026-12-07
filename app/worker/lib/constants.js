@@ -106,7 +106,7 @@ export const FEE_ITEMS = [
   { key: 'inbound_piece', label: 'Áruátvétel, darab', unit: 'darab', step: 'ÁT4' },
   { key: 'order_base', label: 'Rendelés alapdíj', unit: 'rendelés', step: 'CS8', note: 'Tartalmazza az első tételt és a futárdíjat.' },
   { key: 'extra_piece', label: 'További darab', unit: 'darab', step: 'CS2', note: 'Az első tétel felett.' },
-  { key: 'packaging', label: 'Csomagolóanyag', unit: 'darab', step: 'CS5', listPrice: true, note: 'Listaár + csomagolóanyag-felár (Törzsadatok > Csomagolóanyagok, Számlázás beállításai).' },
+  { key: 'packaging', label: 'Csomagolóanyag', unit: 'darab', step: 'CS5', listPrice: true, note: 'Listaár (Csomagolóanyagok) + felár: az ügyfél saját felára, ha meg van adva, különben az általános (Számlázás beállításai).' },
   { key: 'return_package', label: 'Visszáru', unit: 'csomag', step: 'VR1' },
   { key: 'return_line', label: 'Visszáru tétel', unit: 'tétel', step: 'VR4' },
   { key: 'return_decision', label: 'Ügyféldöntés végrehajtása', unit: 'eset', step: 'VR7', note: 'Selejt, visszaküldés, B-áru.' },

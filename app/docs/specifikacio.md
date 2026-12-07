@@ -339,7 +339,7 @@ Elv: minden díjtétel automatikusan keletkezik a már meglévő szkennelésekb�
 | Áruátvétel | raklap / doboz / darab | ÁT4 (választott egység) | eltéréskezelés, jegyzőkönyv, új cikk felvétele, súlymérés: díjmentes |
 | Rendelés alapdíj | rendelés | CS8 (feladva) | tartalmazza az első tételt és a futárdíjat (a szerződés szerint) |
 | További darab | darab | CS2 | az első tétel felett |
-| Csomagolóanyag | darab, listaár + felár | CS5 | a felár % a Számlázás beállításai között állítható (alapból 0) |
+| Csomagolóanyag | darab, listaár + felár | CS5 | felár: az ügyfél saját felára (Tarifák), ha nincs, az általános (Számlázás beállításai, alapból 0) |
 | Visszáru | csomag | VR1 | |
 | Visszáru tétel | tétel | VR4 | |
 | Ügyféldöntés végrehajtása | eset | VR7 | selejt / visszaküldés / B-áru |
@@ -352,7 +352,7 @@ Elv: minden díjtétel automatikusan keletkezik a már meglévő szkennelésekb�
 - Ügyfelenkénti díjtábla: díjtétel, nettó egységár, pénznem, érvényesség kezdete.
 - Díjtétel-napló: minden számlázható esemény automatikusan keletkezik: ügyfél, díjtétel, mennyiség, forrás lépés, dátum, hivatkozás (átvétel-, rendelés-, visszáruszám). Kézzel csak egyedi munka és korrekció rögzíthető (adminisztrátor, indoklással).
 - Tárolás: **helyalapú**. Éjjeli pillanatkép (00:00) a foglalt helyekről helytípusonként; a havi díj a napi díjak összege. **Egy hely egy ügyfélé, vegyes hely nem engedett** (BT3 helyjavaslat és SZ3 célhely-szabály is ezt érvényesíti).
-- Csomagolóanyag: az ár a beszállító nettó listaára (Csomagolóanyagok). Az ügyfél a listaár + **felár** összegét fizeti; a felár %-a a Számlázás beállításai között állítható, a már elszámolt darabok megtartják az árukat. Ugyanott állítható a **raklapkedvezmény** (alapból 10 %, Frogpack): teli raklap vásárlásakor ennyivel olcsóbb a listaárnál. A Csomagolóanyagok listája mindkettőt mutatja (Raklapos ár, Ügyfélár).
+- Csomagolóanyag: az ár a beszállító nettó listaára (Csomagolóanyagok). Az ügyfél a listaár + **felár** összegét fizeti. A felár %-a ügyfelenként az ügyfél **Tarifák** fülén (Csomagolóanyag sor, Felár gomb, adminisztrátor) adható meg; ahol nincs megadva, az általános felár érvényes (Számlázás beállításai). A már elszámolt darabok megtartják az árukat. Ugyanott állítható a **raklapkedvezmény** (alapból 10 %, Frogpack): teli raklap vásárlásakor ennyivel olcsóbb a listaárnál. A Csomagolóanyagok listája mindkettőt mutatja (Raklapos ár, Ügyfélár).
 - Futárdíj: nincs külön díjtétel, a szerződés szerinti rendelés alapdíjba van kalkulálva. A futár valós költsége belső kimutatásként rögzül (CS6), hogy a fedezet látszódjon.
 - Havi zárás: ügyfelenkénti összesítő → adminisztrátori ellenőrzés és korrekció → számla a **Billingóba, API-n**.
 - Ügyfélportál (díjmentes): az aktuális havi költség menet közben, tételes bontásban.

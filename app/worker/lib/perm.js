@@ -154,6 +154,7 @@ export const ROUTE_PERMS = {
   'GET /api/couriers': 'couriers.view', 'PUT /api/couriers/:code': 'couriers.edit', 'POST /api/couriers/:code/test': 'couriers.edit',
 
   'GET /api/clients/:id/prices': 'prices.view', 'POST /api/clients/:id/prices': 'prices.edit', 'DELETE /api/prices/:id': 'prices.edit',
+  'PUT /api/clients/:id/packaging-markup': 'prices.edit',
   'GET /api/billing': 'billing.view', 'GET /api/billing/:clientId/:period': 'billing.view', 'POST /api/billing/:clientId/:period/entries': 'billing.entries',
   'DELETE /api/billing-entries/:id': 'billing.entry_delete', 'POST /api/billing/:clientId/:period/approve': 'billing.approve',
   'POST /api/billing/:clientId/:period/reopen': 'billing.approve', 'POST /api/billing/:clientId/:period/invoice': 'billing.invoice',

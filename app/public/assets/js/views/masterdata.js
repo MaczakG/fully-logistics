@@ -229,20 +229,23 @@
   }
 
   // Díjtábla (12.): every fee item with its unit, the step it comes from, the price valid today and
-  // the next one if set; a new price from a day on (administrator). Packaging is at its list price.
+  // the next one if set; a new price from a day on (administrator). Packaging is at its list price
+  // plus the client's markup (its own, else the general one of the billing settings).
   function priceTab(c, d) {
     const admin = FL.role() === 'admin';
     const money = (p) => (p ? `${fmt.num(p.price, Number.isInteger(p.price) ? 0 : 2)} ${p.currency === 'HUF' ? 'Ft' : p.currency}` : '');
+    const mk = d.packaging_markup;
+    const markup = html`<a href="${BASE}/csomagoloanyagok">listaár</a> + ${fmt.num(mk.pct, Number.isInteger(mk.pct) ? 0 : 2)} %`;
     const cur = d.currency === 'HUF' ? 'forint' : d.currency;
     const columns = [
       { key: 'label', label: 'Díjtétel', render: (f) => html`<b>${f.label}</b>` },
       { key: 'unit', label: 'Egység', render: (f) => f.unit },
       { key: 'step', label: 'Forrás', cls: 'muted', render: (f) => f.step },
-      { key: 'price', label: 'Nettó egységár', align: 'num', render: (f) => (f.listPrice ? html`<a href="${BASE}/csomagoloanyagok">listaáron</a>` : f.current ? money(f.current) : html`<span class="chip" data-tone="warn">nincs ár</span>`) },
-      { key: 'valid', label: 'Érvényes', render: (f) => (f.current ? `${fmt.date(f.current.valid_from)}-tól` : '') },
+      { key: 'price', label: 'Nettó egységár', align: 'num', render: (f) => (f.listPrice ? markup : f.current ? money(f.current) : html`<span class="chip" data-tone="warn">nincs ár</span>`) },
+      { key: 'valid', label: 'Érvényes', render: (f) => (f.listPrice ? (mk.own == null ? 'általános felár' : 'saját felár') : f.current ? `${fmt.date(f.current.valid_from)}-tól` : '') },
       { key: 'next', label: 'Következő', render: (f) => (f.next ? `${money(f.next)}, ${fmt.date(f.next.valid_from)}-tól` : '') },
       { key: 'note', label: 'Megjegyzés', cls: 'muted', render: (f) => f.note || '' },
-      { key: 'act', label: '', cls: 'w-actions', render: (f) => (f.listPrice ? '' : html`<button class="btn btn--sm" type="button" data-action="price" data-item="${f.key}" ${admin ? FL.raw('data-row-open') : ''}>${admin ? 'Új ár' : 'Előzmények'}</button>`) },
+      { key: 'act', label: '', cls: 'w-actions', render: (f) => (f.listPrice ? (admin ? html`<button class="btn btn--sm" type="button" data-action="markup" data-row-open>Felár</button>` : '') : html`<button class="btn btn--sm" type="button" data-action="price" data-item="${f.key}" ${admin ? FL.raw('data-row-open') : ''}>${admin ? 'Új ár' : 'Előzmények'}</button>`) },
     ];
     return html`<p class="small muted">A díjtételek a meglévő szkennelésekből keletkeznek (Számlázás). Egy napra az a nettó egységár érvényes, amelyik legkésőbb attól a naptól érvényes; árat az adminisztrátor állít be.
         Pénznem: <b>${cur}</b>${d.currency === 'HUF' ? '' : html`, árfolyam: ${d.fx_label}`} (fent, a Számlázásnál állítható).</p>
@@ -253,7 +256,22 @@
   function bindPrices(root, c, d) {
     const admin = FL.role() === 'admin';
     const nextMonth = () => { const t = new Date(); return new Date(Date.UTC(t.getFullYear(), t.getMonth() + 1, 1)).toISOString().slice(0, 10); };
+    const mk = d.packaging_markup;
     ui.bind(root, {
+      // the client's own packaging markup; empty: the general one
+      markup: () => ui.dialog({
+        title: 'Csomagolóanyag felára',
+        size: 'narrow',
+        submitLabel: 'Mentés',
+        body: html`<div class="form-grid">${ui.field({ name: 'pct', label: 'Felár a listaárra (%)', type: 'number', min: 0, max: 1000, optional: true, value: mk.own ?? '',
+          placeholder: `${mk.general}`, hint: `Üresen az általános felár (${fmt.num(mk.general, Number.isInteger(mk.general) ? 0 : 2)} %) érvényes. A mentés után csomagolt rendelésekre vonatkozik.`, span: 'all' })}</div>`,
+        onSubmit: async (form) => {
+          const v = ui.formValues(form);
+          await api.put(`/api/clients/${c.id}/packaging-markup`, { pct: v.pct ?? null });
+          ui.toast('Felár mentve.', 'ok');
+          FL.reload();
+        },
+      }),
       price: (el) => {
         const f = d.items.find((x) => x.key === el.dataset.item);
         const history = ui.table({ caption: 'Előzmények', rows: f.history, empty: 'Még nincs ára.', columns: [

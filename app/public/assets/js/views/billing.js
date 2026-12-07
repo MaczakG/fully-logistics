@@ -224,9 +224,9 @@
           <div class="actions"><button class="btn" type="button" data-action="fx-refresh">${FL.icon('arrow-clockwise')}Árfolyam lekérése most</button></div>
         </section>
         <section class="panel"><h2>Csomagolóanyag</h2>
-          <p class="small muted">A csomagolóanyag ára a beszállító listaárából (Törzsadatok > Csomagolóanyagok). Az ügyfél a listaár és a felár összegét fizeti; a csomagoláskor már elszámolt darabok megtartják az árukat. A raklapkedvezmény a teli raklapos vásárlás ára, a Csomagolóanyagok listáján látszik.</p>
+          <p class="small muted">A csomagolóanyag ára a beszállító listaárából (Törzsadatok > Csomagolóanyagok). Az ügyfél a listaár és a felár összegét fizeti; ügyfelenként eltérő felár az ügyfél Tarifák fülén adható meg. A csomagoláskor már elszámolt darabok megtartják az árukat. A raklapkedvezmény a teli raklapos vásárlás ára, a Csomagolóanyagok listáján látszik.</p>
           <div class="form-grid">
-            ${ui.field({ name: 'packaging_markup_pct', label: 'Felár a listaárra (%)', type: 'number', min: 0, max: 1000, value: s.packaging_markup_pct ?? 0, hint: '0: az ügyfél listaáron fizet.' })}
+            ${ui.field({ name: 'packaging_markup_pct', label: 'Általános felár a listaárra (%)', type: 'number', min: 0, max: 1000, value: s.packaging_markup_pct ?? 0, hint: 'Annak az ügyfélnek, akinek nincs saját felára. 0: listaáron.' })}
             ${ui.field({ name: 'packaging_pallet_discount_pct', label: 'Raklapkedvezmény (%)', type: 'number', min: 0, max: 100, value: s.packaging_pallet_discount_pct ?? 10, hint: 'Teli raklap vásárlásakor a listaárból (Frogpack: 10 %).' })}
           </div>
         </section>
