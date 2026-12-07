@@ -201,7 +201,7 @@
         { key: 'act', label: '', cls: 'w-actions', render: (t) => (t.status === 'in_progress' ? html`<button class="btn btn--sm" type="button" data-action="reset" data-id="${t.id}">Vissza nyitottra</button>` : '') },
       ];
       root.innerHTML = String(html`
-        ${ui.pageHead({ title: 'Áttárolás', actions: html`<a class="btn" href="#/rendelestortenet?type=ATT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+        ${ui.pageHead({ title: 'Áttárolás', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=ATT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
         <p class="list-note small muted">A kispolcot a rendszer nem tölti fel: a rendelés FIFO, illetve FEFO szerint bármelyik helyről szedhető. Itt a korábbról nyitva maradt áttár feladatok látszanak; áttárolni a kézi eszközön, a Szabad áttárolással lehet.</p>
         ${ui.table({ caption: 'Áttár feladatok', rows: items, columns, rowHref: (t) => `#/rendelestortenet/att/${t.id}`, empty: 'Nincs nyitott áttár feladat.' })}`);
       ui.bind(root, {

@@ -134,6 +134,39 @@ const CARRIER_CODES = Object.keys(CARRIERS);
 
 export const carrierOptions = () => [{ value: '', label: 'Nincs (kézzel választjuk)' }, ...CARRIER_CODES.map((c) => ({ value: c, label: CARRIERS[c] }))];
 
+// What goes back to the shop is a setting of its own (feedback: true): the client page's Webshop
+// card shows and edits these, the connection form puts them under Visszajelzés a webshopba; short is
+// the card's label. Both show them in the order of the work: picking, packing, then dispatch.
+const FEEDBACK_ORDER = { picking_status: 1, report_progress: 1, packed_status: 2, push_fulfillment: 3 };
+export const feedbackFields = (fields) => fields.filter((f) => f.feedback)
+  .sort((a, b) => (FEEDBACK_ORDER[a.key] || 4) - (FEEDBACK_ORDER[b.key] || 4));
+//
+// The intermediate statuses (stages): when picking starts and when the order is packed the order
+// gets these statuses in the shop (empty: not sent). For the platforms with an order status of their
+// own (WooCommerce, Shoprenter, UNAS); Shopify reports progress instead (shopify.js).
+export const STAGES = ['picking', 'packed'];
+export function stageStatusFields({ example, help = '' }) {
+  return [
+    { key: 'picking_status', label: 'Állapot a kiszedés indulásakor', short: 'Kiszedés indulásakor', type: 'text', required: false, default: '', feedback: true,
+      help: `Erre az állapotra állítjuk a rendelést, amikor a raktárban elkezdik kiszedni (${example}). Üresen nem küldjük.${help}` },
+    { key: 'packed_status', label: 'Állapot csomagoláskor', short: 'Csomagoláskor', type: 'text', required: false, default: '', feedback: true,
+      help: `Erre az állapotra állítjuk a rendelést, amikor becsomagolták, és a futárra vár. Üresen nem küldjük.${help}` },
+  ];
+}
+
+// The stage statuses of a connection: one status each, and none that means a cancelled order (the next
+// sync would cancel the order here). cancelled: the shop's cancel statuses, lower case.
+export function checkStageStatuses(settings, cancelled) {
+  const errors = {};
+  for (const key of ['picking_status', 'packed_status']) {
+    const v = String((settings && settings[key]) || '').trim();
+    if (!v) continue;
+    if (/[,;]/.test(v)) errors[`set_${key}`] = 'Egy állapotot adj meg.';
+    else if (cancelled.includes(v.toLowerCase())) errors[`set_${key}`] = 'Ez az állapot törölt rendelést jelent, a következő szinkron törölné a rendelést.';
+  }
+  return errors;
+}
+
 // Setting fields every platform has. Platform specific fields come first in each adapter.
 export function commonSettingFields({ codDefault, carrierHelp = '' }) {
   return [
@@ -145,7 +178,7 @@ export function commonSettingFields({ codDefault, carrierHelp = '' }) {
       help: 'Ezt kapja a rendelés, ha a szállítási módból nem derül ki a futár.' },
     { key: 'ignore_skus', label: 'Kihagyott cikkszámok', type: 'text', required: false, default: '',
       help: 'Vesszővel elválasztva azok a webshop cikkszámok, amelyek nem raktári áruk (például ajándékcsomagolás, szolgáltatás). Ezek a tételek nem kerülnek a rendelésbe.' },
-    { key: 'push_fulfillment', label: 'Feladás visszaküldése a webshopba', type: 'checkbox', required: false, default: true,
+    { key: 'push_fulfillment', label: 'Feladás visszaküldése a webshopba', short: 'Feladás visszaküldése', type: 'checkbox', required: false, default: true, feedback: true,
       help: 'Feladáskor (futárátadás lezárásakor) a rendelést teljesítettre állítjuk a webshopban a csomagszámmal.' },
     { key: 'cancel_sync', label: 'Webshopban törölt rendelés törlése', type: 'checkbox', required: false, default: true,
       help: 'Ha a rendelést a webshopban törlik, nálunk is töröljük: kiszedés előtt a foglalás felszabadul, kiszedés után a műszakvezető teendőt kap a visszatárolásra.' },

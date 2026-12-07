@@ -5,7 +5,7 @@
 //   2. The sync engine inside the Worker (test/test-worker.js, webshops.runWithMockedHttp): import
 //      (MR1) with the reservation or the shortage (MR2-MR4), cursor, unknown SKU and retry,
 //      de-duplication, cancellation before and after picking, fulfilment push (CS8) and retry,
-//      paused connections, locks, budget.
+//      intermediate statuses (picking started, packed) queued and sent, paused connections, locks, budget.
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from './helpers.mjs';
@@ -701,6 +701,84 @@ describe('adapters (plain Node, scripted HTTP)', () => {
     });
     await assert.rejects(failed.client.fulfill({ remoteId: '1', trackingNumbers: ['X'], trackingUrls: [''], carrierCode: '', carrierName: '' }), /Nem létező rendelés/);
   });
+
+  test('intermediate statuses: woocommerce reads the order first, never over a cancelled or completed one', async () => {
+    const O = 'https://bolt.example.hu/wp-json/wc/v3/orders/812';
+    const woo = (status, routes = []) => adapter(woocommerce.platform, {
+      shopUrl: 'https://bolt.example.hu', credentials: { consumer_key: 'ck', consumer_secret: 'cs' }, settings: { picking_status: 'wc-On-Hold', packed_status: 'ready-to-ship' },
+      routes: [{ method: 'GET', url: O, body: { ...WOO_HU, status } }, ...routes],
+    });
+    const set = woo('processing', [{ method: 'PUT', url: O, body: { ...WOO_HU, status: 'on-hold' } }]);
+    assert.deepEqual(await set.client.setStage({ remoteId: '812', stage: 'picking' }), { status: 'on-hold' });
+    assert.deepEqual(set.requests.map((r) => r.method), ['GET', 'PUT']);
+    assert.deepEqual(json(set.requests[1]), { status: 'on-hold' }, 'without the wc- prefix, lower case');
+    const already = woo('ready-to-ship');
+    assert.deepEqual(await already.client.setStage({ remoteId: '812', stage: 'packed' }), { status: 'ready-to-ship', already: true });
+    assert.equal(already.requests.length, 1);
+    for (const status of ['cancelled', 'refunded', 'completed']) {
+      const gone = woo(status);
+      assert.match((await gone.client.setStage({ remoteId: '812', stage: 'packed' })).skipped, new RegExp(status));
+      assert.equal(gone.requests.length, 1, `nothing written over ${status}`);
+    }
+    // the settings: one status, never a cancelled one
+    assert.deepEqual(woocommerce.platform.checkSettings({ picking_status: 'on-hold' }), {});
+    assert.deepEqual(Object.keys(woocommerce.platform.checkSettings({ picking_status: 'wc-cancelled', packed_status: 'on-hold, processing' })).sort(), ['set_packed_status', 'set_picking_status']);
+  });
+
+  test('intermediate statuses: shoprenter, unas and shopify', async () => {
+    const API = 'https://kutyabolt.api2.myshoprenter.hu/api';
+    const ORDER = `${API}/orders/${encodeURIComponent(SR_ORDER.id)}`;
+    const SR_STATUS_2 = Buffer.from('orderStatus-order_status_id=2').toString('base64');
+    const sr = (order, routes = []) => adapter(shoprenter.platform, {
+      shopUrl: 'kutyabolt', credentials: { client_id: 'a', client_secret: 'b' }, settings: { picking_status: '2', shipped_status: '4', cancel_statuses: '7' },
+      token: { token: 'tok', expiresAt: Date.now() + 3600000 }, routes: [{ method: 'GET', url: ORDER, body: order }, ...routes],
+    });
+    const set = sr(SR_ORDER, [{ method: 'PUT', url: ORDER, body: SR_ORDER }]);
+    assert.deepEqual(await set.client.setStage({ remoteId: SR_ORDER.id, stage: 'picking' }), { status: '2' });
+    assert.deepEqual(json(set.requests[1]), { orderStatus: { id: SR_STATUS_2 } });
+    const shipped = sr({ ...SR_ORDER, orderStatus: { href: `https://shopname.api.myshoprenter.hu/orderStatuses/${SR_STATUS_4}` } });
+    assert.ok((await shipped.client.setStage({ remoteId: SR_ORDER.id, stage: 'picking' })).skipped);
+    assert.equal(shipped.requests.length, 1, 'a shipped order keeps its status');
+    assert.ok((await sr({ ...SR_ORDER, orderStatus: { id: SR_STATUS_2 } }).client.setStage({ remoteId: SR_ORDER.id, stage: 'picking' })).already);
+    assert.deepEqual(Object.keys(shoprenter.platform.checkSettings({ cancel_statuses: 'Törölt, 7', packed_status: 'törölt' })), ['set_packed_status']);
+
+    const un = (orders, routes = [], settings = {}) => adapter(unas.platform, {
+      credentials: { api_key: 'k' }, settings: { picking_status: 'Kiszedés alatt', shipped_status: 'Feladva', status_email: false, ...settings }, token: { token: 't', expiresAt: Date.now() + 3600000 },
+      routes: [{ url: 'https://api.unas.eu/shop/getOrder', headers: XML, body: orders }, ...routes],
+    });
+    const u = un(UNAS_ORDERS, [{ url: 'https://api.unas.eu/shop/setOrder', headers: XML, body: '<?xml version="1.0" encoding="UTF-8" ?>\n<Orders><Order><Action>modify</Action><Key>1000-1000000</Key><Status>ok</Status></Order></Orders>' }]);
+    assert.deepEqual(await u.client.setStage({ remoteId: '1000-1000000', stage: 'picking' }), { status: 'Kiszedés alatt' });
+    assert.equal(u.requests[0].body, '<?xml version="1.0" encoding="UTF-8" ?>\n<Params><Key>1000-1000000</Key></Params>');
+    assert.equal(u.requests[1].body, '<?xml version="1.0" encoding="UTF-8" ?>\n<Orders><Order><Action>modify</Action><Key>1000-1000000</Key><Status>Kiszedés alatt</Status><StatusEmail>no</StatusEmail></Order></Orders>');
+    const closed = un(UNAS_ORDERS.replace('<StatusID>123456</StatusID>', '<StatusID>123456</StatusID><StatusType>close_ok</StatusType>'));
+    assert.ok((await closed.client.setStage({ remoteId: '1000-1000000', stage: 'picking' })).skipped);
+    assert.equal(closed.requests.length, 1);
+    const cancelled = un(UNAS_ORDERS, [], { cancel_statuses: '123456' });
+    assert.ok((await cancelled.client.setStage({ remoteId: '1000-1000000', stage: 'picking' })).skipped);
+    assert.ok((await un(UNAS_ORDERS, [], { picking_status: 'beérkezett' }).client.setStage({ remoteId: '1000-1000000', stage: 'picking' })).already);
+    await assert.rejects(un('<?xml version="1.0" encoding="UTF-8" ?>\n<Orders></Orders>').client.setStage({ remoteId: '9', stage: 'picking' }), /nem található/);
+
+    // Shopify: a progress report on each open fulfilment order, only when switched on
+    assert.equal(shopify.platform.wantsStage({ report_progress: true }), true);
+    assert.equal(shopify.platform.wantsStage({ report_progress: false }), false);
+    const fo = (id, actions) => ({ id: `gid://shopify/FulfillmentOrder/${id}`, status: 'OPEN', assignedLocation: { location: { id: 'gid://shopify/Location/1' } }, supportedActions: actions.map((action) => ({ action })) });
+    const sh = (nodes, progress = { fulfillmentOrder: { id: 'x', status: 'IN_PROGRESS' }, userErrors: [] }) => adapter(shopify.platform, {
+      shopUrl: SHOP, credentials: { access_token: 't' }, settings: { report_progress: true },
+      routes: [
+        { url: GRAPHQL, bodyIncludes: 'FlFulfillmentOrders', body: gql({ order: { id: 'gid://shopify/Order/555001', displayFulfillmentStatus: 'UNFULFILLED', fulfillmentOrders: { nodes } } }) },
+        { url: GRAPHQL, bodyIncludes: 'FlReportProgress', body: gql({ fulfillmentOrderReportProgress: progress }) },
+      ],
+    });
+    const s = sh([fo(1, ['CREATE_FULFILLMENT', 'REPORT_PROGRESS']), fo(2, ['CREATE_FULFILLMENT'])]);
+    assert.deepEqual(await s.client.setStage({ remoteId: 'gid://shopify/Order/555001', stage: 'packed' }), { status: 'folyamatban' });
+    const reports = s.requests.filter((r) => r.body.includes('FlReportProgress')).map((r) => json(r).variables);
+    assert.deepEqual(reports, [{ id: 'gid://shopify/FulfillmentOrder/1', progressReport: { reasonNotes: 'A rendelés becsomagolva, a futárra vár.' } }]);
+    const none = sh([fo(1, [])]);
+    assert.ok((await none.client.setStage({ remoteId: 'gid://shopify/Order/555001', stage: 'picking' })).skipped);
+    assert.equal(none.requests.length, 1);
+    const refused = sh([fo(1, ['REPORT_PROGRESS'])], { fulfillmentOrder: null, userErrors: [{ field: ['id'], message: 'Fulfillment order is on hold.' }] });
+    await assert.rejects(refused.client.setStage({ remoteId: 'gid://shopify/Order/555001', stage: 'picking' }), /on hold/);
+  });
 });
 
 // ======================================================================== sync engine (Worker)
@@ -960,5 +1038,229 @@ describe('sync engine (Worker, D1)', () => {
     const up = await mocked('pushFulfillments', [[uo.id]], [{ url: 'https://api.unas.eu/shop/setOrder', headers: XML, body: '<?xml version="1.0" encoding="UTF-8" ?>\n<Orders><Order><Action>modify</Action><Key>1000-1000000</Key><Status>ok</Status></Order></Orders>' }]);
     assert.equal(up.result.fulfilled, 1);
     assert.match(up.requests[0].body, /<Key>1000-1000000<\/Key><Status>Feladva<\/Status><StatusEmail>no<\/StatusEmail><Shipping><PackageNumber>00123456789<\/PackageNumber>/);
+  });
+
+  test('intermediate statuses: set on the client page, queued when picking starts, sent and retried by the sync, never after shipping', async () => {
+    const admin = await srv.admin();
+    // the client page Webshop card: one status, never a cancel status
+    const bad = await admin.patch('/api/webshops/6', { settings: { picking_status: 'cancelled' } });
+    assert.equal(bad.status, 400);
+    assert.match(bad.data.error.fields.set_picking_status, /törölt rendelést/);
+    const good = await admin.patch('/api/webshops/6', { settings: { picking_status: 'on-hold', packed_status: 'wc-ready-to-ship' } });
+    assert.equal(good.status, 200, JSON.stringify(good.data));
+    const page = (await admin.get('/api/clients/101')).data;
+    const card = page.webshops.find((w) => w.id === 6);
+    assert.deepEqual(card.feedback.filter((f) => f.type === 'text').map((f) => [f.key, f.value]), [['picking_status', 'on-hold'], ['packed_status', 'wc-ready-to-ship']]);
+    assert.ok(card.feedback.some((f) => f.key === 'push_fulfillment' && f.value === true));
+    assert.equal(card.settings, undefined, 'only the write-back settings go to the page');
+    assert.equal((await admin.patch('/api/webshops/6', { settings: { ignore_skus: 'AJANDEK' } })).status, 200);
+    assert.equal(JSON.parse((await q('SELECT settings FROM webshop_connections WHERE id = 6'))[0].settings).picking_status, 'on-hold', 'one field changed, the rest kept');
+
+    // picking starts while the connection is off: the status waits, the operator does not
+    await srv.sql('UPDATE webshop_connections SET active = 0 WHERE id = 6');
+    const o = await orderOf('727', 6);
+    await srv.sql(`UPDATE orders SET status = 'pickable' WHERE id = ${o.id}`);
+    const op = await srv.userWithRole('operator', 'stage-op@example.com');
+    const started = await op.post('/api/picking', { order_id: o.id });
+    assert.equal(started.status, 200, JSON.stringify(started.data));
+    const stageOf = async () => (await q('SELECT stage, stage_sent, stage_attempts, stage_error FROM webshop_orders WHERE order_id = ?', o.id))[0];
+    assert.deepEqual(await stageOf(), { stage: 'picking', stage_sent: '', stage_attempts: 0, stage_error: '' });
+
+    // back on: the shop gets it (after reading the order)
+    await srv.sql('UPDATE webshop_connections SET active = 1 WHERE id = 6');
+    const O = 'https://bolt.example.sk/wp-json/wc/v3/orders/727';
+    const sent = await mocked('pushStages', [[o.id]], [{ method: 'GET', url: O, body: { ...WOO_HU, id: 727, status: 'processing' } }, { method: 'PUT', url: O, body: { ...WOO_HU, id: 727, status: 'on-hold' } }]);
+    assert.equal(sent.result.staged, 1);
+    assert.deepEqual(json(sent.requests[1]), { status: 'on-hold' });
+    assert.deepEqual(await stageOf(), { stage: '', stage_sent: 'picking', stage_attempts: 0, stage_error: '' });
+    assert.equal((await events(o.id)).slice(-1)[0], 'A kiszedés indulása visszajelezve a webshopba (WooCommerce): on-hold.');
+    assert.equal((await mocked('pushStages', [[o.id]], [])).requests.length, 0, 'sent once');
+
+    // packed: refused once, retried by the next sync of the connection
+    await srv.sql(`UPDATE webshop_orders SET stage = 'packed' WHERE order_id = ${o.id}`);
+    const refused = await mocked('pushStages', [[o.id]], [
+      { method: 'GET', url: O, body: { ...WOO_HU, id: 727, status: 'on-hold' } },
+      { method: 'PUT', url: O, status: 400, body: { code: 'woocommerce_rest_invalid_status', message: 'Érvénytelen állapot.' } },
+    ]);
+    assert.equal(refused.result.staged, 0);
+    const w = await stageOf();
+    assert.deepEqual([w.stage, w.stage_attempts], ['packed', 1]);
+    assert.match(w.stage_error, /Érvénytelen állapot/);
+    assert.match((await events(o.id)).slice(-1)[0], /^A csomagolás nem ment vissza a webshopba: .*Később újrapróbáljuk\.$/);
+    await srv.sql(`UPDATE webshop_orders SET stage_next_at = '2000-01-01T00:00:00.000Z' WHERE order_id = ${o.id}`);
+    const later = await mocked('syncConnection', [6], [
+      { url: 'https://bolt.example.sk/wp-json/wc/v3/orders', headers: { 'content-type': 'application/json', 'x-wp-totalpages': '1' }, body: [] },
+      { method: 'GET', url: O, body: { ...WOO_HU, id: 727, status: 'on-hold' } },
+      { method: 'PUT', url: O, body: { ...WOO_HU, id: 727, status: 'ready-to-ship' } },
+    ]);
+    assert.equal(later.result.staged, 1);
+    assert.deepEqual(json(later.requests.find((r) => r.method === 'PUT')), { status: 'ready-to-ship' });
+    assert.equal((await stageOf()).stage_sent, 'packed');
+
+    // shipped meanwhile: a waiting stage is dropped without a request
+    await srv.sql(`UPDATE webshop_orders SET stage = 'packed', stage_sent = 'picking' WHERE order_id = ${o.id}`);
+    await ship(o.id, 'gls', 'GLS-STAGE');
+    assert.equal((await mocked('pushStages', [[o.id]], [])).requests.length, 0);
+    assert.equal((await stageOf()).stage, '');
+  });
+  // ------------------------------------------------------------ articles from the webshop
+  const variant = (sku, { title = 'Default Title', product = 'Termék', only = true, barcode = null, weight = null, ship = true, status = 'ACTIVE' } = {}) => ({
+    sku, title, barcode,
+    product: { title: product, status, hasOnlyDefaultVariant: only, isGiftCard: false },
+    inventoryItem: { requiresShipping: ship, measurement: { weight: weight ? { unit: weight[1], value: weight[0] } : null } },
+  });
+  const variantsPage = (nodes, next = null) => gql({ productVariants: { pageInfo: { hasNextPage: !!next, endCursor: next }, nodes } });
+
+  test('articles from the webshop: new ones added, known ones named, weight and size only where empty, codes, skips, duplicates', async () => {
+    const page1 = [
+      variant('KB-1001', { product: 'Prémium kutyatáp 12 kg', weight: [12, 'KILOGRAMS'] }), // unchanged: its own weight stays
+      variant('KB-1003', { product: 'Rágócsont, 3 db', weight: [450, 'GRAMS'] }), // its empty weight filled
+      variant('NEW-1', { product: 'Póló', title: 'Piros / XL', only: false, barcode: '036000291452', weight: [0.5, 'POUNDS'] }),
+      variant('', { product: 'Névtelen' }),
+      variant('GIFT-1', { product: 'Ajándékkártya', ship: false }),
+    ];
+    const page2 = [variant('NEW-2', { product: 'Póló', title: 'Kék', only: false, barcode: 'ABC 123' }), variant('NEW-1', { product: 'Másik' })];
+    const routes = [
+      { url: GRAPHQL, bodyIncludes: '"after":"v1"', body: variantsPage(page2) },
+      { url: GRAPHQL, bodyIncludes: 'FlVariants', body: variantsPage(page1, 'v1') },
+    ];
+    const { result } = await mocked('importProducts', [1], routes);
+    assert.deepEqual({ ...result, errors: result.errors.length }, { created: 2, updated: 1, skipped: 2, codes: 2, errors: 1, done: true });
+    assert.match(result.errors[0], /NEW-1: ez a cikkszám több terméknél is szerepel/);
+    const rows = await q("SELECT sku, name, weight_g FROM products WHERE client_id = 101 AND sku IN ('KB-1001', 'KB-1003', 'NEW-1', 'NEW-2') ORDER BY sku");
+    assert.deepEqual(rows.map((r) => [r.sku, r.name, r.weight_g]), [
+      ['KB-1001', 'Prémium kutyatáp 12 kg', 12100], ['KB-1003', 'Rágócsont, 3 db', 450], ['NEW-1', 'Póló - Piros / XL', 227], ['NEW-2', 'Póló - Kék', null]]);
+    const codes = await q("SELECT p.sku, b.code, b.type FROM barcodes b JOIN products p ON p.id = b.product_id WHERE p.sku IN ('NEW-1', 'NEW-2') ORDER BY p.sku");
+    assert.deepEqual(codes.map((c) => [c.sku, c.code, c.type]), [['NEW-1', '0036000291452', 'EAN-13'], ['NEW-2', 'ABC123', 'egyéb']], 'a UPC-A as EAN-13, an odd code as "egyéb"');
+    const conn = (await q('SELECT products_synced_at, products_cursor, products_error FROM webshop_connections WHERE id = 1'))[0];
+    assert.ok(conn.products_synced_at);
+    assert.equal(conn.products_cursor, '');
+    assert.match(conn.products_error, /^1 cikk nem jött át: NEW-1/);
+
+    // again: nothing new, nothing counted as updated
+    const again = await mocked('importProducts', [1], routes);
+    assert.deepEqual([again.result.created, again.result.updated, again.result.codes], [0, 0, 0]);
+  });
+
+  test('articles from the webshop: a failing page is taken again on the next run; off in the settings: no hourly run', async () => {
+    await srv.sql("UPDATE webshop_connections SET products_synced_at = NULL, products_cursor = '' WHERE id = 1");
+    // the other shops of the earlier tests were read a moment ago: only this one is due
+    await srv.sql(`UPDATE webshop_connections SET products_synced_at = '${new Date().toISOString()}' WHERE id <> 1`);
+    const failing = [
+      { url: GRAPHQL, bodyIncludes: '"after":"v1"', status: 500, body: { errors: 'boom' } },
+      { url: GRAPHQL, bodyIncludes: 'FlVariants', body: variantsPage([variant('NEW-3', { product: 'Sapka' })], 'v1') },
+    ];
+    const r1 = await mocked('importProducts', [1], failing);
+    assert.equal(r1.result.done, false);
+    assert.equal(r1.result.created, 1, 'the first page is kept');
+    const conn = (await q('SELECT products_synced_at, products_cursor FROM webshop_connections WHERE id = 1'))[0];
+    assert.deepEqual([conn.products_synced_at, JSON.parse(conn.products_cursor)], [null, { page: 'v1' }]);
+    // the hourly job goes on from page 2 only
+    const r2 = await mocked('importAllProducts', [], [{ url: GRAPHQL, bodyIncludes: '"after":"v1"', body: variantsPage([variant('NEW-4', { product: 'Sál' })]) }]);
+    assert.equal(r2.requests.length, 1);
+    assert.deepEqual(r2.result.map((x) => [x.id, x.created, x.done]), [[1, 1, true]]);
+    // read a moment ago: not due yet; off in the settings: never
+    assert.equal((await mocked('importAllProducts', [], [])).requests.length, 0);
+    await srv.sql("UPDATE webshop_connections SET products_synced_at = '2020-01-01T00:00:00.000Z' WHERE id = 1");
+    await srv.sql(`INSERT INTO settings (key, value) VALUES ('rules', '{"cutoff":"14:00","putaway_hours":24,"product_import_hours":0}')
+      ON CONFLICT (key) DO UPDATE SET value = excluded.value`);
+    assert.equal((await mocked('importAllProducts', [], [])).requests.length, 0);
+  });
+});
+
+// ======================================================================== articles: adapters
+
+describe('webshop articles (adapters)', () => {
+  test('woocommerce: products and variants, units from the settings, EAN, skips', async () => {
+    const API = 'https://bolt.example.hu/wp-json/wc/v3';
+    const { client, requests } = adapter(woocommerce.platform, {
+      shopUrl: 'bolt.example.hu', credentials: { consumer_key: 'ck_abc', consumer_secret: 'cs_secret' },
+      routes: [
+        { url: `${API}/settings/products`, body: [{ id: 'woocommerce_weight_unit', value: 'g' }, { id: 'woocommerce_dimension_unit', value: 'mm' }] },
+        { url: `${API}/products/50/variations`, headers: { 'content-type': 'application/json', 'x-wp-totalpages': '1' }, body: [
+          { id: 51, sku: 'POLO-S', global_unique_id: '5990000099999', weight: '180', dimensions: { length: '', width: '', height: '' }, attributes: [{ name: 'Szín', option: 'Piros' }, { name: 'Méret', option: 'S' }] },
+          { id: 52, sku: 'POLO', weight: '180', dimensions: {}, attributes: [{ option: 'Kék' }] }] },
+        { url: `${API}/products`, headers: { 'content-type': 'application/json', 'x-wp-totalpages': '3' }, body: [
+          { id: 40, type: 'simple', sku: 'TAL-1', name: 'Tál', global_unique_id: '', weight: '1250', dimensions: { length: '200', width: '150', height: '75' } },
+          { id: 50, type: 'variable', sku: 'POLO', name: 'Póló', variations: [51, 52] },
+          { id: 60, type: 'simple', sku: 'EBOOK', name: 'E-könyv', virtual: true, downloadable: true },
+          { id: 70, type: 'grouped', sku: 'CSOMAG', name: 'Csomag' }] },
+      ],
+    });
+    const { products, nextPage } = await client.listProducts({ page: null });
+    assert.equal(nextPage, 2);
+    assert.deepEqual(products, [
+      { sku: 'TAL-1', name: 'Tál', barcode: '', weight_g: 1250, length_cm: 20, width_cm: 15, height_cm: 7.5, skip: false },
+      { sku: 'POLO-S', name: 'Póló - Piros / S', barcode: '5990000099999', weight_g: 180, length_cm: null, width_cm: null, height_cm: null, skip: false },
+      { sku: '', name: 'Póló - Kék', barcode: '', weight_g: 180, length_cm: null, width_cm: null, height_cm: null, skip: false },
+      { sku: 'EBOOK', name: 'E-könyv', barcode: '', weight_g: null, length_cm: null, width_cm: null, height_cm: null, skip: true },
+      { sku: 'CSOMAG', name: 'Csomag', barcode: '', weight_g: null, length_cm: null, width_cm: null, height_cm: null, skip: true },
+    ]);
+    const u = new URL(requests.find((r) => r.url.includes('/products?')).url);
+    assert.deepEqual(Object.fromEntries(u.searchParams), { per_page: '50', page: '1', orderby: 'id', order: 'asc' });
+    // a key that may not read the settings: kg and cm
+    const plain = adapter(woocommerce.platform, {
+      shopUrl: 'bolt.example.hu', credentials: { consumer_key: 'ck_abc', consumer_secret: 'cs_secret' },
+      routes: [{ url: `${API}/settings/products`, status: 403, body: { code: 'woocommerce_rest_cannot_view', message: 'no' } },
+        { url: `${API}/products`, headers: { 'content-type': 'application/json', 'x-wp-totalpages': '1' }, body: [{ id: 1, type: 'simple', sku: 'A', name: 'A', weight: '1,5', dimensions: { length: '10' } }] }],
+    });
+    const r = await plain.client.listProducts({ page: 1 });
+    assert.deepEqual([r.products[0].weight_g, r.products[0].length_cm, r.nextPage], [1500, 10, null]);
+  });
+
+  test('shopify: variants query and mapping', async () => {
+    const { client, requests } = adapter(shopify.platform, {
+      shopUrl: SHOP, credentials: { access_token: 'shpat_secret' },
+      routes: [{ url: GRAPHQL, body: gql({ productVariants: { pageInfo: { hasNextPage: true, endCursor: 'c9' }, nodes: [
+        { sku: 'KB-1', title: 'Default Title', barcode: '5990000010015', product: { title: 'Kutyatáp', status: 'ACTIVE', hasOnlyDefaultVariant: true, isGiftCard: false },
+          inventoryItem: { requiresShipping: true, measurement: { weight: { unit: 'KILOGRAMS', value: 2 } } } },
+        { sku: 'OLD', title: 'Kék', barcode: null, product: { title: 'Régi', status: 'ARCHIVED', hasOnlyDefaultVariant: false, isGiftCard: false },
+          inventoryItem: { requiresShipping: true, measurement: { weight: null } } }] } }) }],
+    });
+    const { products, nextPage } = await client.listProducts({ page: null });
+    assert.equal(nextPage, 'c9');
+    assert.deepEqual(products, [{ sku: 'KB-1', name: 'Kutyatáp', barcode: '5990000010015', weight_g: 2000, skip: false }, { sku: 'OLD', name: 'Régi - Kék', barcode: '', weight_g: null, skip: true }]);
+    assert.deepEqual(json(requests[0]).variables, { first: 100, after: null });
+    assert.match(json(requests[0]).query, /productVariants\(first: \$first, after: \$after\)/);
+  });
+
+  test('shoprenter: Hungarian name, units by class, gtin, not shipped left out, empty page', async () => {
+    const API = 'https://kutyabolt.api2.myshoprenter.hu/api';
+    const link = (path) => ({ href: `${API}/${path}` });
+    const { client, requests } = adapter(shoprenter.platform, {
+      shopUrl: 'kutyabolt', credentials: { client_id: 'srid', client_secret: 'srsecret' },
+      routes: [
+        { method: 'POST', url: 'https://oauth.app.shoprenter.net/kutyabolt/app/token', body: { token_type: 'Bearer', expires_in: 3600, access_token: 'sr-token' } },
+        { url: `${API}/weightClassDescriptions`, body: { items: [{ weightClass: link('weightClasses/wg'), unit: 'g' }, { weightClass: link('weightClasses/wkg'), unit: 'kg' }] } },
+        { url: `${API}/lengthClassDescriptions`, body: { items: [{ lengthClass: link('lengthClasses/lmm'), unit: 'mm' }] } },
+        { url: `${API}/languages`, body: { items: [{ id: 'bGFuZ3VhZ2UtbGFuZ3VhZ2VfaWQ9Mg==', code: 'en' }, { id: 'bGFuZ3VhZ2UtbGFuZ3VhZ2VfaWQ9MQ==', code: 'hu' }] } },
+        { url: `${API}/productExtend`, bodyIncludes: undefined, times: 1, body: { page: 0, pageCount: 2, next: link('productExtend?page=1'), items: [
+          { sku: 'SR-1', gtin: '5990000010022', weight: '0.75', width: '100', height: '50', length: '200', weightUnit: link('weightClasses/wkg'), volumeUnit: link('lengthClasses/lmm'), shipped: '1',
+            productDescriptions: [{ name: 'Dog food', language: link('languages/bGFuZ3VhZ2UtbGFuZ3VhZ2VfaWQ9Mg==') }, { name: 'Kutyatáp', language: link('languages/bGFuZ3VhZ2UtbGFuZ3VhZ2VfaWQ9MQ==') }] },
+          { sku: 'SR-2', weight: '300', weightUnit: link('weightClasses/wg'), shipped: '0', productDescriptions: [{ name: 'Utalvány' }] }] } },
+        { url: `${API}/productExtend`, status: 400, body: { error: 40008, message: 'Page not found' } },
+      ],
+    });
+    const first = await client.listProducts({ page: null });
+    assert.equal(first.nextPage, 1);
+    assert.deepEqual(first.products, [
+      { sku: 'SR-1', name: 'Kutyatáp', barcode: '5990000010022', weight_g: 750, length_cm: 20, width_cm: 10, height_cm: 5, skip: false },
+      { sku: 'SR-2', name: 'Utalvány', barcode: '', weight_g: 300, length_cm: null, width_cm: null, height_cm: null, skip: true }]);
+    const u = new URL(requests.find((r) => r.url.includes('/productExtend')).url);
+    assert.deepEqual(Object.fromEntries(u.searchParams), { full: '1', limit: '200', page: '0' });
+    assert.deepEqual(await client.listProducts({ page: 1 }), { products: [], nextPage: null });
+  });
+
+  test('unas: getProduct paging, weight in kg', async () => {
+    const product = (sku, name, weight) => `<Product><Id>${sku}1</Id><Sku>${sku}</Sku><Name>${name}</Name>${weight ? `<Weight>${weight}</Weight>` : ''}</Product>`;
+    const { client, requests } = adapter(unas.platform, {
+      credentials: { api_key: 'unas-good' },
+      routes: [{ url: 'https://api.unas.eu/shop/login', headers: XML, body: unasLogin() },
+        { url: 'https://api.unas.eu/shop/getProduct', headers: XML, body: `<?xml version="1.0" encoding="UTF-8" ?>\n<Products>${product('U-1', 'Póráz', '0.35')}${product('U-2', 'Nyakörv', '')}</Products>` }],
+    });
+    const { products, nextPage } = await client.listProducts({ page: null });
+    assert.deepEqual(products, [{ sku: 'U-1', name: 'Póráz', weight_g: 350 }, { sku: 'U-2', name: 'Nyakörv', weight_g: null }]);
+    assert.equal(nextPage, null, 'fewer than a page: the end');
+    assert.match(requests[1].body, /<Params><State>live<\/State><ContentType>normal<\/ContentType><LimitNum>500<\/LimitNum><LimitStart>0<\/LimitStart><\/Params>/);
   });
 });

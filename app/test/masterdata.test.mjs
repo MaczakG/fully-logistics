@@ -68,3 +68,76 @@ test('packaging: kept at a packaging location', async () => {
   ok(await admin.put(`/api/packaging/${box.id}/stock`, { location_id: loc, qty: 80 }));
   assert.equal(ok(await op.get('/api/packaging')).items.find((p) => p.id === box.id).qty, 80);
 });
+
+// GS1 check digit, for test codes.
+const ean = (base) => {
+  const sum = base.split('').reverse().reduce((s, d, i) => s + Number(d) * (i % 2 === 0 ? 3 : 1), 0);
+  return base + ((10 - (sum % 10)) % 10);
+};
+const csv = (text) => { const f = new FormData(); f.append('file', new Blob([`﻿${text}`], { type: 'text/csv' }), 'cikkek.csv'); return f; };
+const upload = (who, text, fields = {}) => {
+  const f = csv(text);
+  for (const [k, v] of Object.entries(fields)) f.append(k, String(v));
+  return who.post('/api/products/import', f);
+};
+
+test('article master from the client: own articles only, article number and name required', async () => {
+  const portal = await srv.userWithRole('client', 'portal@kutyabarat.example', 'jelszo-12345', { client_id: 101 });
+  // a new article with only the two required fields; the client comes from the login
+  const p = ok(await portal.post('/api/products', { client_id: 102, sku: 'KB-2001', name: 'Macskakaparó' }));
+  assert.equal(p.client_id, 101, 'a portal user adds to its own client');
+  assert.equal(p.weight_g, null);
+  assert.equal((await portal.post('/api/products', { sku: 'KB-2002' })).status, 400, 'the name is required');
+  assert.equal((await portal.post('/api/products', { name: 'Név' })).status, 400, 'the article number is required');
+  ok(await portal.patch(`/api/products/${p.id}`, { weight_g: 2400, box_qty: 4 }));
+  ok(await portal.post(`/api/products/${p.id}/barcodes`, { code: ean('599000001004'), type: 'EAN-13' }));
+  // only its own client's articles
+  const list = ok(await portal.get('/api/products?client_id=102')).items;
+  assert.ok(list.length && list.every((x) => x.client_id === 101));
+  assert.equal((await portal.get('/api/products/1101')).status, 404);
+  assert.equal((await portal.patch('/api/products/1101', { name: 'x' })).status, 404);
+  assert.equal((await portal.del(`/api/barcodes/1`)).status, 403, 'removing a code stays with the shift lead');
+  // the article search (a new order on the portal): its own articles only, whatever client it names
+  assert.deepEqual((await portal.get('/api/products/find?client_id=102&q=KG-2')).data.items, []);
+});
+
+test('article import: preview, then new and updated articles with their codes', async () => {
+  const portal = await srv.userWithRole('client', 'import@kutyabarat.example', 'jelszo-12345', { client_id: 101 });
+  const newCode = ean('599000001011');
+  const text = [
+    'Cikkszám;Megnevezés;Vonalkód;Tárolási mód;Súly (g);Teli raklap (db);Teli doboz (db)',
+    `KB-3001;Kutyaágy M;${newCode};Doboz;1500;;8`,
+    'KB-3002;Jutalomfalat 100 g;;;;;',
+    'KB-1003;Rágócsont, 3 db (új név);5990000010039;;150;;',
+    ';Név cikkszám nélkül;;;;;',
+    'KB-3003;;;;;;',
+    'KB-3004;Hibás kód;5990000010016;;;;',
+    'KB-3005;Foglalt kód;5990000010015;;;;',
+    'KB-3006;Rossz súly;;;abc;;',
+    'KB-3001;Kétszer;;;;;',
+  ].join('\r\n');
+  const pre = ok(await upload(portal, text, { preview: 1, client_id: 102 }));
+  assert.deepEqual([pre.rows, pre.valid, pre.created, pre.updated], [9, 3, 2, 1]);
+  assert.deepEqual(pre.errors.map((e) => e.line), [5, 6, 7, 8, 9, 10]);
+  assert.match(pre.errors[0].message, /cikkszám/);
+  assert.match(pre.errors[1].message, /megnevezés/);
+  assert.match(pre.errors[3].message, /KB-1001/);
+  assert.equal((await srv.query("SELECT COUNT(*) AS n FROM products WHERE sku LIKE 'KB-300%'"))[0].n, 0, 'the preview saves nothing');
+
+  const done = ok(await upload(portal, text, { preview: 0 }));
+  assert.equal(done.imported, 3);
+  const bed = ok(await portal.get('/api/products?q=KB-3001')).items[0];
+  assert.deepEqual([bed.client_id, bed.storage_mode, bed.weight_g, bed.box_qty, bed.pallet_qty, bed.codes], [101, 'box', 1500, 8, null, newCode]);
+  const treat = ok(await portal.get('/api/products?q=KB-3002')).items[0];
+  assert.deepEqual([treat.storage_mode, treat.weight_g, treat.codes], ['piece', null, null], 'only the two required columns');
+  const bone = ok(await portal.get('/api/products/1003'));
+  assert.deepEqual([bone.name, bone.weight_g, bone.barcodes.length], ['Rágócsont, 3 db (új név)', 150, 1], 'updated, its code kept once');
+
+  // the shift lead imports a file for a client it picks; columns in another order, comma separated
+  const lead = ok(await upload(admin, 'Megnevezés,Cikkszám\r\nTálca,KG-4001\r\n', { preview: 0, client_id: 102 }));
+  assert.equal(lead.created, 1);
+  assert.equal(ok(await admin.get('/api/products?client_id=102&q=KG-4001')).items[0].name, 'Tálca');
+  assert.equal((await upload(admin, 'Cikkszám;Megnevezés\r\nX;Y\r\n', { preview: 1 })).status, 400, 'staff must pick the client');
+  assert.equal((await upload(admin, 'Név;Ár\r\nX;1\r\n', { preview: 1, client_id: 102 })).status, 400, 'the two required columns');
+  assert.equal((await upload(op, 'Cikkszám;Megnevezés\r\nX;Y\r\n', { preview: 1, client_id: 102 })).status, 403);
+});

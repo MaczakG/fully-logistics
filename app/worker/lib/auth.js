@@ -8,6 +8,7 @@
 
 import { all, first, run } from './db.js';
 import { nowIso } from './time.js';
+import { rightsOf } from './perm.js';
 
 export const COOKIE = 'fl_app_session';
 const ITERATIONS = 100000;
@@ -16,6 +17,10 @@ const MAX_MS = 7 * 24 * 60 * 60 * 1000;
 const LOCK_AFTER = 5;
 const LOCK_MS = 15 * 60 * 1000;
 export const MIN_PASSWORD = 10;
+// A password lasts this long; then the login asks for a new one (no warning before).
+export const PASSWORD_MAX_AGE_DAYS = 30;
+const PASSWORD_MAX_AGE_MS = PASSWORD_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+export const passwordExpired = (changedAt, now = Date.now()) => !!changedAt && Date.parse(changedAt) + PASSWORD_MAX_AGE_MS < now;
 
 const enc = new TextEncoder();
 const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
@@ -110,8 +115,8 @@ export async function loadSession(env, req) {
   const row = await first(
     env.DB,
     `SELECT s.token_hash, s.created_at AS session_created, s.expires_at, s.last_seen_at,
-            u.id, u.email, u.name, u.phone, u.active, u.must_change_password, u.role_id, u.client_id, u.free_transfer,
-            r.name AS role_name, r.key AS role_key
+            u.id, u.email, u.name, u.phone, u.active, u.must_change_password, u.password_changed_at, u.role_id, u.client_id, u.free_transfer,
+            r.name AS role_name, r.key AS role_code, r.base AS role_base, r.permissions AS role_permissions
      FROM sessions s JOIN users u ON u.id = s.user_id JOIN roles r ON r.id = u.role_id
      WHERE s.token_hash = ?`,
     hash,
@@ -133,12 +138,16 @@ export async function loadSession(env, req) {
     name: row.name,
     phone: row.phone,
     role_id: row.role_id,
-    role_key: row.role_key,
+    // the role's level (lib/perm.js LEVELS): the face and the role lists of the routes
+    role_key: row.role_base || row.role_code,
+    role_code: row.role_code,
     role_name: row.role_name,
-    is_admin: row.role_key === 'admin',
+    rights: rightsOf({ key: row.role_code, base: row.role_base, permissions: row.role_permissions }),
+    is_admin: (row.role_base || row.role_code) === 'admin',
     client_id: row.client_id,
     free_transfer: !!row.free_transfer,
     must_change_password: !!row.must_change_password,
+    password_expired: passwordExpired(row.password_changed_at, now),
     session_hash: hash,
   };
 }

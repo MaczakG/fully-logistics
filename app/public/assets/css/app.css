@@ -70,6 +70,12 @@ img, svg { max-width: 100%; }
 .content > section { display: grid; gap: var(--gap); align-content: start; }
 .content > section > * { min-width: 0; }
 .content > section > :first-child:not(.page-head) { margin-top: var(--pad); }
+/* the taskbar under the page (desktop): every function button of the page; its new document and
+   head buttons on the left, Lezártak and Exportálás on the right (the head's stay there, hidden) */
+.taskbar { display: flex; flex: none; flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem var(--pad); background: #fff; border-top: 1px solid var(--line); }
+.taskbar__quick, .taskbar__page, .taskbar__tools { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.taskbar__tools { margin-left: auto; }
+.app--taskbar .page-head .page-actions { display: none; }
 
 .sidebar {
   position: sticky; top: 0; z-index: 30; display: flex; flex: none; flex-direction: column;
@@ -228,6 +234,7 @@ img, svg { max-width: 100%; }
 .panel > h2:has(+ .table-wrap .table) { padding-bottom: 0; border-bottom: 0; } /* the table's head is the line */
 .panel__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; }
 .panel__head h2 { padding: 0; border: 0; }
+.panel__head:has(+ .table-wrap .table) { padding-bottom: 0; border-bottom: 0; } /* the table's head is the line */
 .grid-2 { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); align-items: start; }
 .grid-3 { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); align-items: start; }
 
@@ -260,7 +267,7 @@ img, svg { max-width: 100%; }
 .tariff-table th:nth-child(2) { width: 10rem; }
 .tariff-table th:nth-child(3) { width: 16rem; }
 .table td.w-price { padding-block: 0.25rem; }
-.nt-table { table-layout: fixed; }
+.nt-table { table-layout: fixed; min-width: 58rem; } /* narrower: it scrolls, the description keeps its room */
 .nt-table th:nth-child(1) { width: 2.5rem; }
 .nt-table th:nth-child(3) { width: 10.5rem; }
 .nt-table th:nth-child(4), .nt-table th:nth-child(5) { width: 6.75rem; }
@@ -280,7 +287,27 @@ img, svg { max-width: 100%; }
 }
 
 /* a line of a manual order: article (search), quantity, delete */
-.order-line { display: grid; grid-template-columns: minmax(0, 1fr) 6rem auto; gap: 0.5rem; align-items: end; margin-bottom: 0.5rem; }
+/* the lines of a new receipt (Új átvétel): article, unit, units, delivery note, pieces per unit, LOT... */
+/* Line entry as a table (Új átvétel, Kézi rendelés): a row per line, the inputs in the cells */
+.table.entry-table { table-layout: fixed; }
+.table.entry-table th, .table.entry-table td { padding: 0.3125rem 0.375rem; vertical-align: top; }
+.table.entry-table thead th { padding-block: 0.4375rem; white-space: normal; }
+.table.entry-table td { overflow: visible; max-width: none; white-space: normal; }
+.table.entry-table tbody tr:hover td { background: none; }
+.table.entry-table .field > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.table.entry-table .input, .table.entry-table .select { width: 100%; }
+.table.entry-table td.et-n, .table.entry-table td.et-fixed { padding-top: 0.875rem; }
+.table.entry-table .ac-list { right: auto; min-width: 26rem; }
+.table.entry-table .et-n { width: 2.25rem; }
+.table.entry-table .et-del { width: 3rem; }
+.table.entry-table .et-qty { width: 7rem; }
+.table.entry-table .rc-unit { width: 7.5rem; }
+.table.entry-table .rc-qty { width: 5.5rem; }
+.table.entry-table .rc-note { width: 7rem; }
+.table.entry-table .rc-size { width: 5.75rem; }
+.table.entry-table .rc-lot, .table.entry-table .rc-serial { width: 8rem; }
+.table.entry-table .rc-expiry { width: 9.5rem; }
+@media (max-width: 640px) { .entry-lines { overflow-x: auto; } .entry-table { min-width: 40rem; } }
 /* photo thumbnails in a single-line table row */
 .thumbs { display: inline-flex; gap: 0.25rem; vertical-align: middle; }
 .thumbs img { display: block; width: 1.5rem; max-width: none; height: 1.5rem; object-fit: cover; border: 1px solid var(--line); border-radius: 2px; }
@@ -290,6 +317,66 @@ img, svg { max-width: 100%; }
 .tabs { display: flex; flex-wrap: wrap; gap: 0 1.5rem; border-bottom: 1px solid var(--line); }
 .tab { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.625rem 0 0.5rem; margin-bottom: -1px; color: var(--text-2); border-bottom: 2px solid transparent; }
 .tab:hover { color: var(--text); text-decoration: none; }
+button.tab { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; font: inherit; cursor: pointer; }
+.tab-panels > .tab-panel { padding-top: var(--gap); }
+/* the tabs of a record page: the open tab's buttons on the right of the tab row */
+.tabs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; border-bottom: 1px solid var(--line); }
+.tabs-bar > .tabs { border-bottom: 0; }
+.tab-actions { margin-left: auto; }
+.tab-panels--card { border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; }
+.tab-panels--card > .tabs-bar { padding: 0 0.875rem; background: var(--head); }
+.tab-panels--card > .tab-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; padding: 0.875rem; min-width: 0; }
+
+/* ---------- Record page as cards (the client page, after the Bographic partner page) ----------
+   The cards are dealt into columns by FL.ui.masonry (each to the shortest); without it a plain grid.
+   Their values are edited in place: they read as plain text and turn into a field on hover and
+   focus; a change saves on its own when the field is left (or on Enter), Escape puts it back. */
+.page-head__chips { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; align-self: center; }
+.masonry { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: 0.75rem; align-items: start; }
+.masonry.is-laid-out { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
+.masonry__col { display: grid; gap: 0.75rem; align-content: start; min-width: 0; }
+.masonry > [data-wide] { grid-column: 1 / -1; min-width: 0; }
+.card { border: 1px solid var(--line); border-radius: var(--radius); background: #fff; min-width: 0; }
+.card__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.5rem 0.875rem; background: var(--head); border-bottom: 1px solid var(--line); }
+.card__body { padding: 0.375rem 0.875rem 0.625rem; }
+.props { display: grid; }
+.props > div { display: grid; grid-template-columns: minmax(7rem, 36%) minmax(0, 1fr); gap: 0.75rem; padding: 0.3125rem 0; border-top: 1px solid var(--line-soft); }
+.props > div:first-child { border-top: 0; }
+.props dt { color: var(--text-2); }
+.props dd { min-width: 0; overflow-wrap: anywhere; }
+.props > .irow { align-items: center; padding: 0.125rem 0; }
+.props > .props__sub { margin-top: 0.5rem; }
+.props__sub dt { font-weight: 600; color: var(--text); }
+.ifield { min-width: 0; }
+.icontrol { position: relative; display: flex; align-items: center; gap: 0.25rem; min-width: 0; min-height: 1.75rem; }
+.iinput {
+  flex: 1; min-width: 0; height: 1.75rem; margin-left: -0.4375rem; padding: 0 0.375rem;
+  border: 1px solid transparent; border-radius: var(--radius); background: transparent; cursor: text;
+}
+select.iinput { cursor: pointer; }
+.iinput::placeholder { color: var(--text-3); }
+.iinput:hover { border-color: var(--line-strong); background: #fff; }
+.iinput:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: #fff; }
+.iinput[aria-invalid="true"] { border-color: var(--danger); background: #fff; }
+.iinput:disabled { cursor: default; opacity: 1; }
+.iinput:disabled:hover { border-color: transparent; background: transparent; }
+select.iinput:disabled { appearance: none; }
+textarea.iinput { height: auto; min-height: 3.75rem; padding: 0.25rem 0.375rem; resize: vertical; line-height: 1.45; }
+.iinput--short { flex: 0 1 8rem; }
+.isuffix { color: var(--text-3); font-size: 0.75rem; }
+/* shown briefly over the end of the row, so it never takes room from the value */
+.istate { position: absolute; top: 50%; right: 0; padding-left: 0.375rem; background: #fff; color: var(--text-3); font-size: 0.6875rem; pointer-events: none; transform: translateY(-50%); }
+.istate:empty { display: none; }
+.istate--ok { color: var(--ok); }
+.ifield .field__error { margin-top: 0.125rem; }
+.ifield .ihint { margin-top: 0.1875rem; line-height: 1.35; }
+.ifield .check { min-height: 1.75rem; }
+.page-hint { margin-top: calc(-0.5 * var(--gap)); }
+.record-alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
+.record-foot { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.75rem 1.5rem; }
+.record-foot .meta { color: var(--text-3); font-size: 0.75rem; }
+.record-foot__action { display: grid; gap: 0.375rem; justify-items: end; max-width: 24rem; text-align: right; }
+@media (max-width: 640px) { .record-foot__action { justify-items: start; text-align: left; } }
 .tab[aria-selected="true"], .tab[aria-current="page"] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
 progress { vertical-align: middle; accent-color: var(--accent); }
 
@@ -298,7 +385,13 @@ progress { vertical-align: middle; accent-color: var(--accent); }
 .form-grid { display: grid; gap: 0.75rem 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); }
 .form-grid .span-2 { grid-column: span 2; }
 .form-grid .span-all { grid-column: 1 / -1; }
-.field { display: grid; gap: 0.25rem; align-content: start; min-width: 0; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; align-content: start; min-width: 0; }
+.field__hint { overflow-wrap: anywhere; }
+/* Fields side by side line up: the labels, the inputs and the hints each start on one line. */
+.form-grid--rows > .field:not(.span-all) { grid-row: span 4; grid-template-rows: subgrid; row-gap: 0.25rem; }
+/* A titled part of a longer form (Hozzáférési adatok, Beállítások) */
+.form-section { display: grid; gap: 0.5rem; }
+.form-section + .form-section { margin-top: 1.25rem; }
 .field > label, .field__label { font-size: 0.75rem; font-weight: 500; color: var(--text-2); }
 .field__error { display: flex; gap: 0.375rem; align-items: center; font-size: 0.8125rem; color: var(--danger); }
 .input, .select, .textarea {
@@ -331,6 +424,8 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 legend { padding: 0; }
 .form-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; align-items: center; }
 .form-actions .muted { margin-right: auto; }
+.form-actions__left { margin-right: auto; }
+.form-actions__left:has(~ .muted) { margin-right: 0; }
 
 /* Autocomplete list under a field */
 .ac-list {
@@ -341,10 +436,36 @@ legend { padding: 0; }
 .ac-list li[aria-selected="true"], .ac-list li:hover { background: var(--selected); }
 .ac-list .ac-none { color: var(--text-2); cursor: default; }
 
+/* the client picker (ui.clientPicker), as on the management: a text field, and under it the clients
+   in columns (Név, Adószám, Irsz. Helység, Utca), narrowed by what is typed */
+.cp { position: relative; min-width: 0; }
+.cp-input { width: 100%; }
+.cp-list { position: fixed; z-index: 60; overflow-y: auto; background: #fff; border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16); }
+.cp-row { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.1fr) minmax(0, 1.4fr) minmax(0, 1.6fr); gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--line-soft); cursor: pointer; font-size: 0.875rem; }
+.cp-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-head { position: sticky; top: 0; z-index: 1; background: var(--head); color: var(--text-2); cursor: default; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; }
+.cp-row[role="option"]:hover, .cp-row.is-active { background: var(--hover); }
+.cp-row[aria-selected="true"] .cp-name { font-weight: 700; }
+.cp-name { color: var(--text); }
+.cp-tax, .cp-place, .cp-street { color: var(--text-2); }
+.cp-dim { color: var(--text-3) !important; }
+.cp-none { grid-template-columns: 1fr; color: var(--text-2); }
+.cp-nothing { margin: 0; padding: 10px; color: var(--text-3); }
+@media (max-width: 640px) { /* phones: the name on top, the rest under it */
+  .cp-row { grid-template-columns: 1fr 1fr; gap: 2px 10px; }
+  .cp-head { display: none; }
+  .cp-name { grid-column: 1 / -1; font-weight: 600; }
+}
+
 /* ---------- Tables: the full width, every row one line ---------- */
 .table-wrap { position: relative; overflow-x: auto; background: #fff; }
 .table { width: 100%; font-size: 0.8125rem; font-variant-numeric: tabular-nums; border-collapse: separate; border-spacing: 0; } /* separate: sticky heads keep their background */
 .table th, .table td { padding: 0.4375rem 0.625rem; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--line-soft); }
+/* Every table shows its columns with vertical lines too (the owner's rule), the outer edges included. */
+.table th, .table td { border-right: 1px solid var(--line-soft); }
+.table th:first-child, .table td:first-child { border-left: 1px solid var(--line-soft); }
+.table thead th { border-right-color: var(--line); }
+.table thead th:first-child { border-left-color: var(--line); }
 /* Every row is one line (the owner's rule): no wrapping, a long value is cut with an ellipsis, the
    whole text is in the cell's tooltip (core/app.js sets it). */
 .table th, .table td { white-space: nowrap; }
@@ -373,6 +494,7 @@ dialog.dialog {
   color: var(--text); background: #fff; border: 0; border-left: 1px solid var(--line); box-shadow: -6px 0 24px rgba(20, 30, 40, 0.12);
 }
 dialog.dialog--wide { width: min(64rem, 100vw); }
+dialog.dialog--xwide { width: min(80rem, 100vw); }
 dialog.dialog--narrow { width: min(28rem, 100vw); }
 dialog.dialog::backdrop { background: rgba(20, 26, 32, 0.32); }
 .dialog__inner { display: flex; flex-direction: column; height: 100%; }
@@ -497,7 +619,7 @@ dialog.dialog.is-closing::backdrop { animation: backdrop-out 0.18s ease-in forwa
   .page-actions { width: 100%; }
   .page-actions > .btn { flex: 1 1 auto; }
 
-  dialog.dialog, dialog.dialog--wide, dialog.dialog--narrow { width: 100vw; border-left: 0; }
+  dialog.dialog, dialog.dialog--wide, dialog.dialog--xwide, dialog.dialog--narrow { width: 100vw; border-left: 0; }
   .dialog__foot .form-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
   .dialog__foot .form-actions .muted { display: none; }
   .dialog__foot .form-actions .btn { white-space: normal; }
@@ -516,7 +638,7 @@ dialog.camscan::backdrop { background: #000; }
 /* ---------- Print: only the content, no app chrome ---------- */
 @media print {
   @page { size: A4; margin: 12mm; }
-  .sidebar, .topbar, .scrim, .toasts, .no-print, .page-actions, .toolbar { display: none !important; }
+  .sidebar, .topbar, .scrim, .toasts, .no-print, .page-actions, .toolbar, .taskbar { display: none !important; }
   .shell { display: block; height: auto; }
   .content, .list-page, .list-page .table-wrap { padding: 0; overflow: visible !important; }
   .page-head { position: static; margin: 0 0 4mm; padding: 0; border: 0; }
@@ -535,3 +657,20 @@ dialog.camscan::backdrop { background: #000; }
   .label__line { font-size: 8pt; }
   .label__flag { font-size: 14pt; font-weight: bold; border: 0.6mm solid #000; padding: 0.5mm 2mm; display: inline-block; }
 }
+
+/* Jogosultság mátrix (Beállítások > Jogosultságok): the rights as rows, the roles as columns; the
+   first column and the head stay in view. */
+.perm-wrap { max-height: calc(100vh - 16rem); overflow: auto; }
+.perm-matrix thead th { position: sticky; top: 0; z-index: 2; }
+.perm-matrix th[scope="row"], .perm-matrix thead th:first-child { position: sticky; left: 0; z-index: 1; min-width: 20rem; max-width: 26rem; white-space: normal; background: #fff; font-weight: 400; }
+.perm-matrix thead th:first-child { z-index: 3; background: var(--head); }
+.perm-matrix .perm-role { text-align: center; white-space: normal; min-width: 7rem; }
+.perm-matrix .perm-role .sub { display: block; font-weight: 400; font-size: 0.6875rem; }
+.perm-matrix .perm-group th { position: sticky; left: 0; background: var(--side); color: var(--text-3); font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.perm-matrix .perm-area th, .perm-matrix .perm-area td { border-top: 1px solid var(--line); }
+.perm-matrix .perm-action { padding-left: 1rem; display: inline-block; }
+.perm-matrix .perm-cell { text-align: center; }
+.perm-matrix .perm-cell input { width: 1rem; height: 1rem; margin: 0; cursor: pointer; }
+.perm-matrix .perm-cell input:disabled { cursor: not-allowed; }
+.perm-matrix .perm-na, .perm-matrix tbody tr:hover td.perm-na { background: repeating-linear-gradient(135deg, #fff 0 4px, var(--line-soft) 4px 5px); }
+.perm-matrix tbody tr:hover th[scope="row"], .perm-matrix tbody tr:hover td { background-color: var(--hover); }

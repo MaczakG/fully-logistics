@@ -10,22 +10,29 @@
 //     per sync; the token is cached for its lifetime.
 //   - maintenance around midnight (plus or minus 10 minutes): the cron skips UNAS then.
 // Orders: getOrder <TimeModStart> (unix time) <Order>modify_time_asc</Order> <LimitNum>/<LimitStart>.
+// Articles: getProduct <ContentType>normal</ContentType> <LimitNum>/<LimitStart>, 500 a call (several
+//   products a call: 30 calls per hour on PREMIUM). Every live product with its own SKU (the
+//   children of a merged type are products of their own; the selectable variants have no SKU, so
+//   they are not articles); Weight is in kg. UNAS keeps no EAN and no size of its own.
 // Fulfilment: setOrder <Action>modify</Action> <Key/> <Status/> <StatusEmail/>
 //   <Shipping><PackageNumber/><TrackingUrl/></Shipping>.
+// Intermediate statuses: getOrder <Key> (the order as it is in the shop now), then setOrder
+//   <Action>modify</Action> <Key/> <Status/> <StatusEmail/> with the picking_status / packed_status.
 
 import {
-  WebshopError, commonSettingFields, excerpt, fromBudapestLocal, isCod, list, money, orderInput, orderLines, remoteOrder, resolveShipping,
+  WebshopError, checkStageStatuses, commonSettingFields, excerpt, stageStatusFields, fromBudapestLocal, isCod, list, money, orderInput, orderLines, remoteOrder, resolveShipping,
 } from './common.js';
 import { buildXml, parseXml } from './xml.js';
 
 export const API = 'https://api.unas.eu/shop';
 const PER_PAGE = 100;
+const PRODUCTS_PER_PAGE = 500;
 const SPECIAL_ITEMS = new Set(['handel-cost', 'shipping-cost', 'discount-amount', 'discount-percent']);
 const XML_HEADERS = { 'content-type': 'application/xml; charset=UTF-8', accept: 'application/xml' };
 
 export const credentialFields = [
   { key: 'api_key', label: 'API kulcs', type: 'password', required: true,
-    help: 'Az áruház adminjában: Beállítások > Külső kapcsolatok > API kapcsolat. Engedélyezd a getOrder és setOrder funkciót.' },
+    help: 'Az áruház adminjában: Beállítások > Külső kapcsolatok > API kapcsolat. Engedélyezd a getOrder és setOrder funkciót, a cikkek átvételéhez a getProduct funkciót is.' },
 ];
 
 export const settingFields = [
@@ -33,10 +40,11 @@ export const settingFields = [
     help: 'Az állapotok neve vagy azonosítója vesszővel elválasztva. Üresen minden normál nyitott állapotú rendelés bekerül.' },
   { key: 'cancel_statuses', label: 'Törölt rendelési állapotok', type: 'text', required: false, default: '',
     help: 'Azok az állapotok (név vagy azonosító), amelyek a rendelés visszavonását jelentik. A sikertelenül lezárt állapotokat magunktól is töröltnek vesszük.' },
-  { key: 'shipped_status', label: 'Feladott állapot', type: 'text', required: false, default: '',
+  ...stageStatusFields({ example: 'az állapot neve, például: Feldolgozás alatt' }),
+  { key: 'shipped_status', label: 'Feladott állapot', short: 'Feladáskor', type: 'text', required: false, default: '', feedback: true,
     help: 'Erre az állapotra állítjuk a rendelést feladáskor (név vagy azonosító). Üresen csak a csomagszámot írjuk be.' },
-  { key: 'status_email', label: 'Státusz e-mail a vásárlónak', type: 'checkbox', required: false, default: true,
-    help: 'Az állapot módosításakor az UNAS kiküldi a beállított státusz e-mailt.' },
+  { key: 'status_email', label: 'Státusz e-mail a vásárlónak', short: 'Státusz e-mail', type: 'checkbox', required: false, default: true, feedback: true,
+    help: 'Az állapot módosításakor (kiszedés, csomagolás, feladás) az UNAS kiküldi a beállított státusz e-mailt.' },
   ...commonSettingFields({ codDefault: 'cod', carrierHelp: ', illetve az átvételi pont csoportjából' }),
 ];
 
@@ -204,6 +212,17 @@ export function connect({ credentials = {}, settings, http, tokens }) {
       return { orders: nodes.map(normalize), nextPage: nodes.length >= PER_PAGE ? start + PER_PAGE : null };
     },
 
+    async listProducts({ page }) {
+      const start = Number(page) || 0;
+      const doc = await call('products.list', 'getProduct', 'Params', { State: 'live', ContentType: 'normal', LimitNum: PRODUCTS_PER_PAGE, LimitStart: start });
+      const nodes = doc.name === 'Products' ? doc.all('Product') : [];
+      const products = nodes.map((p) => {
+        const kg = Number(String(p.text('Weight') || '').replace(',', '.'));
+        return { sku: p.text('Sku'), name: p.text('Name'), weight_g: kg > 0 ? kg * 1000 : null };
+      });
+      return { products, nextPage: nodes.length >= PRODUCTS_PER_PAGE ? start + PRODUCTS_PER_PAGE : null };
+    },
+
     async fulfill(f) {
       const order = { Action: 'modify', Key: f.remoteId };
       if (settings.shipped_status) {
@@ -222,8 +241,31 @@ export function connect({ credentials = {}, settings, http, tokens }) {
       if (!res || res.text('Status') !== 'ok') throw new WebshopError(`UNAS: ${(res && res.text('Error')) || 'a rendelés módosítása sikertelen'}.`, { kind: 'data' });
       return { message: 'Feladás visszaküldve az UNAS-ba.' };
     },
+
+    // Kiszedés indul / Csomagolva: the status the settings name. The order is read first: one cancelled
+    // or closed in the shop since the last sync keeps its status (the sync then cancels it here).
+    async setStage({ remoteId, stage }) {
+      const status = String(settings[`${stage}_status`] || '').trim();
+      const found = await call('order.get', 'getOrder', 'Params', { Key: remoteId });
+      const o = found.name === 'Orders' ? found.all('Order')[0] : null;
+      if (!o) throw new WebshopError(`A rendelés (${remoteId}) nem található az UNAS-ban.`, { kind: 'data' });
+      const now = o.text('Status');
+      const type = o.text('StatusType');
+      const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+      if (same(now, status) || same(o.text('StatusID'), status)) return { status, already: true };
+      const cancelled = list(settings.cancel_statuses).some((x) => same(x, now) || same(x, o.text('StatusID')));
+      if (cancelled || type.startsWith('close') || (settings.shipped_status && same(now, settings.shipped_status))) {
+        return { status: now, skipped: `a rendelés ${now || type} állapotú` };
+      }
+      const doc = await call('order.stage', 'setOrder', 'Orders', { Order: { Action: 'modify', Key: remoteId, Status: status, StatusEmail: settings.status_email ? 'yes' : 'no' } });
+      const res = doc.get('Order');
+      if (!res || res.text('Status') !== 'ok') throw new WebshopError(`UNAS: ${(res && res.text('Error')) || 'a rendelés módosítása sikertelen'}.`, { kind: 'data' });
+      return { status };
+    },
   };
 }
 
+const checkSettings = (settings) => checkStageStatuses(settings, list(settings.cancel_statuses).map((x) => x.toLowerCase()));
+
 // Two pages per sync at most (getOrder with several orders: 30 calls per hour on PREMIUM).
-export const platform = { code: 'unas', name: 'UNAS', sorted: true, maxPages: 2, credentialFields, settingFields, connect };
+export const platform = { code: 'unas', name: 'UNAS', sorted: true, maxPages: 2, credentialFields, settingFields, checkSettings, connect };

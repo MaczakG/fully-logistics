@@ -107,10 +107,17 @@
     }
   }
 
+  // The rights a step needs (any of them, Beállítások > Jogosultságok).
+  const PERMS = {
+    atvetel: ['receipts.create'], betarolas: ['putaway.work'], kiszedes: ['picking.work'], csomagolas: ['packing.work'],
+    atadas: ['handovers.work'], visszaru: ['returns.create'], attar: ['transfers.work', 'transfers.free'],
+  };
+  const mayDo = (p) => (!p.roles || FL.allowed(p.roles)) && (!PERMS[p.key] || FL.can(...PERMS[p.key]));
+
   async function home(root) {
     const me = FL.state.me;
     FL.setTitle('Kézi eszköz');
-    const mine = processes.filter((p) => !p.roles || FL.allowed(p.roles)).filter((p) => !p.visible || p.visible(me));
+    const mine = processes.filter(mayDo).filter((p) => !p.visible || p.visible(me));
     const counts = mine.some((p) => p.count) ? (await api.get('/api/home')).counts : {};
     root.innerHTML = String(html`<div class="hh">
       <div class="hh-me">${FL.icon('user-circle')}<p><b>${me.user.name}</b><span class="muted">${me.user.role.name} · ${FL.device()}</span></p></div>
@@ -138,7 +145,7 @@
       const [key, ...rest] = ctx.params;
       if (!key) return home(root);
       const p = processes.find((x) => x.key === key);
-      if (!p || (p.roles && !FL.allowed(p.roles))) {
+      if (!p || !mayDo(p)) {
         root.innerHTML = String(ui.empty('Ez a lépés nem létezik, vagy nincs hozzá jogosultságod.', 'warning-circle'));
         return null;
       }

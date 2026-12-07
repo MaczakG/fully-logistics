@@ -10,7 +10,8 @@
  *   scripts use them as <svg><use href="#i-name"></svg> through FL.icon("name")
  * - versions the scripts and stylesheets in index.html (?v=<content hash>): /assets/* is cached for
  *   an hour, so a release would otherwise reach a browser that opened the app shortly before only
- *   with the old code under the new page
+ *   with the old code under the new page; the release (a hash of the page) goes into index.html and
+ *   release.txt, so a tab left open across an update reloads itself
  * - lints: every FL.icon("...") and {{icon:...}} reference exists, no em or en dashes in shipped
  *   text (house style), no file over 25 MiB
  */
@@ -58,12 +59,17 @@ const sprite = `<svg xmlns="http://www.w3.org/2000/svg" style="display:none" ari
   .join('')}</svg>`;
 const indexPath = join(OUT, 'index.html');
 const version = (path) => createHash('sha256').update(readFileSync(join(OUT, path))).digest('hex').slice(0, 10);
-writeFileSync(indexPath, readFileSync(indexPath, 'utf8')
+const page = readFileSync(indexPath, 'utf8')
   .replace('<!-- ICONS -->', sprite)
   .replace(/(href|src)="\/(assets\/(?:css|js)\/[^"?]+)"/g, (m, attr, path) => {
     if (!existsSync(join(OUT, path))) { warnings.push(`index.html: missing ${path}`); return m; }
     return `${attr}="/${path}?v=${version(path)}"`;
-  }));
+  });
+// The release: the page names it, /release.txt says which one the server now serves. A tab left
+// open across an update compares the two and loads the new code (app.js, release check).
+const release = createHash('sha256').update(page).digest('hex').slice(0, 12);
+writeFileSync(indexPath, page.replace('<meta charset="utf-8">', `<meta charset="utf-8">\n  <meta name="fully-release" content="${release}">`));
+writeFileSync(join(OUT, 'release.txt'), `${release}\n`);
 
 // ---------------------------------------------------------------- lint
 const DASHES = /[\u2013\u2014]|&mdash;|&ndash;/;

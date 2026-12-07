@@ -40,7 +40,7 @@ export function productByCode(db, clientId, code) {
 // Products of a client by name or article number, for items without a code (photo in the list).
 export function searchProducts(db, clientId, q, limit = 20) {
   const like = `%${String(q || '').trim()}%`;
-  return all(db, `SELECT p.id, p.sku, p.name, p.photo_id, p.storage_mode, p.weight_g,
+  return all(db, `SELECT p.id, p.sku, p.name, p.photo_id, p.storage_mode, p.weight_g, p.pallet_qty, p.box_qty,
       (SELECT GROUP_CONCAT(code, ' ') FROM barcodes WHERE product_id = p.id) AS codes
     FROM products p WHERE p.client_id = ? AND p.active = 1 AND (p.sku LIKE ? OR p.name LIKE ?
       OR EXISTS (SELECT 1 FROM barcodes b WHERE b.product_id = p.id AND b.code LIKE ?))
@@ -110,3 +110,9 @@ export async function rules(db) {
 }
 
 export const today = () => budapestDate();
+
+// The movements of a document, with who made them, the article, the locations and the unit.
+export const MOVES_SQL = `SELECT m.id, m.at, m.reason, m.qty, m.lot, m.note, u.name AS user_name, p.sku, p.name AS product_name,
+    lf.code AS from_code, lt.code AS to_code, un.code AS unit
+  FROM movements m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN products p ON p.id = m.product_id
+  LEFT JOIN locations lf ON lf.id = m.from_location_id LEFT JOIN locations lt ON lt.id = m.to_location_id LEFT JOIN units un ON un.id = m.unit_id`;

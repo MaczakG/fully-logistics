@@ -64,6 +64,12 @@ export const STATUSES = {
     open: { label: 'Nyitott', tone: 'warn' },
     closed: { label: 'Lezárva', tone: 'ok' },
   },
+  request: {
+    open: { label: 'Feldolgozás alatt', tone: 'warn' },
+    done: { label: 'Teljesítve', tone: 'ok' },
+    rejected: { label: 'Elutasítva', tone: 'danger' },
+    cancelled: { label: 'Visszavonva', tone: 'neutral' },
+  },
   email: {
     queued: { label: 'Küldésre vár', tone: 'info' },
     sent: { label: 'Elküldve', tone: 'ok' },
@@ -140,8 +146,23 @@ export const FREQUENCIES = { daily: 'Naponta', weekly: 'Hetente (hétfő)', mont
 export const REPORT_FORMATS = { xlsx: 'Excel', csv: 'CSV', pdf: 'PDF' };
 export const STORAGE_MODES = { pallet: 'Raklap', box: 'Doboz', piece: 'Darabos' };
 export const BARCODE_TYPES = ['EAN-13', 'EAN-8', 'ITF-14', 'egyéb'];
+// The article master import (cikktörzs, CSV): [field, column, other accepted column names]. Only
+// Cikkszám and Megnevezés are required.
+export const PRODUCT_IMPORT_COLUMNS = [
+  ['sku', 'Cikkszám', ['sku', 'cikk']],
+  ['name', 'Megnevezés', ['termek_megnevezes', 'termeknev', 'nev', 'name']],
+  ['barcode', 'Vonalkód', ['ean', 'vonalkod_ean']],
+  ['barcode_type', 'Kódtípus', ['vonalkod_tipusa', 'vonalkod_tipus']],
+  ['storage_mode', 'Tárolási mód', []],
+  ['weight_g', 'Súly (g)', ['suly_g_db', 'suly']],
+  ['pallet_qty', 'Teli raklap (db)', ['teli_raklap_db_raklap', 'teli_raklap', 'raklap_db']],
+  ['box_qty', 'Teli doboz (db)', ['teli_doboz_db_doboz', 'teli_doboz', 'doboz_db']],
+  ['length_cm', 'Hossz (cm)', ['hossz']],
+  ['width_cm', 'Szélesség (cm)', ['szelesseg']],
+  ['height_cm', 'Magasság (cm)', ['magassag']],
+];
 export const ISSUE_TYPES = { shortage: 'Hiány', surplus: 'Többlet', damaged: 'Sérült', wrong_item: 'Rossz cikk', other: 'Egyéb' };
-export const PACKAGING_KINDS = { box: 'Doboz', envelope: 'Boríték', filler: 'Töltőanyag' };
+export const PACKAGING_KINDS = { box: 'Doboz', envelope: 'Boríték, tasak', filler: 'Töltőanyag' };
 
 export const CARRIERS = { gls: 'GLS', dpd: 'DPD', foxpost: 'Foxpost', mpl: 'MPL (Magyar Posta)', dhl: 'DHL' };
 // The heaviest package a courier takes (kg), for the warning at packing (CS5). Default values:
@@ -164,5 +185,18 @@ export const TODO_KINDS = {
   order_cancelled: 'Kiszedés után törölt rendelés',
   return_decision: 'Döntés nem értékesíthető visszáruról',
   return_action: 'Visszáru döntés végrehajtása',
+  client_request: 'Ügyfélkérés',
+};
+// Kérések from the client portal (routes/requests.js). order: 'required' (an order not sent yet),
+// 'shipped' (a parcel on its way or delivered), 'optional'.
+export const REQUEST_KINDS = {
+  address: { label: 'Címmódosítás', order: 'required' },
+  cod: { label: 'Utánvét módosítása', order: 'required' },
+  cancel: { label: 'Rendelés törlése', order: 'required' },
+  return_to_sender: { label: 'Csomag visszahívása', order: 'shipped' },
+  redeliver: { label: 'Újrakézbesítés', order: 'shipped' },
+  damaged: { label: 'Reklamáció: sérült áru', order: 'optional' },
+  missing: { label: 'Reklamáció: hiányzó vagy rossz áru', order: 'optional' },
+  other: { label: 'Egyéb utasítás', order: 'optional' },
 };
 export const RETURN_REASONS = { damaged: 'Sérült', incomplete: 'Hiányos', opened: 'Bontott' };

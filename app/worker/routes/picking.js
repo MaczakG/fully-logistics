@@ -1,15 +1,22 @@
 // Kiszedés (docs/specifikacio.md 4., KS1-KS5).
 //
-//   GET  /api/picking                                   my round in progress, how many orders wait, the rounds (desktop)
-//   POST /api/picking                                   KS1: a new round of the operator: up to ROUND orders, the earliest
-//                                                       ship date first (14:00 cut-off), items in walking order
-//   GET  /api/picking/:id                               the round: orders with their totes, items, the next item
-//   POST /api/picking/:id/tote          { order_id, code }      KS5: the tote of an order (an empty tote location)
+//   GET  /api/picking                                   my picking in progress, the orders to pick (customer, number,
+//                                                       address; the earliest ship date first, 14:00 cut-off); for the
+//                                                       shift lead the pickings and the komissiók (desktop): the orders
+//                                                       waiting, in that order, and those being picked
+//   POST /api/picking                   { order_id }    KS1: the operator takes one order (without order_id: the first in
+//                                                       line); its items in walking order. One picking = one order, one tote.
+//   GET  /api/picking/:id                               the picking: its order with the tote, items, the next item
+//   POST /api/picking/:id/tote          { order_id, code }      KS5: the order's tote (an empty tote location)
 //   POST /api/picking/:id/items/:item/location { code }         KS2: at the location (without EAN this identifies the article)
 //   POST /api/picking/:id/items/:item/product  { code }         KS2: the article's EAN, or the unit label of a pallet / box
 //   POST /api/picking/:id/items/:item/pick     { qty, tote }    KS2-KS4: the quantity into the order's tote; less than asked
 //                                                       is a shortage: another location if there is one, the location to Teendők
 //   POST /api/picking/:id/finish        { code }        KS5: the totes at the packing station (its code scanned)
+//   GET  /api/totes                                     Rekeszek: every tote with the order in it now, picked / missing
+//   GET  /api/totes/:id                                 a tote: its order's lines (ordered, picked, missing, where from),
+//                                                       the goods on it
+//   POST /api/totes                     { prefix, from, to }    new totes PREFIX001..; existing codes are skipped
 //
 // Picked goods are stock on the tote (a location of kind tote): they no longer count as available.
 
@@ -22,8 +29,22 @@ import { locationByCode, logScan, movementStmt, normCode, openTodo, productByCod
 import { eventStmt, freeStock } from '../lib/orders.js';
 import { nowIso } from '../lib/time.js';
 import { markBroken } from '../lib/stockmove.js';
+import { stageReached } from '../integrations/webshops/index.js';
 
-export const ROUND = 8; // orders in one round
+
+// The order in a tote now: the latest picked order on it that is not past packing.
+const TOTE_LINK = `LEFT JOIN pick_task_orders pto ON pto.rowid = (SELECT x.rowid FROM pick_task_orders x JOIN orders xo ON xo.id = x.order_id
+      WHERE x.tote_id = l.id AND xo.status IN ('picking', 'picked', 'packing') ORDER BY x.task_id DESC LIMIT 1)
+    LEFT JOIN pick_tasks t ON t.id = pto.task_id LEFT JOIN users u ON u.id = t.user_id
+    LEFT JOIN orders o ON o.id = pto.order_id LEFT JOIN clients c ON c.id = o.client_id`;
+const TOTE_COLS = `l.id, l.code, l.zone, l.active, pto.task_id, t.number AS task_number, t.status AS task_status, u.name AS picker,
+    o.id AS order_id, o.number AS order_number, o.status AS order_status, o.customer_name, o.carrier, c.name AS client_name,
+    (SELECT COALESCE(SUM(qty), 0) FROM order_lines WHERE order_id = o.id) AS ordered,
+    (SELECT COALESCE(SUM(picked_qty), 0) FROM order_lines WHERE order_id = o.id) AS picked,
+    (SELECT COALESCE(SUM(qty), 0) FROM stock WHERE location_id = l.id) AS on_tote`;
+// free: empty and no order; picking: being picked into it; picked: all in, to packing; goods: something is in it without an order
+const toteState = (x) => (x.order_id ? (x.order_status === 'picking' && x.task_status !== 'done' ? 'picking' : 'picked') : x.on_tote > 0 ? 'goods' : 'free');
+const toteRow = (x) => ({ ...x, active: !!x.active, missing: x.order_id ? Math.max(0, x.ordered - x.picked) : 0, state: toteState(x) });
 
 const ITEM_SQL = `SELECT pi.*, p.sku, p.name, p.photo_id, l.code AS location, l.kind AS location_kind, l.product_id AS dedicated,
     s.lot, s.expiry, s.unit_id, u.code AS unit, o.number AS order_number, o.status AS order_status, t.code AS tote,
@@ -34,12 +55,12 @@ const ITEM_SQL = `SELECT pi.*, p.sku, p.name, p.photo_id, l.code AS location, l.
 
 async function loadTask(ctx, id) {
   const t = await first(ctx.env.DB, 'SELECT t.*, u.name AS user_name FROM pick_tasks t LEFT JOIN users u ON u.id = t.user_id WHERE t.id = ?', Number(id));
-  if (!t) throw notFound('A kiszedési kör nem található.');
+  if (!t) throw notFound('A kiszedés nem található.');
   return t;
 }
 const mine = (ctx, t) => {
-  if (t.status === 'done') throw conflict(`A(z) ${t.number} kör már lezárult.`);
-  if (t.user_id !== ctx.user.id && !LEADS.includes(ctx.user.role_key)) throw forbidden('Ez a kör egy másik raktárosé.');
+  if (t.status === 'done') throw conflict(`A(z) ${t.number} kiszedés már lezárult.`);
+  if (t.user_id !== ctx.user.id && !LEADS.includes(ctx.user.role_key)) throw forbidden('Ezt a rendelést egy másik raktáros szedi.');
 };
 
 async function taskDetail(ctx, id) {
@@ -69,46 +90,130 @@ export function register(r) {
   r.get('/api/picking', async (ctx) => {
     const db = ctx.env.DB;
     const active = await first(db, "SELECT id, number, status FROM pick_tasks WHERE user_id = ? AND status <> 'done' ORDER BY id LIMIT 1", ctx.user.id);
+    // the handheld list: who it goes to, its numbers and address, nothing more
+    const pickable = await all(db, `SELECT o.id, o.number, o.external_number, o.customer_name, o.zip, o.city, o.address, o.country
+      FROM orders o WHERE o.status = 'pickable' ORDER BY o.ship_date, o.created_at, o.id LIMIT 500`);
     const waiting = (await first(db, "SELECT COUNT(*) AS n FROM orders WHERE status = 'pickable'")).n;
     const rounds = LEADS.includes(ctx.user.role_key) ? await all(db, `SELECT t.id, t.number, t.status, t.created_at, t.done_at, u.name AS user_name,
         (SELECT COUNT(*) FROM pick_task_orders WHERE task_id = t.id) AS orders,
+        (SELECT o.id FROM pick_task_orders x JOIN orders o ON o.id = x.order_id WHERE x.task_id = t.id ORDER BY x.rowid LIMIT 1) AS order_id,
+        (SELECT o.number FROM pick_task_orders x JOIN orders o ON o.id = x.order_id WHERE x.task_id = t.id ORDER BY x.rowid LIMIT 1) AS order_number,
+        (SELECT o.customer_name FROM pick_task_orders x JOIN orders o ON o.id = x.order_id WHERE x.task_id = t.id ORDER BY x.rowid LIMIT 1) AS customer_name,
+        (SELECT l.code FROM pick_task_orders x JOIN locations l ON l.id = x.tote_id WHERE x.task_id = t.id ORDER BY x.rowid LIMIT 1) AS tote,
         (SELECT COUNT(*) FROM pick_items WHERE task_id = t.id) AS items,
         (SELECT COUNT(*) FROM pick_items WHERE task_id = t.id AND status <> 'open') AS items_done,
         (SELECT COUNT(*) FROM pick_items WHERE task_id = t.id AND status = 'short') AS short
       FROM pick_tasks t LEFT JOIN users u ON u.id = t.user_id ORDER BY t.status = 'done', t.id DESC LIMIT 300`) : [];
-    return { active, waiting, rounds };
+    // komissiók: being picked first, then the queue in KS1's order (ship date, arrival)
+    const queue = LEADS.includes(ctx.user.role_key) ? await all(db, `SELECT o.id, o.number, o.external_number, o.status, o.customer_name, o.city, o.carrier,
+        o.ship_date, o.created_at, c.name AS client_name, c.id AS client_id,
+        (SELECT COUNT(*) FROM order_lines WHERE order_id = o.id) AS lines,
+        (SELECT COALESCE(SUM(qty), 0) FROM order_lines WHERE order_id = o.id) AS pieces,
+        t.id AS task_id, t.number AS task_number, u.name AS picker, tl.code AS tote,
+        (SELECT COALESCE(SUM(picked_qty), 0) FROM pick_items WHERE task_id = t.id AND order_id = o.id) AS picked,
+        (SELECT COUNT(*) FROM pick_items WHERE task_id = t.id AND order_id = o.id AND status = 'short') AS short
+      FROM orders o JOIN clients c ON c.id = o.client_id
+      LEFT JOIN pick_task_orders pto ON o.status = 'picking' AND pto.order_id = o.id
+        AND pto.task_id = (SELECT MAX(task_id) FROM pick_task_orders WHERE order_id = o.id)
+      LEFT JOIN pick_tasks t ON t.id = pto.task_id LEFT JOIN users u ON u.id = t.user_id LEFT JOIN locations tl ON tl.id = pto.tote_id
+      WHERE o.status IN ('pickable', 'picking')
+      ORDER BY o.status = 'pickable', t.id, o.ship_date, o.created_at, o.id LIMIT 1000`) : [];
+    return { active, waiting, pickable, rounds, queue };
   }, { roles: STAFF });
 
-  /* ---------------- KS1 */
+  /* ---------------- Rekeszek */
+  r.get('/api/totes', async (ctx) => {
+    const rows = await all(ctx.env.DB, `SELECT ${TOTE_COLS} FROM locations l ${TOTE_LINK} WHERE l.kind = 'tote' ORDER BY l.seq, l.code LIMIT 2000`);
+    return { items: rows.map(toteRow) };
+  }, { roles: LEADS });
+
+  r.get('/api/totes/:id', async (ctx) => {
+    const db = ctx.env.DB;
+    const row = await first(db, `SELECT ${TOTE_COLS} FROM locations l ${TOTE_LINK} WHERE l.kind = 'tote' AND l.id = ?`, Number(ctx.params.id));
+    if (!row) throw notFound('Nincs ilyen rekesz.');
+    const tote = toteRow(row);
+    // the order's lines: how much is in the tote and how much is still missing; the locations it
+    // is still to be picked from (open items of the picking); nothing open and still missing is a shortage
+    const lines = tote.order_id ? (await all(db, `SELECT ol.id, ol.qty, ol.picked_qty, p.id AS product_id, p.sku, p.name, p.photo_id,
+        (SELECT GROUP_CONCAT(lc.code || ' (' || (pi.qty - pi.picked_qty) || ' db)', ', ') FROM pick_items pi JOIN locations lc ON lc.id = pi.location_id
+          WHERE pi.order_line_id = ol.id AND pi.task_id = ? AND pi.status = 'open') AS open_from,
+        (SELECT COUNT(*) FROM pick_items pi WHERE pi.order_line_id = ol.id AND pi.task_id = ? AND pi.status = 'short') AS shorts
+      FROM order_lines ol JOIN products p ON p.id = ol.product_id WHERE ol.order_id = ? ORDER BY ol.id`, tote.task_id, tote.task_id, tote.order_id))
+      .map((l) => {
+        const missing = Math.max(0, l.qty - l.picked_qty);
+        return { ...l, missing, state: !missing ? 'done' : l.open_from ? 'open' : l.shorts || tote.state !== 'picking' ? 'short' : 'open' };
+      }) : [];
+    const goods = await all(db, `SELECT s.id, s.qty, s.lot, s.expiry, p.id AS product_id, p.sku, p.name FROM stock s JOIN products p ON p.id = s.product_id
+      WHERE s.location_id = ? AND s.qty > 0 ORDER BY p.sku`, tote.id);
+    return { ...tote, lines, goods };
+  }, { roles: LEADS });
+
+  r.post('/api/totes', async (ctx) => {
+    const db = ctx.env.DB;
+    const d = validate(await ctx.body(), {
+      prefix: { type: 'str', required: true, max: 10 },
+      from: { type: 'int', min: 0, max: 99999, required: true },
+      to: { type: 'int', min: 0, max: 99999, required: true },
+    });
+    if (d.to < d.from) throw badRequest('A tartomány vége nem lehet kisebb az elejénél.', { to: 'Legalább a kezdő szám.' });
+    if (d.to - d.from >= 500) throw badRequest('Egyszerre legfeljebb 500 rekesz vehető fel.', { to: 'Legfeljebb 500 rekesz.' });
+    const width = Math.max(3, String(d.to).length);
+    const prefix = d.prefix.toUpperCase();
+    const codes = [];
+    for (let n = d.from; n <= d.to; n++) codes.push(`${prefix}${String(n).padStart(width, '0')}`);
+    const existing = new Set((await all(db, `SELECT code FROM locations WHERE code IN (${codes.map(() => '?').join(', ')})`, ...codes)).map((x) => x.code));
+    const fresh = codes.filter((x) => !existing.has(x));
+    const seq = ((await first(db, "SELECT MAX(seq) AS m FROM locations WHERE kind = 'tote'")).m || 0) + 1;
+    if (fresh.length) await batch(db, fresh.map((code, i) => stmt(db, "INSERT INTO locations (code, zone, kind, seq) VALUES (?, 'REKESZ', 'tote', ?)", code, seq + i)));
+    await audit(ctx, { module: 'locations', action: 'create', entity: 'location', summary: `${fresh.length} új rekesz (${prefix}...)` });
+    return { created: fresh.length, skipped: [...existing] };
+  }, { roles: LEADS });
+
+  /* ---------------- KS1: the operator takes one order */
   r.post('/api/picking', async (ctx) => {
     const db = ctx.env.DB;
-    const active = await first(db, "SELECT id FROM pick_tasks WHERE user_id = ? AND status <> 'done' LIMIT 1", ctx.user.id);
-    if (active) return taskDetail(ctx, active.id);
-    const orders = await all(db, `SELECT id FROM orders WHERE status = 'pickable' ORDER BY ship_date, created_at, id LIMIT ${ROUND}`);
-    if (!orders.length) throw conflict('Nincs kiszedhető rendelés.');
+    let body = {};
+    try { body = await ctx.body(); } catch { /* no body: the first in line */ }
+    const d = validate(body, { order_id: { type: 'id', nullable: true } });
+    const active = await first(db, "SELECT id FROM pick_tasks WHERE user_id = ? AND status <> 'done' ORDER BY id LIMIT 1", ctx.user.id);
+    if (active) {
+      if (d.order_id && !(await first(db, 'SELECT order_id FROM pick_task_orders WHERE task_id = ? AND order_id = ?', active.id, d.order_id))) {
+        const cur = await first(db, 'SELECT o.number FROM pick_task_orders pto JOIN orders o ON o.id = pto.order_id WHERE pto.task_id = ? LIMIT 1', active.id);
+        throw conflict(`Előbb fejezd be a(z) ${cur ? cur.number : 'megkezdett'} rendelés kiszedését.`);
+      }
+      return taskDetail(ctx, active.id);
+    }
+    let order;
+    if (d.order_id) {
+      order = await first(db, 'SELECT id, number, status FROM orders WHERE id = ?', d.order_id);
+      if (!order) throw notFound('A rendelés nem található.');
+      if (order.status !== 'pickable') {
+        throw conflict(order.status === 'picking' ? `A(z) ${order.number} rendelést már más szedi. Válassz másikat.` : `A(z) ${order.number} rendelés most nem szedhető ki.`);
+      }
+    } else {
+      order = await first(db, "SELECT id, number FROM orders WHERE status = 'pickable' ORDER BY ship_date, created_at, id LIMIT 1");
+      if (!order) throw conflict('Nincs kiszedhető rendelés.');
+    }
     const number = await nextNumber(db, 'K');
     const res = await run(db, "INSERT INTO pick_tasks (number, status, user_id, started_at) VALUES (?, 'picking', ?, ?)", number, ctx.user.id, nowIso());
     const taskId = res.meta.last_row_id;
-    const ids = orders.map((o) => o.id);
-    const marks = ids.map(() => '?').join(', ');
-    // claim the orders first: one order is in one round only
-    const claimed = await run(db, `UPDATE orders SET status = 'picking', updated_at = ? WHERE id IN (${marks}) AND status = 'pickable'`, nowIso(), ...ids);
-    if (claimed.meta.changes !== ids.length) {
-      await run(db, `UPDATE orders SET status = 'pickable' WHERE id IN (${marks}) AND status = 'picking'
-        AND id NOT IN (SELECT order_id FROM pick_task_orders)`, ...ids);
+    // claim the order first: one order is picked by one operator
+    const claimed = await run(db, "UPDATE orders SET status = 'picking', updated_at = ? WHERE id = ? AND status = 'pickable'", nowIso(), order.id);
+    if (!claimed.meta.changes) {
       await run(db, 'DELETE FROM pick_tasks WHERE id = ?', taskId);
-      throw conflict('Közben egy másik raktáros elvitte a rendelések egy részét. Próbáld újra.');
+      throw conflict(`A(z) ${order.number} rendelést közben más vette át. Válassz másikat.`);
     }
-    const res2 = await all(db, `SELECT r.id AS reservation_id, r.qty, r.stock_id, ol.id AS line_id, ol.order_id, ol.product_id, s.location_id, l.seq, l.code
+    const items = await all(db, `SELECT r.qty, r.stock_id, ol.id AS line_id, ol.order_id, ol.product_id, s.location_id
       FROM reservations r JOIN order_lines ol ON ol.id = r.order_line_id JOIN stock s ON s.id = r.stock_id JOIN locations l ON l.id = s.location_id
-      WHERE ol.order_id IN (${marks}) ORDER BY l.seq, l.code, ol.order_id`, ...ids);
+      WHERE ol.order_id = ? ORDER BY l.seq, l.code, ol.id`, order.id);
     await batch(db, [
-      ...ids.map((id) => stmt(db, 'INSERT INTO pick_task_orders (task_id, order_id) VALUES (?, ?)', taskId, id)),
-      ...res2.map((x, i) => stmt(db, `INSERT INTO pick_items (task_id, order_id, order_line_id, product_id, location_id, stock_id, qty, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      stmt(db, 'INSERT INTO pick_task_orders (task_id, order_id) VALUES (?, ?)', taskId, order.id),
+      ...items.map((x, i) => stmt(db, `INSERT INTO pick_items (task_id, order_id, order_line_id, product_id, location_id, stock_id, qty, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         taskId, x.order_id, x.line_id, x.product_id, x.location_id, x.stock_id, x.qty, i + 1)),
-      ...ids.map((id) => eventStmt(ctx, id, `Kiszedés alatt: ${number} (${ctx.user.name}).`)),
+      eventStmt(ctx, order.id, `Kiszedés alatt: ${number} (${ctx.user.name}).`),
     ]);
-    await audit(ctx, { module: 'picking', action: 'create', entity: 'pick_task', entityId: taskId, summary: `${number}: ${ids.length} rendelés` });
+    await audit(ctx, { module: 'picking', action: 'create', entity: 'pick_task', entityId: taskId, summary: `${number}: ${order.number}` });
+    await stageReached(ctx, [order.id], 'picking'); // the shop's status, if the connection sends it
     return taskDetail(ctx, taskId);
   }, { roles: STAFF });
 
@@ -121,7 +226,7 @@ export function register(r) {
     mine(ctx, t);
     const d = validate(await ctx.body(), { order_id: { type: 'id', required: true }, code: { type: 'str', required: true, max: 60 } });
     const link = await first(db, 'SELECT * FROM pick_task_orders WHERE task_id = ? AND order_id = ?', t.id, d.order_id);
-    if (!link) throw notFound('A rendelés nincs ebben a körben.');
+    if (!link) throw notFound('A rendelés nem ehhez a kiszedéshez tartozik.');
     const tote = await locationByCode(db, d.code);
     if (!tote || tote.kind !== 'tote') throw await scanError(ctx, { step: 'KS5', code: d.code, message: 'Ez nem rekesz.' });
     const busy = await first(db, `SELECT o.number FROM pick_task_orders pto JOIN orders o ON o.id = pto.order_id

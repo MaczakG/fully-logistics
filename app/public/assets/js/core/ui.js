@@ -3,7 +3,7 @@
      FL.icon(name)                     inline icon from the sprite
      FL.allowed(roles), FL.isLead()    the role of the signed-in user (core/app.js)
      FL.status(kind, key)              status chip (labels and colours from /api/meta)
-     FL.ui.pageHead / facts / table / empty / tabs / pager
+     FL.ui.pageHead / facts / table / empty / tabs / tabPanels / pager
      FL.ui.field(...)                  labelled form field; FL.ui.formValues(form); FL.ui.showErrors(form, err)
      FL.ui.dialog(...) / confirm(...)  modal dialogs on the native <dialog>
      FL.ui.toast(text, tone)           short message bottom right
@@ -34,16 +34,129 @@
 
   // { title, crumb: { href, label }, actions: html }: the page's header row. On the left the record's
   // way back (crumb) and the page's name, on the right the page's buttons, the main one last.
-  ui.pageHead = ({ title, crumb, actions }) => html`<header class="page-head">
+  // chips: the record's state after its name (an Aktív / Inaktív chip ...).
+  ui.pageHead = ({ title, crumb, actions, chips }) => html`<header class="page-head">
     <div class="page-head__text">
       ${crumb ? html`<a class="crumb" href="${crumb.href}">${crumb.label}</a><span class="crumb__sep" aria-hidden="true">/</span>` : ''}
-      <h1 class="page-head__title">${title}</h1>
+      <h1 class="page-head__title" data-out="title">${title}</h1>${chips ? html`<span class="page-head__chips" data-out="chips">${chips}</span>` : ''}
     </div>
     ${actions ? html`<div class="page-actions" role="toolbar" aria-label="Műveletek">${actions}</div>` : ''}
   </header>`;
 
   // Figures as a plain label: value list. [{ label, value, hint }]
   ui.facts = (items) => html`<dl class="dl">${items.map((k) => html`<dt>${k.label}</dt><dd>${k.value}${k.hint ? html` (${k.hint})` : ''}</dd>`)}</dl>`;
+
+  /* ------------------------------------------------------------ record pages as cards
+     masonry(grid): the cards of a record page (the client page) dealt into columns, each to the
+       shortest one: 3 columns on wide screens, 2 on medium, 1 on phones. Cards marked data-wide
+       (the tables) are not dealt into a column; they run full width below the columns.
+     inline({ name, label, value, type, options, empty, placeholder, maxlength, suffix, link, checkLabel,
+              list, confirm, hint, readonly }): one label: value row of a card (<dl class="props">),
+       edited in place: the value reads as text and turns into a field on hover and focus.
+       type: text | email | tel | numeric | select | textarea | checkbox; link: mailto | url (a
+       button that opens the value); confirm: asked before the change is saved (declined: reverts).
+     bindInline(root, { save(field, value) -> saved record, after(field, saved, el) }): a change
+       saves on its own when the field is left (or on Enter); Escape puts back the saved value;
+       "Mentés…" then "Mentve" at the end of the row, the server's message under the field. */
+  ui.masonry = (grid) => {
+    const cards = [...grid.children];
+    const wide = cards.filter((c) => c.hasAttribute('data-wide'));
+    const narrow = cards.filter((c) => !c.hasAttribute('data-wide'));
+    let count = 0;
+    const observer = new ResizeObserver(() => layout());
+    function layout() {
+      if (!grid.isConnected) { observer.disconnect(); return; }
+      const width = grid.clientWidth;
+      const n = width >= 1100 ? 3 : width >= 680 ? 2 : 1;
+      if (n === count) return;
+      count = n;
+      const cols = Array.from({ length: n }, () => Object.assign(document.createElement('div'), { className: 'masonry__col' }));
+      grid.replaceChildren(...cols, ...wide);
+      grid.style.setProperty('--cols', String(n));
+      grid.classList.add('is-laid-out');
+      for (const card of narrow) cols.reduce((a, b) => (b.offsetHeight < a.offsetHeight ? b : a)).append(card);
+    }
+    layout();
+    observer.observe(grid);
+  };
+
+  ui.inline = (f) => {
+    const id = `in-${f.name}`;
+    const text = f.value == null || typeof f.value === 'boolean' ? '' : String(f.value);
+    const attrs = html`id="${id}" data-field="${f.name}" ${f.confirm ? html`data-confirm="${f.confirm}"` : ''} ${f.readonly ? raw('disabled') : ''}`;
+    const max = f.maxlength ? raw(`maxlength="${f.maxlength}"`) : '';
+    let control;
+    if (f.type === 'select') control = html`<select class="iinput" ${attrs}>${ui.options(f.options || [], text, f.empty ? '-' : undefined)}</select>`;
+    else if (f.type === 'textarea') control = html`<textarea class="iinput" ${attrs} rows="3" placeholder="${f.placeholder ?? '-'}" ${max}>${text}</textarea>`;
+    else if (f.type === 'checkbox') control = html`<label class="check"><input type="checkbox" ${attrs} ${f.value ? raw('checked') : ''}><span>${f.checkLabel || ''}</span></label>`;
+    else {
+      control = html`<input class="iinput${f.suffix != null ? ' iinput--short' : ''}" ${attrs} type="${f.type === 'email' || f.type === 'tel' ? f.type : 'text'}"
+        ${f.type === 'numeric' ? raw('inputmode="numeric"') : ''} value="${text}" placeholder="${f.placeholder ?? '-'}" ${max} ${f.list ? html`list="${f.list}"` : ''} autocomplete="off">`;
+    }
+    const href = linkOf(f.link, text);
+    return html`<div class="irow">
+      <dt><label for="${id}">${f.label}</label></dt>
+      <dd class="ifield"><div class="icontrol">${control}${f.suffix != null ? html`<span class="isuffix">${f.suffix}</span>` : ''}${f.link ? html`<a class="btn btn--ghost btn--sm btn--icon" data-link="${f.link}" href="${href}"
+          ${f.link === 'url' ? raw('target="_blank" rel="noopener noreferrer"') : ''} ${href ? '' : raw('hidden')} title="Megnyitás" aria-label="${f.label} megnyitása">${FL.icon(f.link === 'mailto' ? 'envelope-simple' : 'arrow-square-out')}</a>` : ''}
+        <span class="istate" aria-live="polite"></span></div>
+        <p class="field__error" hidden></p>${f.hint ? html`<p class="field__hint ihint">${f.hint}</p>` : ''}</dd>
+    </div>`;
+  };
+  // the first address of a list ("a@x.hu, b@x.hu") for mailto
+  const linkOf = (kind, text) => (!kind || !text ? '' : kind === 'mailto' ? `mailto:${text.split(/\s*[,;]\s*/)[0]}` : text);
+
+  ui.bindInline = (root, { save, after }) => {
+    root.querySelectorAll('[data-field]').forEach((el) => {
+      const field = el.dataset.field;
+      const wrap = el.closest('.ifield');
+      const state = wrap.querySelector('.istate');
+      const error = wrap.querySelector('.field__error');
+      const isCheck = el.type === 'checkbox';
+      const value = () => (isCheck ? String(el.checked) : el.value);
+      const revert = () => { if (isCheck) el.checked = el.dataset.saved === 'true'; else el.value = el.dataset.saved; };
+      el.dataset.saved = value();
+      el.addEventListener('change', async () => {
+        if (el.dataset.confirm && !(await ui.confirm({ title: 'Módosítás', text: el.dataset.confirm, confirmLabel: 'Igen, módosítom' }))) { revert(); return; }
+        state.textContent = 'Mentés…';
+        state.className = 'istate';
+        let saved;
+        try {
+          saved = await save(field, isCheck ? el.checked : el.value);
+        } catch (err) {
+          state.textContent = '';
+          error.textContent = (err && err.fields && err.fields[field]) || (err && err.message) || 'A mentés nem sikerült.';
+          error.hidden = false;
+          el.setAttribute('aria-invalid', 'true');
+          return;
+        }
+        error.hidden = true;
+        el.removeAttribute('aria-invalid');
+        state.textContent = 'Mentve';
+        state.className = 'istate istate--ok';
+        setTimeout(() => { if (state.textContent === 'Mentve') state.textContent = ''; }, 1800);
+        // the stored value as the field should show it (the code in capitals ...)
+        if (!isCheck && el.tagName !== 'SELECT' && saved && typeof saved[field] === 'string') el.value = saved[field];
+        el.dataset.saved = value();
+        const link = wrap.querySelector('[data-link]');
+        if (link) {
+          link.href = linkOf(link.dataset.link, el.value);
+          link.hidden = !el.value;
+        }
+        if (after) after(field, saved, el);
+      });
+      if (isCheck || el.tagName === 'SELECT') return;
+      el.addEventListener('keydown', (e) => {
+        // no default: the confirm dialog opening on the blur would take the Enter as a click on its first button
+        if (e.key === 'Enter' && el.tagName !== 'TEXTAREA') { e.preventDefault(); el.blur(); }
+        if (e.key === 'Escape') {
+          el.value = el.dataset.saved;
+          error.hidden = true;
+          el.removeAttribute('aria-invalid');
+          el.blur();
+        }
+      });
+    });
+  };
 
   ui.empty = (text = 'Nincs megjeleníthető adat.', icon = 'info') => html`<div class="empty">${FL.icon(icon)}<p>${text}</p></div>`;
   ui.loading = (text = 'Betöltés...') => html`<div class="loading" role="status">${text}</div>`;
@@ -106,6 +219,46 @@
   ui.tabs = (items, active, label = 'Fülek') => html`<nav class="tabs" aria-label="${label}">${items.map((t) => html`
     <a class="tab" href="${t.href}" ${t.key === active ? raw('aria-current="page"') : ''}>${t.label}${t.count != null ? html` <span class="count">${t.count}</span>` : ''}</a>`)}</nav>`;
 
+  // tabPanels([{ key, label, count, body, actions, href }], label, { active, card }): the tables of a
+  // record page as tabs on the page itself (no route change), one shown at a time (active, or the
+  // first). actions: the open tab's buttons, on the right of the tab row; href: the address the page
+  // shows while the tab is open (a reload comes back to it); card: in a framed box (the client page).
+  ui.tabPanels = (items, label = 'Fülek', { active, card } = {}) => {
+    const on = items.some((t) => t.key === active) ? active : items[0].key;
+    return html`<div class="tab-panels${card ? ' tab-panels--card' : ''}" data-tabs>
+    <div class="tabs-bar"><div class="tabs" role="tablist" aria-label="${label}">${items.map((t) => html`<button class="tab" type="button" role="tab" id="tab-${t.key}"
+      aria-controls="tp-${t.key}" aria-selected="${t.key === on ? 'true' : 'false'}" ${t.key === on ? '' : raw('tabindex="-1"')} ${t.href ? html`data-href="${t.href}"` : ''}>${t.label}${t.count != null ? html` <span class="count">${t.count}</span>` : ''}</button>`)}</div>
+      ${items.some((t) => t.actions) ? html`<div class="tab-actions">${items.map((t) => (t.actions ? html`<span class="actions" data-tab-action="${t.key}" ${t.key === on ? '' : raw('hidden')}>${t.actions}</span>` : ''))}</div>` : ''}</div>
+    ${items.map((t) => html`<section class="tab-panel" role="tabpanel" id="tp-${t.key}" aria-labelledby="tab-${t.key}" ${t.key === on ? '' : raw('hidden')}>${t.body}</section>`)}
+  </div>`;
+  };
+  const TAB = '[data-tabs] > .tabs-bar > .tabs > [role="tab"]';
+  const showTab = (tab) => {
+    const box = tab.closest('[data-tabs]');
+    for (const t of tab.parentElement.children) {
+      t.setAttribute('aria-selected', String(t === tab));
+      t.tabIndex = t === tab ? 0 : -1;
+    }
+    for (const p of box.querySelectorAll(':scope > [role="tabpanel"]')) p.hidden = p.id !== tab.getAttribute('aria-controls');
+    const key = tab.id.replace(/^tab-/, '');
+    for (const a of box.querySelectorAll(':scope > .tabs-bar [data-tab-action]')) a.hidden = a.dataset.tabAction !== key;
+    if (tab.dataset.href) history.replaceState(null, '', tab.dataset.href);
+  };
+  document.addEventListener('click', (e) => {
+    const tab = e.target.closest(TAB);
+    if (tab) showTab(tab);
+  });
+  // the arrow keys move between the tabs
+  document.addEventListener('keydown', (e) => {
+    const tab = e.target.closest && e.target.closest(TAB);
+    if (!tab || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    const tabs = [...tab.parentElement.children];
+    const next = tabs[(tabs.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+    showTab(next);
+    next.focus();
+    e.preventDefault();
+  });
+
   // The end of a filter form above a list: Keresés submits it; the reset is a link ({ href }) or a
   // data-action button ({ action }), or left out.
   ui.searchButtons = ({ href, action } = {}) => html`<div class="actions toolbar__buttons">
@@ -130,7 +283,8 @@
   /* ------------------------------------------------------------ forms
      field({ name, label, type, value, required, options, placeholder, hint, optional, span, attrs, id, rows })
        type: text | number | email | tel | date | time | password | textarea | select | checkbox | hidden | code
-       options (select): [{ value, label }] or [[value, label]]
+       options (select): [{ value, label, data }] or [[value, label]]; data: { key: value } -> data-key="value"
+       a select named client_id (or picker: true) becomes the searchable client picker
        data-type="int" | "num" | "bool" on inputs makes formValues return numbers/booleans */
   let uid = 0;
   ui.field = (f) => {
@@ -146,7 +300,9 @@
     }
     let control;
     if (f.type === 'select') {
-      control = html`<select class="select" ${common}>${ui.options(f.options || [], f.value, f.placeholder)}</select>`;
+      // a client select (client_id) becomes the searchable client picker (ui.clientPicker)
+      const picker = f.picker ?? f.name === 'client_id';
+      control = html`<select class="select" ${common} ${picker ? raw('data-client-picker') : ''}>${ui.options(f.options || [], f.value, f.placeholder)}</select>`;
     } else if (f.type === 'textarea') {
       control = html`<textarea class="textarea" rows="${f.rows || 4}" ${common} placeholder="${f.placeholder || ''}">${f.value ?? ''}</textarea>`;
     } else {
@@ -168,7 +324,7 @@
   ui.options = (list, value, placeholder) => {
     const items = list.map((o) => (Array.isArray(o) ? { value: o[0], label: o[1] } : o));
     return html`${placeholder !== undefined ? html`<option value="">${placeholder}</option>` : ''}${items.map((o) =>
-      html`<option value="${o.value}" ${String(o.value) === String(value ?? '') ? raw('selected') : ''}>${o.label}</option>`)}`;
+      html`<option value="${o.value}" ${String(o.value) === String(value ?? '') ? raw('selected') : ''}${o.data ? Object.entries(o.data).filter(([, v]) => v).map(([k, v]) => html` data-${k}="${v}"`) : ''}>${o.label}</option>`)}`;
   };
 
   // Reads a form into an object. Respects data-type on inputs; unchecked checkboxes are false.
@@ -197,8 +353,9 @@
     let shown = false;
     if (err && err.fields) {
       for (const [name, msg] of Object.entries(err.fields)) {
-        const el = form.querySelector(`[name="${CSS.escape(name)}"]`);
+        let el = form.querySelector(`[name="${CSS.escape(name)}"]`);
         if (!el) continue;
+        if (el.hidden && el.nextElementSibling && el.nextElementSibling.classList.contains('cp')) el = el.nextElementSibling.querySelector('input'); // a client picker
         el.setAttribute('aria-invalid', 'true');
         const box = el.closest('.field') && el.closest('.field').querySelector('.field__error');
         if (box) { box.hidden = false; box.textContent = msg; }
@@ -257,7 +414,8 @@
 
   /* ------------------------------------------------------------ dialogs
      dialog({ title, body, size: 'wide'|'narrow', submitLabel, submitTone: 'primary'|'danger',
-              cancelLabel, hideSubmit, onSubmit(form, api) -> false keeps it open, onOpen(api) })
+              cancelLabel, hideSubmit, onSubmit(form, api) -> false keeps it open, onOpen(api),
+              actions: [{ key, label, icon, tone: 'danger', left, run(form, api) -> result (false keeps it open) }] })
      body is markup; the dialog content is a <form>, so fields with FL.ui.field work directly.
      api: { el, form, close(), setBusy(bool) }. Returns api; api.done is a Promise resolved on close
      with the onSubmit result (or undefined when cancelled). */
@@ -271,8 +429,10 @@
         <button class="btn btn--ghost btn--icon btn--sm" type="button" data-close aria-label="Bezárás">${FL.icon('x')}</button></div>
       <div class="dialog__body">${opts.body}</div>
       <div class="dialog__foot"><div class="form-actions">
+        ${(opts.actions || []).filter((a) => a.left).map((a) => html`<button class="btn ${a.tone === 'danger' ? 'btn--danger' : ''} form-actions__left" type="button" data-dlg-act="${a.key}">${a.icon ? FL.icon(a.icon) : ''}${a.label}</button>`)}
         ${opts.footNote ? html`<span class="muted small">${opts.footNote}</span>` : ''}
         <button class="btn" type="button" data-close>${opts.cancelLabel || 'Mégse'}</button>
+        ${(opts.actions || []).filter((a) => !a.left).map((a) => html`<button class="btn" type="button" data-dlg-act="${a.key}">${a.icon ? FL.icon(a.icon) : ''}${a.label}</button>`)}
         ${opts.hideSubmit ? '' : html`<button class="btn ${opts.submitTone === 'danger' ? 'btn--danger' : 'btn--primary'}" type="submit">${opts.submitLabel || 'Mentés'}</button>`}
       </div></div>
     </form>`);
@@ -296,11 +456,29 @@
         d.addEventListener('animationend', (e) => { if (e.target === d) d.close(); });
         setTimeout(() => d.close(), 300);
       },
-      setBusy: (busy) => { if (submit) { submit.disabled = busy; submit.toggleAttribute('aria-busy', busy); } },
+      setBusy: (busy) => {
+        for (const b of form.querySelectorAll('[type="submit"], [data-dlg-act]')) b.disabled = busy;
+        if (submit) submit.toggleAttribute('aria-busy', busy);
+      },
     };
     d.addEventListener('cancel', (e) => { e.preventDefault(); api.close(); }); // Escape
     d.addEventListener('close', () => { resolveDone(api.result); d.remove(); });
-    form.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) api.close(); });
+    form.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-close]')) { api.close(); return; }
+      const btn = e.target.closest('[data-dlg-act]');
+      const act = btn && (opts.actions || []).find((a) => a.key === btn.dataset.dlgAct);
+      if (!act) return;
+      ui.clearErrors(form);
+      api.setBusy(true);
+      try {
+        const r = await act.run(form, api);
+        if (r !== false) api.close(r === undefined ? true : r);
+      } catch (err) {
+        ui.showErrors(form, err);
+      } finally {
+        if (d.open) api.setBusy(false);
+      }
+    });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!opts.onSubmit) { api.close(true); return; }
@@ -315,11 +493,42 @@
         if (d.open) api.setBusy(false);
       }
     });
+    ui.enhancePickers(d);
     d.showModal();
     if (opts.onOpen) opts.onOpen(api);
-    const first = form.querySelector('.dialog__body input:not([type="hidden"]), .dialog__body select, .dialog__body textarea');
+    const first = form.querySelector('.dialog__body input:not([type="hidden"]), .dialog__body select:not([hidden]), .dialog__body textarea');
     if (first && !opts.noAutofocus) first.focus();
     return api;
+  };
+
+  /* ------------------------------------------------------------ drafts (piszkozatok)
+     A receipt, order or return typed in by hand is saved as a draft first, without a number
+     (worker/routes/drafts.js); it gets its number when it is finalized (the dialog's submit, with
+     draft_id). draftActions({ kind, draft, collect(form) -> { client_id, data } }): the dialog's
+     Mentés piszkozatként and, for a saved draft, Piszkozat törlése; the dialog then resolves with
+     { draft: 'saved' | 'deleted' }. afterDraft(base): back to the list, the drafts on its top. */
+  ui.draftActions = ({ kind, draft, collect }) => [
+    ...(draft ? [{ key: 'draft-del', label: 'Piszkozat törlése', icon: 'trash', tone: 'danger', left: true, run: async () => {
+      if (!(await ui.confirm({ title: 'Piszkozat törlése', text: 'A piszkozat végleg törlődik. Sorszáma még nincs, így nem marad utána semmi.', confirmLabel: 'Törlés', tone: 'danger' }))) return false;
+      await FL.api.del(`/api/drafts/${draft.id}`);
+      ui.toast('A piszkozat törölve.', 'ok');
+      return { draft: 'deleted' };
+    } }] : []),
+    { key: 'draft-save', label: 'Mentés piszkozatként', icon: 'pencil-simple', run: async (form) => {
+      const { client_id: clientId, data } = collect(form);
+      const body = { client_id: Number(clientId) || null, data };
+      const saved = draft ? await FL.api.put(`/api/drafts/${draft.id}`, body) : await FL.api.post('/api/drafts', { kind, ...body });
+      ui.toast('Piszkozat mentve, még sorszám nélkül. A lista tetején találod.', 'ok');
+      return { draft: 'saved', id: saved.id };
+    } },
+  ];
+  ui.afterDraft = (base) => { history.replaceState(null, '', base); FL.reload(); };
+  ui.draftChip = () => html`<span class="chip" data-tone="neutral">Piszkozat</span>`;
+  // the draft named in the list's address (#/atvetelek?piszkozat=12), or null
+  ui.draftOf = async (ctx) => {
+    const id = Number(ctx.query.get('piszkozat'));
+    if (!id) return null;
+    try { return await FL.api.get(`/api/drafts/${id}`); } catch (err) { ui.toast(err.message, 'error'); return null; }
   };
 
   // confirm({ title, text, confirmLabel, tone }) -> Promise<boolean>
@@ -378,6 +587,155 @@
     return { close };
   };
 
+  /* ------------------------------------------------------------ client picker
+     Every client select (<select data-client-picker>, a field named client_id) as a searchable list,
+     as on the management: a text field showing the chosen client; clicking or typing in it opens the
+     list under it, in columns (Név, Adószám, Irsz. Helység, Utca), narrowed by what is typed (name,
+     code, tax number, postcode, town or street, accents or not). The arrow keys move, Enter picks,
+     Escape closes. The <select> stays (hidden) and carries the value: picking sets it and fires its
+     "change", so the forms and the scripts listening to it work as before. Built for every such
+     select that appears on the page (a MutationObserver below; ui.dialog builds its own first). */
+  const fold = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  let openPicker = null;
+
+  ui.clientPicker = (select) => {
+    if (select.dataset.pickerReady) return;
+    select.dataset.pickerReady = '1';
+    const rows = [...select.options].map((option) => {
+      const d = option.dataset;
+      const name = option.textContent.trim();
+      const place = [d.zip, d.city].filter(Boolean).join(' ');
+      return { option, name, tax: d.tax || '', place, street: d.street || '', haystack: fold([name, d.code, d.tax, place, d.street].join(' ')) };
+    });
+    const empty = rows.find((r) => r.option.value === '');
+    const box = document.createElement('div');
+    box.className = 'cp';
+    const input = document.createElement('input');
+    input.className = 'input cp-input';
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-expanded', 'false');
+    input.setAttribute('aria-autocomplete', 'list');
+    const list = document.createElement('div');
+    list.className = 'cp-list';
+    list.setAttribute('role', 'listbox');
+    list.hidden = true;
+    list.id = `${select.id || `cp${++uid}`}-list`;
+    input.setAttribute('aria-controls', list.id);
+    // the field's label names the text field now
+    if (select.id) {
+      input.id = `${select.id}-kereso`;
+      const label = select.closest('.field') && select.closest('.field').querySelector(`label[for="${CSS.escape(select.id)}"]`);
+      if (label) label.htmlFor = input.id;
+    }
+    select.hidden = true;
+    select.tabIndex = -1;
+    select.after(box);
+    box.append(input, list);
+
+    const PLACEHOLDER = 'Keresés: név, adószám, cím…';
+    const showChosen = () => {
+      const r = rows.find((x) => x.option.value === select.value);
+      input.value = r && r.option.value !== '' ? r.name : '';
+      input.placeholder = empty && (!r || r.option.value === '') ? `${empty.name} · keresés…` : PLACEHOLDER;
+    };
+    let visible = [];
+    let active = -1;
+    const items = () => [...list.querySelectorAll('.cp-row[role="option"]')];
+    const setActive = (i) => {
+      active = i;
+      items().forEach((el, j) => el.classList.toggle('is-active', j === i));
+      const el = items()[i];
+      if (el) { input.setAttribute('aria-activedescendant', el.id); el.scrollIntoView({ block: 'nearest' }); } else input.removeAttribute('aria-activedescendant');
+    };
+    const render = (query) => {
+      const words = fold(query).split(/\s+/).filter(Boolean);
+      visible = rows.filter((r) => r.option.value === '' || words.every((w) => r.haystack.includes(w)));
+      list.innerHTML = String(html`<div class="cp-row cp-head"><span>Név</span><span>Adószám</span><span>Irsz. Helység</span><span>Utca</span></div>
+        ${visible.map((r, i) => html`<div class="cp-row ${r.option.value === '' ? 'cp-none' : ''}" role="option" id="${list.id}-${i}" data-i="${i}" aria-selected="${String(r.option.value === select.value)}">${r.option.value === ''
+    ? html`<span>${r.name}</span>`
+    : [[r.name, 'cp-name'], [r.tax, 'cp-tax'], [r.place, 'cp-place'], [r.street, 'cp-street']].map(([t, cls]) => html`<span class="${cls}${t ? '' : ' cp-dim'}" title="${t}">${t || '-'}</span>`)}</div>`)}
+        ${visible.length === (empty ? 1 : 0) && query.trim() ? html`<p class="cp-nothing">Nincs ilyen ügyfél.</p>` : ''}`);
+      // without a search the chosen one is lit; with one, the first match
+      setActive(query.trim() ? visible.findIndex((r) => r.option.value !== '') : visible.findIndex((r) => r.option.value === select.value));
+    };
+    // the list floats over the page (also over a dialog's edge), under the field, or over it when
+    // there is more room above; as wide as its columns want, within the window
+    const place = () => {
+      const r = input.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth;
+      const vh = window.innerHeight;
+      const width = Math.min(Math.max(r.width, 720), vw - 16);
+      list.style.width = `${width}px`;
+      list.style.left = `${Math.max(8, Math.min(r.left, vw - width - 8))}px`;
+      const below = vh - r.bottom - 10;
+      const above = r.top - 10;
+      const up = below < 220 && above > below;
+      list.style.maxHeight = `${Math.max(160, Math.min(360, up ? above : below))}px`;
+      list.style.top = up ? '' : `${r.bottom + 2}px`;
+      list.style.bottom = up ? `${vh - r.top + 2}px` : '';
+    };
+    const follow = () => { if (!list.hidden) place(); };
+    const close = () => {
+      window.removeEventListener('scroll', follow, true);
+      window.removeEventListener('resize', follow);
+      list.hidden = true;
+      input.setAttribute('aria-expanded', 'false');
+      if (openPicker === close) openPicker = null;
+      showChosen();
+    };
+    const open = (query = '') => {
+      if (openPicker && openPicker !== close) openPicker();
+      openPicker = close;
+      render(query);
+      list.hidden = false;
+      place();
+      window.addEventListener('scroll', follow, true);
+      window.addEventListener('resize', follow);
+      input.setAttribute('aria-expanded', 'true');
+    };
+    const pick = (r) => {
+      const changed = select.value !== r.option.value;
+      select.value = r.option.value;
+      close();
+      input.removeAttribute('aria-invalid');
+      const err = box.closest('.field') && box.closest('.field').querySelector('.field__error');
+      if (err) { err.hidden = true; err.textContent = ''; }
+      if (changed) select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    list.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps the focus
+    list.addEventListener('click', (e) => { const row = e.target.closest('[data-i]'); if (row) pick(visible[Number(row.dataset.i)]); });
+    input.addEventListener('focus', () => { if (list.hidden) showChosen(); input.select(); });
+    input.addEventListener('click', () => { if (list.hidden) open(); });
+    input.addEventListener('input', () => open(input.value));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (list.hidden) { open(); return; }
+        const n = items().length;
+        if (n) setActive(e.key === 'ArrowDown' ? (active + 1) % n : (active - 1 + n) % n);
+      } else if (e.key === 'Enter') {
+        if (!list.hidden) { e.preventDefault(); if (visible[active]) pick(visible[active]); }
+      } else if (e.key === 'Escape') {
+        if (!list.hidden) { e.preventDefault(); e.stopPropagation(); close(); } // not the dialog
+      } else if (e.key === 'Tab') close();
+    });
+    input.addEventListener('blur', () => setTimeout(() => { if (!box.contains(document.activeElement)) close(); }, 120));
+    select.addEventListener('change', showChosen); // a script changed the select
+    showChosen();
+  };
+
+  ui.enhancePickers = (root) => {
+    if (root.matches && root.matches('select[data-client-picker]')) ui.clientPicker(root);
+    if (root.querySelectorAll) root.querySelectorAll('select[data-client-picker]').forEach(ui.clientPicker);
+  };
+  new MutationObserver((records) => {
+    for (const rec of records) for (const n of rec.addedNodes) if (n.nodeType === 1) ui.enhancePickers(n);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('mousedown', (e) => { if (openPicker && !e.target.closest('.cp')) openPicker(); });
+
   /* printLabels([{ code, title, flag, lines: [] }], { width, height }) prints one label per page for a
      label printer (millimetres, default 100 x 50): the code as a Code 128 barcode (vendor/jsbarcode),
      the code in big letters, a title and a few short lines (a dedicated pick face shows its
@@ -406,8 +764,10 @@
     setTimeout(done, 60000);
   };
 
-  // Client <select> options: clientOptions() -> [{ value, label }]
-  ui.clientOptions = async () => (await FL.api.get('/api/lookup/clients')).items.map((c) => ({ value: c.id, label: c.name }));
+  // Client <select> options: clientOptions() -> [{ value, label, data }]; data feeds the picker's columns.
+  ui.clientOptions = async () => (await FL.api.get('/api/lookup/clients')).items.map((c) => ({
+    value: c.id, label: c.name, data: { code: c.code, tax: c.tax_number, zip: c.zip, city: c.city, street: c.address },
+  }));
 
   /* ------------------------------------------------------------ barcode scanning
      scan({ id, label, placeholder }) renders the input; bindScan(root, id, onScan) handles Enter.
@@ -508,12 +868,13 @@
   });
 
   /* ------------------------------------------------------------ CSV import
-     csvImport({ title, endpoint, help, templateName, templateColumns: [label...], extra: {...}, unit: 'tétel' })
+     csvImport({ title, endpoint, help, templateName, templateColumns: [label...], extra: {...}, fields: [ui.field config], unit: 'tétel' })
+     fields: form fields above the file (e.g. the client), sent along with the file.
      Flow: choose file -> POST endpoint with preview=1 -> server answers
-       { rows: n, valid: n, errors: [{ line, message }], sample: [...] }
+       { rows: n, valid: n, errors: [{ line, message }], created?: n, updated?: n }
      -> user confirms -> POST again with preview=0 -> { imported: n, ... }.
      Resolves with the final server response, or undefined if cancelled. */
-  ui.csvImport = ({ title, endpoint, help, templateName = 'sablon.csv', templateColumns = [], extra = {}, unit = 'tétel' }) => new Promise((resolve) => {
+  ui.csvImport = ({ title, endpoint, help, templateName = 'sablon.csv', templateColumns = [], extra = {}, fields = [], unit = 'tétel' }) => new Promise((resolve) => {
     let file = null;
     const dlg = ui.dialog({
       title,
@@ -522,6 +883,7 @@
       body: html`
         ${help ? html`<p>${help}</p>` : ''}
         ${templateColumns.length ? html`<p class="small muted">Oszlopok: ${templateColumns.join('; ')}. Elválasztó: pontosvessző vagy vessző. <button class="link-btn" type="button" data-template>Sablon letöltése</button></p>` : ''}
+        ${fields.map((f) => ui.field(f))}
         <div class="field"><label for="csv-file">CSV fájl</label><input class="input" id="csv-file" name="file" type="file" accept=".csv,text/csv" required></div>
         <div data-preview></div>`,
       onOpen: ({ form }) => {
@@ -537,11 +899,14 @@
       onSubmit: async (form) => {
         if (!file) throw new FL.ApiError(400, 'bad_request', 'Válassz ki egy CSV fájlt.', { file: 'Válassz ki egy fájlt.' });
         const preview = form.dataset.stage !== 'commit';
-        const res = await FL.api.upload(endpoint, file, { ...extra, preview: preview ? '1' : '0' });
+        const more = Object.fromEntries(fields.map((f) => [f.name, form.elements[f.name] ? form.elements[f.name].value : '']));
+        const res = await FL.api.upload(endpoint, file, { ...extra, ...more, preview: preview ? '1' : '0' });
         if (!preview) { ui.toast(`Importálva: ${FL.fmt.int(res.imported)} ${unit}.`, 'ok'); resolve(res); return true; }
         const box = form.querySelector('[data-preview]');
         box.innerHTML = String(html`
-          ${ui.facts([{ label: 'Sorok', value: FL.fmt.int(res.rows) }, { label: 'Importálható', value: FL.fmt.int(res.valid) }, { label: 'Hibás', value: FL.fmt.int(res.errors.length) }])}
+          ${ui.facts([{ label: 'Sorok', value: FL.fmt.int(res.rows) }, { label: 'Importálható', value: FL.fmt.int(res.valid) },
+            ...(res.created !== undefined ? [{ label: 'Ebből új', value: FL.fmt.int(res.created) }, { label: 'Ebből frissül', value: FL.fmt.int(res.updated) }] : []),
+            { label: 'Hibás', value: FL.fmt.int(res.errors.length) }])}
           ${res.errors.length ? ui.table({ columns: [{ key: 'line', label: 'Sor', align: 'r', cls: 'num' }, { key: 'message', label: 'Hiba' }], rows: res.errors.slice(0, 100) }) : ''}
           ${res.warnings && res.warnings.length ? ui.table({ caption: 'Figyelmeztetések (ezek a sorok is importálódnak)', columns: [{ key: 'line', label: 'Sor', align: 'r', cls: 'num' }, { key: 'message', label: 'Figyelmeztetés' }], rows: res.warnings.slice(0, 100) }) : ''}
           ${res.valid ? ui.notice(res.errors.length ? 'A hibás sorok kimaradnak. Az importálás a többit rögzíti.' : 'Minden sor rendben. Indíthatod az importálást.', res.errors.length ? 'warn' : 'ok') : ui.notice('Nincs importálható sor.', 'danger')}`);

@@ -3,23 +3,31 @@
 //
 //   GET POST /api/clients · GET PATCH DELETE /api/clients/:id
 //   GET POST /api/products · GET PATCH /api/products/:id · POST /api/products/:id/photo
+//   POST /api/products/import        CSV, preview=1 checks, preview=0 saves (new or updated by article number)
 //   POST /api/products/:id/barcodes · DELETE /api/barcodes/:id         (shift lead: new code, ÁT5)
 //   GET /api/products/find?client_id=&code= | &q=                      scan or search (handheld)
 //   GET POST /api/locations · POST /api/locations/bulk · PATCH DELETE /api/locations/:id
 //   GET POST /api/packaging · PATCH /api/packaging/:id · PUT /api/packaging/:id/stock
 //
-// Staff may read; the shift lead and the administrator change master data.
+// Staff may read; the shift lead and the administrator change master data. The article master
+// (cikktörzs) comes from the client: a portal user reads, adds, edits and imports its own articles
+// (only the article number and the name are required) and adds their codes.
 
-import { all, batch, first, run, stmt } from '../lib/db.js';
+import { all, first, run } from '../lib/db.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
-import { LEADS, STAFF } from '../lib/perm.js';
-import { BARCODE_TYPES, CURRENCIES, FX_RATE_TYPES, LOCATION_KINDS, PACKAGING_KINDS, STORAGE_MODES } from '../lib/constants.js';
+import { EVERYONE, LEADS, STAFF, clientScope } from '../lib/perm.js';
+import { BARCODE_TYPES, CURRENCIES, FX_RATE_TYPES, LOCATION_KINDS, PACKAGING_KINDS, PRODUCT_IMPORT_COLUMNS, STORAGE_MODES } from '../lib/constants.js';
 import { spreadOf } from '../lib/fx.js';
 import { readUpload, storeFile } from '../lib/files.js';
+import { normalizeHeader, parseCsv } from '../lib/csv.js';
 import { normCode, productByCode, searchProducts } from '../lib/wms.js';
 import { nowIso } from '../lib/time.js';
+import { citiesFor } from '../lib/postcodes.js';
+import { MAX_IMPORT_ROWS, checkArticles, codeValid, saveArticles } from '../lib/articles.js';
+import { PLATFORMS } from '../integrations/webshops/index.js';
+import { feedbackFields, readSettings } from '../integrations/webshops/common.js';
 
 const idOf = (ctx, what) => {
   const n = Number(ctx.params.id);
@@ -74,6 +82,26 @@ const clientRow = async (db, id) => {
   if (!c) throw notFound('Az ügyfél nem található.');
   return bools(c, ['track_lot', 'track_expiry', 'track_serial', 'active']);
 };
+// What goes back to the shop (the settings marked feedback), with their values: the client page's
+// Webshop card edits them (PATCH /api/webshops/:id).
+const feedbackOf = (w) => {
+  const p = PLATFORMS[w.platform];
+  if (!p) return [];
+  let raw = {};
+  try { raw = JSON.parse(w.settings || '{}') || {}; } catch { raw = {}; }
+  const values = readSettings(p.settingFields, raw);
+  return feedbackFields(p.settingFields).map((f) => ({ key: f.key, label: f.short || f.label, type: f.type, help: f.help || '', value: values[f.key] }));
+};
+// The client's page: its data, the settlements of its postcode (the city field's suggestions) and
+// its webshops (the article import from them, what goes back to them).
+const clientPageRow = async (db, id) => {
+  const c = await clientRow(db, id);
+  const shops = await all(db, `SELECT id, platform, shop_url, active, settings, last_sync_at, products_synced_at, products_error
+    FROM webshop_connections WHERE client_id = ? ORDER BY id`, id);
+  return { ...c, cities: c.country === 'HU' ? citiesFor(c.zip) : [],
+    webshops: shops.map(({ settings, ...w }) => ({ ...w, active: !!w.active, platform_name: (PLATFORMS[w.platform] || {}).name || w.platform,
+      feedback: feedbackOf({ ...w, settings }) })) };
+};
 
 /* ------------------------------------------------------------ products */
 const PRODUCT = {
@@ -104,21 +132,20 @@ async function productRow(db, id) {
   p.pickfaces = await all(db, "SELECT id, code FROM locations WHERE product_id = ? AND kind = 'pickface'", id);
   return p;
 }
-// EAN-13 / EAN-8 / ITF-14 check digit (GS1).
-export function gs1Valid(code) {
-  if (!/^\d+$/.test(code)) return false;
-  const digits = code.split('').map(Number);
-  const check = digits.pop();
-  const sum = digits.reverse().reduce((s, d, i) => s + d * (i % 2 === 0 ? 3 : 1), 0);
-  return (10 - (sum % 10)) % 10 === check;
+// The article, for a portal user only its own client's (another client's reads as not found).
+async function ownProduct(ctx, id) {
+  const p = await productRow(ctx.env.DB, id);
+  const scope = clientScope(ctx);
+  if (scope && p.client_id !== scope) throw notFound('A cikk nem található.');
+  return p;
 }
-const LENGTH = { 'EAN-13': 13, 'EAN-8': 8, 'ITF-14': 14 };
+const ARTICLE_ROLES = [...LEADS, 'client'];
 export async function addBarcode(ctx, product, code, type) {
   const db = ctx.env.DB;
   code = normCode(code);
   if (!code) throw badRequest('Add meg a kódot.', { code: 'Kötelező.' });
   if (!BARCODE_TYPES.includes(type)) throw badRequest('Ismeretlen kódtípus.', { type: 'Válassz típust.' });
-  if (LENGTH[type] && (code.length !== LENGTH[type] || !gs1Valid(code))) {
+  if (!codeValid(code, type)) {
     throw badRequest(`Ez nem érvényes ${type} kód (hossz vagy ellenőrző számjegy).`, { code: 'Hibás kód.' });
   }
   const taken = await productByCode(db, product.client_id, code);
@@ -127,6 +154,42 @@ export async function addBarcode(ctx, product, code, type) {
     product.client_id, product.id, code, type, ctx.user.id);
   await audit(ctx, { module: 'products', action: 'barcode', entity: 'product', entityId: product.id, summary: `Új kód: ${code} (${type}) → ${product.sku}` });
   return res.meta.last_row_id;
+}
+
+/* ------------------------------------------------------------ article import (cikktörzs) */
+// The client sends its article master as a CSV file (the portal's Cikkek page, or the shift lead
+// imports the file it sent). Cikkszám and Megnevezés are required, every other column may be empty
+// or missing. A row with an article number the client already has updates that article (its name
+// and the columns filled in); any other row adds a new article. preview=1 only checks.
+const IMPORT_FIELDS = Object.fromEntries(PRODUCT_IMPORT_COLUMNS.flatMap(([field, label, more]) =>
+  [normalizeHeader(label), ...more].map((h) => [h, field])));
+
+async function importProducts(ctx) {
+  const db = ctx.env.DB;
+  const { file, form } = await readUpload(ctx);
+  const preview = String(form.get('preview') ?? '1') !== '0';
+  const clientId = clientScope(ctx) || Number(form.get('client_id'));
+  const client = clientId > 0 ? await first(db, 'SELECT id, name FROM clients WHERE id = ?', clientId) : null;
+  if (!client) throw badRequest('Válaszd ki, melyik ügyfél cikktörzse.', { client_id: 'Válassz ügyfelet.' });
+  const { headers, records } = parseCsv(await file.text());
+  const fields = headers.map((h) => IMPORT_FIELDS[h] || null);
+  if (!fields.includes('sku') || !fields.includes('name')) {
+    throw badRequest('A fájl első sorában legyen Cikkszám és Megnevezés oszlop (a sablon szerint).');
+  }
+  if (records.length > MAX_IMPORT_ROWS) throw badRequest(`Egyszerre legfeljebb ${MAX_IMPORT_ROWS} sor importálható.`);
+  const recs = records.map((raw) => {
+    const rec = { line: raw._line };
+    headers.forEach((h, i) => { if (fields[i] && !rec[fields[i]]) rec[fields[i]] = raw[h]; });
+    return rec;
+  });
+  const { rows, errors } = await checkArticles(db, client.id, recs, { where: (line) => `a fájl ${line}. sorában` });
+  const created = rows.filter((r) => !r.id).length;
+  const summary = { rows: records.length, valid: rows.length, errors, warnings: [], created, updated: rows.length - created };
+  if (preview || !rows.length) return summary;
+  const saved = await saveArticles(db, client.id, rows, { userId: ctx.user.id });
+  await audit(ctx, { module: 'products', action: 'import', entity: 'client', entityId: client.id,
+    summary: `Cikktörzs import (${client.name}): ${saved.created} új, ${saved.updated} frissítve, ${saved.codes} új kód` });
+  return { ...summary, imported: rows.length };
 }
 
 /* ------------------------------------------------------------ locations */
@@ -189,7 +252,7 @@ export function register(r) {
       WHERE (c.code LIKE ? OR c.name LIKE ?) ORDER BY c.active DESC, c.name`, q, q);
     return { items: rows.map((c) => bools(c, ['track_lot', 'track_expiry', 'track_serial', 'active'])) };
   });
-  r.get('/api/clients/:id', (ctx) => clientRow(ctx.env.DB, idOf(ctx, 'Az ügyfél')));
+  r.get('/api/clients/:id', (ctx) => clientPageRow(ctx.env.DB, idOf(ctx, 'Az ügyfél')));
   r.post('/api/clients', async (ctx) => {
     const d = validate(await ctx.body(), CLIENT);
     d.code = d.code.toUpperCase();
@@ -211,9 +274,15 @@ export function register(r) {
       d.code = d.code.toUpperCase();
       if (await first(ctx.env.DB, 'SELECT id FROM clients WHERE code = ? AND id <> ?', d.code, id)) throw conflict('Ez az ügyfélkód már foglalt.', { code: 'Foglalt kód.' });
     }
+    if (d.country !== undefined) d.country = (d.country || 'HU').toUpperCase();
+    // A Hungarian postcode fills in the city, unless the city already matches it.
+    if (d.zip !== undefined && (d.country || current.country) === 'HU') {
+      const cities = citiesFor(d.zip);
+      if (cities.length && !cities.includes(d.city ?? current.city)) d.city = cities[0];
+    }
     await update(ctx.env.DB, 'clients', id, d);
     await audit(ctx, { module: 'clients', action: 'edit', entity: 'client', entityId: id, summary: 'Ügyfél módosítva', details: d });
-    return clientRow(ctx.env.DB, id);
+    return clientPageRow(ctx.env.DB, id);
   }, { roles: LEADS });
   r.delete('/api/clients/:id', async (ctx) => {
     const id = idOf(ctx, 'Az ügyfél');
@@ -230,7 +299,7 @@ export function register(r) {
   r.get('/api/products', async (ctx) => {
     const where = ['1 = 1'];
     const args = [];
-    const client = Number(ctx.query.get('client_id'));
+    const client = clientScope(ctx) || Number(ctx.query.get('client_id'));
     if (client > 0) { where.push('p.client_id = ?'); args.push(client); }
     const q = (ctx.query.get('q') || '').trim();
     if (q) { where.push('(p.sku LIKE ? OR p.name LIKE ? OR EXISTS (SELECT 1 FROM barcodes b WHERE b.product_id = p.id AND b.code LIKE ?))'); args.push(`%${q}%`, `%${q}%`, `%${q}%`); }
@@ -239,22 +308,24 @@ export function register(r) {
     if (ctx.query.get('no_weight') === '1') where.push('p.weight_g IS NULL');
     const rows = await all(ctx.env.DB, `${PRODUCT_SELECT} WHERE ${where.join(' AND ')} ORDER BY c.name, p.sku LIMIT 1000`, ...args);
     return { items: rows.map((p) => ({ ...p, active: !!p.active })) };
-  });
+  }, { roles: EVERYONE });
   // Scan or search for the handheld: by code (client + code) or by name / article number.
+  // the client portal searches its own articles (a manual order)
   r.get('/api/products/find', async (ctx) => {
-    const clientId = Number(ctx.query.get('client_id'));
+    const clientId = clientScope(ctx) || Number(ctx.query.get('client_id'));
     if (!clientId) throw badRequest('Előbb válassz ügyfelet.');
     const code = ctx.query.get('code');
     if (code) {
       const p = await productByCode(ctx.env.DB, clientId, code);
-      return { items: p ? [{ id: p.id, sku: p.sku, name: p.name, photo_id: p.photo_id, storage_mode: p.storage_mode, weight_g: p.weight_g, codes: p.scanned_code }] : [] };
+      return { items: p ? [{ id: p.id, sku: p.sku, name: p.name, photo_id: p.photo_id, storage_mode: p.storage_mode, weight_g: p.weight_g, pallet_qty: p.pallet_qty, box_qty: p.box_qty, codes: p.scanned_code }] : [] };
     }
     return { items: await searchProducts(ctx.env.DB, clientId, ctx.query.get('q') || '') };
-  });
-  r.get('/api/products/:id', (ctx) => productRow(ctx.env.DB, idOf(ctx, 'A cikk')));
+  }, { roles: EVERYONE });
+  r.get('/api/products/:id', (ctx) => ownProduct(ctx, idOf(ctx, 'A cikk')), { roles: EVERYONE });
   r.post('/api/products', async (ctx) => {
     const db = ctx.env.DB;
     const body = await ctx.body();
+    if (clientScope(ctx)) body.client_id = clientScope(ctx);
     const d = validate(body, PRODUCT);
     if (!(await first(db, 'SELECT id FROM clients WHERE id = ?', d.client_id))) throw badRequest('Ismeretlen ügyfél.', { client_id: 'Válassz ügyfelet.' });
     if (await first(db, 'SELECT id FROM products WHERE client_id = ? AND sku = ?', d.client_id, d.sku)) throw conflict('Ennél az ügyfélnél már van ilyen cikkszám.', { sku: 'Foglalt cikkszám.' });
@@ -265,18 +336,18 @@ export function register(r) {
     if (body.barcode) await addBarcode(ctx, product, body.barcode, body.barcode_type || 'EAN-13');
     await audit(ctx, { module: 'products', action: 'create', entity: 'product', entityId: product.id, summary: `Új cikk: ${d.sku} ${d.name}` });
     return productRow(db, product.id);
-  }, { roles: LEADS });
+  }, { roles: ARTICLE_ROLES });
   r.patch('/api/products/:id', async (ctx) => {
     const db = ctx.env.DB;
     const id = idOf(ctx, 'A cikk');
-    const p = await productRow(db, id);
+    const p = await ownProduct(ctx, id);
     const d = validate(await ctx.body(), PRODUCT, { partial: true });
     delete d.client_id; // an article stays with its client
     if (d.sku && await first(db, 'SELECT id FROM products WHERE client_id = ? AND sku = ? AND id <> ?', p.client_id, d.sku, id)) throw conflict('Ennél az ügyfélnél már van ilyen cikkszám.', { sku: 'Foglalt cikkszám.' });
     await update(db, 'products', id, d);
     await audit(ctx, { module: 'products', action: 'edit', entity: 'product', entityId: id, summary: `Cikk módosítva: ${p.sku}`, details: d });
     return productRow(db, id);
-  }, { roles: LEADS });
+  }, { roles: ARTICLE_ROLES });
   // The weight measured before putaway (BT1): any staff, once per article.
   r.post('/api/products/:id/weight', async (ctx) => {
     const db = ctx.env.DB;
@@ -291,19 +362,20 @@ export function register(r) {
   r.post('/api/products/:id/photo', async (ctx) => {
     const db = ctx.env.DB;
     const id = idOf(ctx, 'A cikk');
-    const p = await productRow(db, id);
+    const p = await ownProduct(ctx, id);
     const { file } = await readUpload(ctx);
     if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw badRequest('JPEG, PNG vagy WebP képet tölts fel.');
     const docId = await storeFile(ctx, { clientId: p.client_id, kind: 'product_photo', filename: file.name || 'foto.jpg', contentType: file.type, body: await file.arrayBuffer() });
     await run(db, 'UPDATE products SET photo_id = ?, updated_at = ? WHERE id = ?', docId, nowIso(), id);
     return productRow(db, id);
-  }, { roles: LEADS });
+  }, { roles: ARTICLE_ROLES });
   r.post('/api/products/:id/barcodes', async (ctx) => {
-    const p = await productRow(ctx.env.DB, idOf(ctx, 'A cikk'));
+    const p = await ownProduct(ctx, idOf(ctx, 'A cikk'));
     const d = validate(await ctx.body(), { code: { type: 'str', required: true, max: 60 }, type: { type: 'enum', values: BARCODE_TYPES, default: 'EAN-13' } });
     await addBarcode(ctx, p, d.code, d.type);
     return productRow(ctx.env.DB, p.id);
-  }, { roles: LEADS });
+  }, { roles: ARTICLE_ROLES });
+  r.post('/api/products/import', (ctx) => importProducts(ctx), { roles: ARTICLE_ROLES });
   r.delete('/api/barcodes/:id', async (ctx) => {
     const b = await first(ctx.env.DB, 'SELECT * FROM barcodes WHERE id = ?', idOf(ctx, 'A kód'));
     if (!b) throw notFound('A kód nem található.');

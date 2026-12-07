@@ -10,19 +10,32 @@
 //   their products, country and currency in one call). No documented sort order, so the engine
 //   pages through the whole window before it moves the cursor.
 // Statuses: orderStatus links; names come from /orderStatusDescriptions.
+// Articles: GET /productExtend?full=1&page=&limit=200: every product (a variant is a product of its
+//   own with its own SKU); the Hungarian name from productDescriptions (language "hu" from /languages);
+//   EAN: gtin; weight and size with their units (weightUnit, volumeUnit: the unit from
+//   /weightClassDescriptions and /lengthClassDescriptions; kg and cm if they cannot be read).
+//   Products that cannot be delivered (shipped = 0) are left out. Scopes: product.product:read,
+//   localization.weightUnit:read, localization.lengthUnit:read, localization.language:read.
 // Fulfilment: PUT /orders/{id} { orderStatus: { id } }. The public API has no tracking number field;
 //   optionally the tracking number is appended to the order comment.
+// Intermediate statuses: the same PUT with the picking_status / packed_status when picking starts and
+//   when the order is packed.
 
 import {
-  WebshopError, commonSettingFields, excerpt, fromBudapestLocal, isCod, joinParts, list, money, orderInput, orderLines, remoteOrder, resolveShipping,
+  WebshopError, checkStageStatuses, commonSettingFields, excerpt, stageStatusFields, fromBudapestLocal, isCod, joinParts, list, money, orderInput, orderLines, remoteOrder, resolveShipping,
   toBudapestLocal,
 } from './common.js';
 
 const PER_PAGE = 50;
+const PRODUCTS_PER_PAGE = 200;
+const GRAMS = { kg: 1000, g: 1, dkg: 10, lb: 453.59237, lbs: 453.59237, oz: 28.349523 };
+const CMS = { m: 100, cm: 1, mm: 0.1, in: 2.54 };
+// the last part of a resource link ("https://x.api2.myshoprenter.hu/api/weightClasses/abc" -> "abc")
+const linkId = (l) => String((l && (l.href || l.id)) || '').split('?')[0].replace(/\/+$/, '').split('/').pop();
 
 export const credentialFields = [
   { key: 'client_id', label: 'API kliens azonosító (Client ID)', type: 'text', required: true,
-    help: 'A bolt adminjában: Beállítások > API beállítások, egyedi API kliens. Jogosultságok: rendelések olvasása és írása, rendelési állapotok olvasása.' },
+    help: 'A bolt adminjában: Beállítások > API beállítások, egyedi API kliens. Jogosultságok: rendelések olvasása és írása, rendelési állapotok olvasása, a cikkek átvételéhez termékek, súly- és hosszmértékegységek, nyelvek olvasása.' },
   { key: 'client_secret', label: 'API kliens titkos kulcs (Client secret)', type: 'password', required: true, help: 'Az API kliens létrehozásakor kapott titkos kulcs.' },
 ];
 
@@ -31,9 +44,10 @@ export const settingFields = [
     help: 'Az állapotok neve vagy azonosítója vesszővel elválasztva (például: Feldolgozás alatt). Üresen minden befejezett, nem törölt rendelés bekerül.' },
   { key: 'cancel_statuses', label: 'Törölt rendelési állapotok', type: 'text', required: false, default: '',
     help: 'Azok az állapotok (név vagy azonosító), amelyek a rendelés visszavonását jelentik.' },
-  { key: 'shipped_status', label: 'Feladott állapot', type: 'text', required: false, default: '',
+  ...stageStatusFields({ example: 'név vagy azonosító, például: Feldolgozás alatt' }),
+  { key: 'shipped_status', label: 'Feladott állapot', short: 'Feladáskor', type: 'text', required: false, default: '', feedback: true,
     help: 'Erre az állapotra állítjuk a rendelést feladáskor (név vagy azonosító, például: Szállítás alatt). Enélkül nem tudjuk visszajelezni a feladást.' },
-  { key: 'tracking_in_comment', label: 'Csomagszám beírása a megjegyzésbe', type: 'checkbox', required: false, default: false,
+  { key: 'tracking_in_comment', label: 'Csomagszám beírása a megjegyzésbe', short: 'Csomagszám megjegyzésben', type: 'checkbox', required: false, default: false, feedback: true,
     help: 'A Shoprenter API-ban nincs csomagszám mező. Bekapcsolva a csomagszámot és a követési linket a rendelés megjegyzéséhez fűzzük.' },
   ...commonSettingFields({ codDefault: 'COD, COD2, COD3, COD4', carrierHelp: ', illetve a Shoprenter szállítási mód típusából' }),
 ];
@@ -200,7 +214,52 @@ export function connect({ shopUrl, credentials = {}, settings, http, tokens }) {
     return remoteOrder(base, { input, lines, problems });
   }
 
+  // Units by class id and the Hungarian language id, read once; unreadable: kg, cm, the first name.
+  let lookups = null;
+  async function productLookups() {
+    if (lookups) return lookups;
+    lookups = { weight: new Map(), length: new Map(), hu: '' };
+    const read = async (action, path) => {
+      const res = await request(action, path, { query: { full: '1', limit: '200' }, allow: [400, 403, 404] });
+      return res.status >= 200 && res.status < 300 && res.data && Array.isArray(res.data.items) ? res.data.items : [];
+    };
+    for (const d of await read('weight.units', '/weightClassDescriptions')) lookups.weight.set(linkId(d.weightClass), String(d.unit || '').toLowerCase());
+    for (const d of await read('length.units', '/lengthClassDescriptions')) lookups.length.set(linkId(d.lengthClass), String(d.unit || '').toLowerCase());
+    const hu = (await read('languages', '/languages')).find((l) => String(l.code).toLowerCase() === 'hu');
+    lookups.hu = hu ? linkId(hu) : '';
+    return lookups;
+  }
+  const num = (v) => (v == null || v === '' ? null : Number(String(v).replace(',', '.')));
+
   return {
+    async listProducts({ page }) {
+      const p = Number(page) || 0;
+      const look = await productLookups();
+      const res = await request('products.list', '/productExtend', { query: { full: '1', limit: String(PRODUCTS_PER_PAGE), page: String(p) }, allow: [400] });
+      if (res.status === 400) {
+        const msg = res.data && typeof res.data === 'object' ? JSON.stringify(res.data) : res.text;
+        if (/40008|page not found/i.test(msg)) return { products: [], nextPage: null };
+        throw new WebshopError(`Shoprenter hiba (400): ${excerpt(msg, 200)}`, { status: 400 });
+      }
+      const items = Array.isArray(res.data.items) ? res.data.items : [];
+      const products = items.map((o) => {
+        const descs = Array.isArray(o.productDescriptions) ? o.productDescriptions : [];
+        const desc = descs.find((d) => look.hu && linkId(d.language) === look.hu) || descs[0] || {};
+        const gram = GRAMS[look.weight.get(linkId(o.weightUnit))] || 1000;
+        const cm = CMS[look.length.get(linkId(o.volumeUnit))] || 1;
+        const w = num(o.weight);
+        return {
+          sku: o.sku, name: desc.name || o.sku, barcode: o.gtin || '',
+          weight_g: w ? w * gram : null,
+          length_cm: num(o.length) ? num(o.length) * cm : null, width_cm: num(o.width) ? num(o.width) * cm : null, height_cm: num(o.height) ? num(o.height) * cm : null,
+          skip: String(o.shipped) === '0',
+        };
+      });
+      const pageCount = Number(res.data.pageCount);
+      const hasNext = res.data.next ? true : Number.isFinite(pageCount) && p + 1 < pageCount;
+      return { products, nextPage: hasNext && items.length ? p + 1 : null };
+    },
+
     async test() {
       await request('statuses.test', '/orderStatuses', { query: { page: '0', limit: '1' } });
       return `Kapcsolat rendben: ${shop} (Shoprenter).`;
@@ -248,8 +307,27 @@ export function connect({ shopUrl, credentials = {}, settings, http, tokens }) {
       await request('order.update', `/orders/${id}`, { method: 'PUT', body });
       return { message: 'Feladott állapotra állítva a Shoprenterben.' };
     },
+
+    // Kiszedés indul / Csomagolva: the status the settings name; a cancelled or shipped order is
+    // left as it is.
+    async setStage({ remoteId, stage }) {
+      const name = String(settings[`${stage}_status`] || '').trim();
+      const wanted = await statusIds(name);
+      if (!wanted || !wanted.size) throw new WebshopError(`Nincs beállítva a Shoprenter állapot (${name}).`, { kind: 'config' });
+      const statusId = [...wanted][0];
+      const id = encodeURIComponent(remoteId);
+      const current = await request('order.get', `/orders/${id}`);
+      const now = statusIdOf(current.data);
+      if (now === statusId) return { status: name, already: true };
+      const stop = new Set([...((await statusIds(settings.cancel_statuses)) || []), ...((await statusIds(settings.shipped_status)) || [])]);
+      if (stop.has(now)) return { status: name, skipped: 'a rendelés már törölt vagy feladott állapotú' };
+      await request('order.stage', `/orders/${id}`, { method: 'PUT', body: { orderStatus: { id: statusId } } });
+      return { status: name };
+    },
   };
 }
 
+const checkSettings = (settings) => checkStageStatuses(settings, list(settings.cancel_statuses).map((x) => x.toLowerCase()));
+
 // Unsorted results: the engine pages through the whole window, see index.js.
-export const platform = { code: 'shoprenter', name: 'Shoprenter', sorted: false, minIntervalMs: 350, credentialFields, settingFields, connect };
+export const platform = { code: 'shoprenter', name: 'Shoprenter', sorted: false, minIntervalMs: 350, credentialFields, settingFields, checkSettings, connect };

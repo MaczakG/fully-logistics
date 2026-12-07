@@ -30,7 +30,7 @@ import { storeFile } from '../lib/files.js';
 import { locationByCode, logScan, movementStmt, normCode, openTodo, productByCode, scanError, weightTodo } from '../lib/wms.js';
 import { allocate, eventStmt } from '../lib/orders.js';
 import { closeShipments, createLabel } from '../integrations/couriers/index.js';
-import { pushFulfillments } from '../integrations/webshops/index.js';
+import { pushFulfillments, stageReached } from '../integrations/webshops/index.js';
 import { nowIso } from '../lib/time.js';
 import { courierCost, packedStmts, shippedStmt } from '../lib/billing.js';
 
@@ -306,6 +306,7 @@ export function register(r) {
       ...(await packedStmts(ctx, o)), // CS2: the pieces above the first; CS5: the packaging at list price
     ]);
     await logScan(ctx, { step: 'CS7', code, locationId: loc.id, message: o.number });
+    await stageReached(ctx, [o.id], 'packed'); // the shop's status, if the connection sends it
     return packingDetail(db, o.id);
   }, { roles: STAFF });
 

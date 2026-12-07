@@ -57,7 +57,7 @@
     for (const x of d.items) totals[x.currency] = (totals[x.currency] || 0) + (x.net || 0);
     const total = Object.entries(totals).sort(([a], [b]) => (a === 'HUF' ? -1 : b === 'HUF' ? 1 : a.localeCompare(b))).map(([c, n]) => money(Math.round(n * 100) / 100, c)).join(' + ') || money(0);
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: `Számlázás: ${monthLabel(period)}`, actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>
+      ${ui.pageHead({ title: `Számlázás: ${monthLabel(period)}`, actions: html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>
         ${FL.role() === 'admin' ? html`<a class="btn" href="${BASE}/beallitasok">${FL.icon('gear-six')}Beállítások</a>` : ''}` })}
       ${monthPicker(period, BASE)}
       ${d.billingo ? '' : ui.notice(html`A Billingo még nincs beállítva: az elszámolások elkészülnek, de számla nem állítható ki. ${FL.role() === 'admin' ? html`<a href="${BASE}/beallitasok">Beállítás</a>` : ''}`, 'warn')}
@@ -114,9 +114,13 @@
         { label: 'Futárköltség (belső)', value: m.margin.parcels ? `${money(m.margin.courier_cost)} (${fmt.int(m.margin.parcels)} csomag)` : '' },
         { label: 'Fedezet a rendelés alapdíjon (belső)', value: m.margin.parcels && m.huf_rate != null ? money(Math.round((orderFees * m.huf_rate - m.margin.courier_cost) * 100) / 100) : '' },
       ])}</section>
-      <section class="panel"><h2>Elszámolás</h2>${ui.table({ caption: 'Elszámolás', rows: m.lines, columns: lineColumns, empty: 'Ebben a hónapban nincs díjtétel.',
-        footer: m.lines.length ? html`<tr><td>Összesen (nettó)</td><td colspan="3"></td><td class="num">${money(m.net, m.currency)}</td></tr>` : '' })}</section>
-      <section class="panel"><h2>Díjtétel-napló</h2>${ui.table({ caption: 'Díjtétel-napló', rows: m.entries, columns: entryCols, empty: 'Nincs díjtétel.' })}</section>`);
+      ${ui.tabPanels([
+        { key: 'lines', label: 'Elszámolás', count: m.lines.length, href: `${href}${FL.qs({ period })}`,
+          body: ui.table({ caption: 'Elszámolás', rows: m.lines, columns: lineColumns, empty: 'Ebben a hónapban nincs díjtétel.',
+            footer: m.lines.length ? html`<tr><td>Összesen (nettó)</td><td colspan="3"></td><td class="num">${money(m.net, m.currency)}</td></tr>` : '' }) },
+        { key: 'entries', label: 'Díjtétel-napló', count: m.entries.length, href: `${href}${FL.qs({ period, tab: 'naplo' })}`,
+          body: ui.table({ caption: 'Díjtétel-napló', rows: m.entries, columns: entryCols, empty: 'Nincs díjtétel.' }) },
+      ], 'Az elszámolás listái', { active: ctx.query.get('tab') === 'naplo' ? 'entries' : 'lines' })}`);
     bindPicker(root, href);
     const after = () => FL.reload();
     ui.bind(root, {
@@ -281,9 +285,11 @@
         ${ui.pageHead({ title: `Költségek: ${monthLabel(period)}` })}
         ${monthPicker(period, '#/koltsegek')}
         ${d.status === 'open' ? ui.notice('A hónap költsége menet közben, tételesen. A végleges összeg a havi zárás után a számlán szerepel.', 'info') : ''}
-        <section class="panel"><h2>Összesítő</h2>${ui.table({ caption: 'Összesítő', rows: d.lines, columns: lineColumns, empty: 'Ebben a hónapban még nincs költség.',
-          footer: d.lines.length ? html`<tr><td>Összesen (nettó)</td><td colspan="3"></td><td class="num">${money(d.net, d.currency)}</td></tr>` : '' })}</section>
-        <section class="panel"><h2>Tételesen</h2>${ui.table({ caption: 'Tételesen', rows: d.entries, columns: entryCols, empty: 'Nincs tétel.' })}</section>`);
+        ${ui.tabPanels([
+          { key: 'lines', label: 'Összesítő', count: d.lines.length, body: ui.table({ caption: 'Összesítő', rows: d.lines, columns: lineColumns, empty: 'Ebben a hónapban még nincs költség.',
+            footer: d.lines.length ? html`<tr><td>Összesen (nettó)</td><td colspan="3"></td><td class="num">${money(d.net, d.currency)}</td></tr>` : '' }) },
+          { key: 'entries', label: 'Tételesen', count: d.entries.length, body: ui.table({ caption: 'Tételesen', rows: d.entries, columns: entryCols, empty: 'Nincs tétel.' }) },
+        ], 'A költség listái')}`);
       bindPicker(root, '#/koltsegek');
     },
   });

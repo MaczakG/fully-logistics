@@ -21,61 +21,75 @@
   const LEADS = ['admin', 'shift_lead'];
   const MODULES = [
     { key: 'handheld', route: 'kezi', label: 'Kézi eszköz', roles: STAFF },
+    { key: 'overview', route: 'attekintes', label: 'Áttekintés', roles: ['client'] },
     { key: 'todos', route: 'teendok', label: 'Teendők', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'receipts', route: 'atvetelek', label: 'Átvételek', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'putaway', route: 'betarolas', label: 'Betárolás', roles: LEADS },
-    { key: 'orders', route: 'rendelesek', label: 'Rendelések', roles: LEADS },
+    { key: 'orders', route: 'rendelesek', label: 'Rendelések', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'picking', route: 'kiszedes', label: 'Kiszedés', roles: LEADS },
     { key: 'handovers', route: 'atadasok', label: 'Átadások', roles: LEADS },
     { key: 'returns', route: 'visszaruk', label: 'Visszáruk', roles: ['admin', 'shift_lead', 'client'] },
+    { key: 'requests', route: 'keresek', label: 'Kérések', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'transfers', route: 'attar', label: 'Áttárolás', roles: LEADS },
-    { key: 'stock', route: 'keszlet', label: 'Készlet', roles: STAFF },
+    { key: 'stock', route: 'keszlet', label: 'Készlet', roles: [...STAFF, 'client'] },
     { key: 'history', route: 'rendelestortenet', label: 'Rendeléstörténet', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'billing', route: 'szamlazas', label: 'Számlázás', roles: LEADS },
     { key: 'costs', route: 'koltsegek', label: 'Költségek', roles: ['client'] },
-    { key: 'masterdata', route: 'torzsadatok', label: 'Törzsadatok', roles: LEADS },
+    { key: 'masterdata', route: 'torzsadatok', label: 'Törzsadatok', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'settings', route: 'beallitasok', label: 'Beállítások', roles: LEADS },
   ];
   // The main menus and their entries; an entry opens a page (path) of a module (key). An entry may
-  // narrow the module's roles.
+  // narrow the module's roles; perm: the right it needs (the area's Megtekintés, lib/perm.js).
   const MENU = [
+    // the client portal opens here
+    { title: 'Áttekintés', items: [
+      { key: 'overview', path: 'attekintes', label: 'Áttekintés', perm: 'overview.view' },
+    ] },
     { title: 'Teendők', items: [
-      { key: 'todos', path: 'teendok', label: 'Teendők' },
+      { key: 'todos', path: 'teendok', label: 'Teendők', perm: 'todos.view' },
+      // the client's instructions and complaints (utasítások és reklamációk)
+      { key: 'requests', path: 'keresek', label: 'Kérések', perm: 'requests.view' },
     ] },
     { title: 'Folyamatok', items: [
-      { key: 'receipts', path: 'atvetelek', label: 'Átvételek' },
-      { key: 'putaway', path: 'betarolas', label: 'Betárolás' },
-      { key: 'orders', path: 'rendelesek', label: 'Rendelések' },
-      { key: 'picking', path: 'kiszedes', label: 'Kiszedés' },
-      { key: 'handovers', path: 'atadasok', label: 'Átadások' },
-      { key: 'returns', path: 'visszaruk', label: 'Visszáruk' },
-      { key: 'transfers', path: 'attar', label: 'Áttárolás' },
+      { key: 'receipts', path: 'atvetelek', label: 'Átvételek', perm: 'receipts.view' },
+      { key: 'putaway', path: 'betarolas', label: 'Betárolás', perm: 'putaway.view' },
+      { key: 'orders', path: 'rendelesek', label: 'Rendelések', perm: 'orders.view' },
+      { key: 'picking', path: 'kiszedes', label: 'Kiszedés', perm: 'picking.view' },
+      { key: 'picking', path: 'kiszedes/rekeszek', label: 'Rekeszek', perm: 'picking.view' },
+      { key: 'handovers', path: 'atadasok', label: 'Átadások', perm: 'handovers.view' },
+      { key: 'returns', path: 'visszaruk', label: 'Visszáruk', perm: 'returns.view' },
+      { key: 'transfers', path: 'attar', label: 'Áttárolás', perm: 'transfers.view' },
     ] },
     { title: 'Készlet', items: [
-      { key: 'stock', path: 'keszlet', label: 'Készlet' },
-      { key: 'history', path: 'rendelestortenet', label: 'Rendeléstörténet' },
-      { key: 'stock', path: 'keszlet/szkennelesek', label: 'Szkennelésnapló', roles: LEADS },
+      { key: 'stock', path: 'keszlet', label: 'Készlet', perm: 'stock.view' },
+      // the client plans its reorders from what went out lately
+      { key: 'stock', path: 'keszlet/utanrendeles', label: 'Utánrendelés', roles: ['client'], perm: 'stock.view' },
+      { key: 'history', path: 'rendelestortenet', label: 'Rendeléstörténet', perm: 'history.view' },
+      { key: 'stock', path: 'keszlet/szkennelesek', label: 'Szkennelésnapló', roles: LEADS, perm: 'scans.view' },
     ] },
     { title: 'Számlázás', items: [
-      { key: 'billing', path: 'szamlazas', label: 'Számlázás' },
+      { key: 'billing', path: 'szamlazas', label: 'Számlázás', perm: 'billing.view' },
     ] },
     { title: 'Költségek', items: [
-      { key: 'costs', path: 'koltsegek', label: 'Költségek' },
+      { key: 'costs', path: 'koltsegek', label: 'Költségek', perm: 'costs.view' },
     ] },
     { title: 'Törzsadatok', items: [
-      { key: 'masterdata', path: 'torzsadatok/ugyfelek', label: 'Ügyfelek' },
-      { key: 'masterdata', path: 'torzsadatok/cikkek', label: 'Cikkek' },
-      { key: 'masterdata', path: 'torzsadatok/helyek', label: 'Helyek' },
-      { key: 'masterdata', path: 'torzsadatok/helytipusok', label: 'Helytípusok' },
-      { key: 'masterdata', path: 'torzsadatok/csomagoloanyagok', label: 'Csomagolóanyagok' },
+      { key: 'masterdata', path: 'torzsadatok/ugyfelek', label: 'Ügyfelek', roles: LEADS, perm: 'clients.view' },
+      // the client keeps its own article master (cikktörzs) here
+      { key: 'masterdata', path: 'torzsadatok/cikkek', label: 'Cikkek', perm: 'products.view' },
+      { key: 'masterdata', path: 'torzsadatok/helyek', label: 'Helyek', roles: LEADS, perm: 'locations.view' },
+      { key: 'masterdata', path: 'torzsadatok/helytipusok', label: 'Helytípusok', roles: LEADS, perm: 'location_types.view' },
+      { key: 'masterdata', path: 'torzsadatok/csomagoloanyagok', label: 'Csomagolóanyagok', roles: LEADS, perm: 'packaging.view' },
     ] },
     { title: 'Beállítások', items: [
-      { key: 'settings', path: 'beallitasok/felhasznalok', label: 'Felhasználók' },
-      { key: 'settings', path: 'beallitasok/altalanos', label: 'Általános', roles: ['admin'] },
-      { key: 'settings', path: 'beallitasok/webshopok', label: 'Webshop kapcsolatok' },
-      { key: 'settings', path: 'beallitasok/futarok', label: 'Futárszolgálatok' },
-      { key: 'settings', path: 'beallitasok/emailek', label: 'Kimenő e-mailek' },
-      { key: 'billing', path: 'szamlazas/beallitasok', label: 'Számlázás (Billingo)', roles: ['admin'] },
+      { key: 'settings', path: 'beallitasok/felhasznalok', label: 'Felhasználók', perm: 'users.view' },
+      // the roles and their rights (jogosultság mátrix)
+      { key: 'settings', path: 'beallitasok/jogosultsagok', label: 'Jogosultságok', roles: ['admin'], perm: 'roles.view' },
+      { key: 'settings', path: 'beallitasok/altalanos', label: 'Általános', roles: ['admin'], perm: 'settings.view' },
+      { key: 'settings', path: 'beallitasok/webshopok', label: 'Webshop kapcsolatok', perm: 'webshops.view' },
+      { key: 'settings', path: 'beallitasok/futarok', label: 'Futárszolgálatok', perm: 'couriers.view' },
+      { key: 'settings', path: 'beallitasok/emailek', label: 'Kimenő e-mailek', perm: 'emails.view' },
+      { key: 'billing', path: 'szamlazas/beallitasok', label: 'Számlázás (Billingo)', roles: ['admin'], perm: 'billing_settings.view' },
     ] },
   ];
   const ENTRIES = MENU.flatMap((g) => g.items.map((i) => ({ ...i, group: g.title })));
@@ -86,8 +100,13 @@
   FL.role = () => (FL.state.me ? FL.state.me.user.role.key : '');
   FL.allowed = (roles) => roles.includes(FL.role());
   FL.isLead = () => FL.allowed(LEADS);
+  // A right of the user's role ("area.action", Beállítások > Jogosultságok); several: any of them.
+  FL.can = (...perms) => {
+    const mine = FL.state.me ? FL.state.me.user.permissions || [] : [];
+    return perms.some((p) => mine.includes(p));
+  };
   const moduleOf = (key) => MODULES.find((m) => m.key === key);
-  const entryAllowed = (i) => FL.allowed(i.roles || moduleOf(i.key).roles);
+  const entryAllowed = (i) => FL.allowed(i.roles || moduleOf(i.key).roles) && (!i.perm || FL.can(i.perm));
 
   // Handheld (kézi eszköz): the operator always; a lead who switched to it; anyone on a phone.
   const pdaQuery = window.matchMedia('(max-width: 640px)');
@@ -154,8 +173,11 @@
       const btn = form.querySelector('[type="submit"]');
       btn.setAttribute('aria-busy', 'true');
       try {
-        await FL.api.post('/api/auth/login', ui.formValues(form));
-        await start();
+        const v = ui.formValues(form);
+        const res = await FL.api.post('/api/auth/login', v);
+        // A temporary password, or one older than 30 days: the new one first, on its own form.
+        if (res.must_change_password) showPasswordChange({ expired: res.password_expired, current: v.password });
+        else await start();
       } catch (err) {
         ui.showErrors(form, err);
       } finally {
@@ -197,21 +219,69 @@
     showLogin('A munkamenet lejárt. Jelentkezz be újra.');
   };
 
-  FL.app.requirePasswordChange = () => changePassword(true);
+  FL.app.requirePasswordChange = () => {
+    if (document.getElementById('password-form')) return; // several requests refused at once
+    const u = FL.state.me && FL.state.me.user;
+    showPasswordChange({ expired: !u || u.password_expired || !u.must_change_password });
+  };
 
-  function changePassword(forced = false) {
+  // The password that must be changed before anything else (a temporary one, or one older than
+  // 30 days): a form of its own instead of the app. Right after the login the password just typed
+  // is the current one, so it is not asked again.
+  function showPasswordChange({ expired, current } = {}) {
+    FL.state.me = null;
+    authScreen('Új jelszó', expired
+      ? 'A jelszavad 30 napnál régebbi. A belépéshez állíts be újat.'
+      : 'Ideiglenes jelszóval léptél be. A belépéshez állíts be saját jelszót.', html`
+      <form class="form" id="password-form" novalidate>
+        ${current ? '' : ui.field({ name: 'current', label: expired ? 'Jelenlegi jelszó' : 'Kapott (ideiglenes) jelszó', type: 'password', required: true, autocomplete: 'current-password' })}
+        ${ui.field({ name: 'next', label: 'Új jelszó', type: 'password', required: true, autocomplete: 'new-password', hint: 'Legalább 10 karakter, nem lehet ugyanaz, mint a régi.' })}
+        ${ui.field({ name: 'next2', label: 'Új jelszó még egyszer', type: 'password', required: true, autocomplete: 'new-password' })}
+        <button class="btn btn--primary btn--lg" type="submit">Jelszó mentése és belépés ${FL.icon('arrow-right')}</button>
+        <button class="btn btn--ghost" type="button" data-logout>Kijelentkezés</button>
+      </form>`);
+    const form = document.getElementById('password-form');
+    form.querySelector('input').focus();
+    form.querySelector('[data-logout]').addEventListener('click', async () => {
+      await FL.api.post('/api/auth/logout').catch(() => {});
+      loginShown = true;
+      showLogin('Kijelentkeztél.');
+    });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = ui.formValues(form);
+      if (v.next !== v.next2) {
+        ui.showErrors(form, { fields: { next2: 'A két új jelszó nem egyezik.' } });
+        return;
+      }
+      const btn = form.querySelector('[type="submit"]');
+      btn.setAttribute('aria-busy', 'true');
+      try {
+        await FL.api.post('/api/me/password', { current: current || v.current, next: v.next });
+        ui.toast('A jelszavad megváltozott.', 'ok');
+        await start();
+      } catch (err) {
+        if (err.status === 401) { loginShown = true; showLogin('A munkamenet lejárt. Jelentkezz be újra.'); return; }
+        // The password from the login is no longer right (changed elsewhere): ask for it.
+        if (current && err.fields && err.fields.current) { showPasswordChange({ expired }); return; }
+        ui.showErrors(form, err);
+      } finally {
+        btn.removeAttribute('aria-busy');
+      }
+    });
+  }
+
+  function changePassword() {
     return ui.dialog({
-      title: forced ? 'Új jelszó beállítása' : 'Jelszó módosítása',
+      title: 'Jelszó módosítása',
       size: 'narrow',
       submitLabel: 'Jelszó mentése',
       body: html`
-        ${forced ? ui.notice('A folytatáshoz állíts be saját jelszót.', 'info') : ''}
-        ${ui.field({ name: 'current', label: forced ? 'Kapott (ideiglenes) jelszó' : 'Jelenlegi jelszó', type: 'password', required: true, autocomplete: 'current-password' })}
+        ${ui.field({ name: 'current', label: 'Jelenlegi jelszó', type: 'password', required: true, autocomplete: 'current-password' })}
         ${ui.field({ name: 'next', label: 'Új jelszó', type: 'password', required: true, autocomplete: 'new-password', hint: 'Legalább 10 karakter.' })}`,
       onSubmit: async (form) => {
         await FL.api.post('/api/me/password', ui.formValues(form));
         ui.toast('A jelszavad megváltozott.', 'ok');
-        if (forced) await start();
       },
     });
   }
@@ -267,7 +337,7 @@
 
   // The figures next to the menu entries: what waits on the warehouse (GET /api/home), fetched on
   // navigation at most every 15 seconds and every two minutes meanwhile.
-  const COUNTS = { teendok: 'todos', atvetelek: 'receipts', betarolas: 'putaway', kiszedes: 'picking', atadasok: 'handover', visszaruk: 'returns', attar: 'transfers' };
+  const COUNTS = { teendok: 'todos', keresek: 'requests', atvetelek: 'receipts', betarolas: 'putaways', kiszedes: 'picking', atadasok: 'handover', visszaruk: 'returns', attar: 'transfers' };
   let countsAt = 0;
   let countsTimer;
   async function refreshCounts(force) {
@@ -320,6 +390,47 @@
   };
   const navLink = (i) => html`<li><a class="nav__link" href="#/${i.path}" data-path="${i.path}"><span class="nav__label">${i.label}</span><span class="nav__count" ${COUNTS[i.path] ? raw(`data-count="${COUNTS[i.path]}"`) : ''}></span></a></li>`;
   let docBound = false;
+  // The taskbar at the bottom of the desktop holds every function button of the page (all but its
+  // search): on the left the page's own new document (Új megrendelés on Rendelések, Új átvétel on
+  // Átvételek, Új visszáru on Visszáruk; the shift lead and the administrator, the operator works on
+  // the handheld screens; the client portal its own Új megrendelés) and the buttons of the page's
+  // head; on the right its Lezártak and Exportálás. So a page offers only what belongs to it
+  // (syncTools). On the phone the buttons stay in the page head.
+  const taskbar = () => (FL.handheld() ? '' : html`<nav class="taskbar" aria-label="Műveletek" hidden>
+    <div class="taskbar__quick">
+      ${FL.isLead() || FL.role() === 'client' ? html`<button class="btn" type="button" data-action="quick" data-kind="newOrder" data-route="rendelesek" hidden>${FL.icon('package')}Új megrendelés</button>` : ''}
+      ${FL.isLead() ? html`<button class="btn" type="button" data-action="quick" data-kind="newReceipt" data-route="atvetelek" hidden>${FL.icon('truck')}Új átvétel</button>
+      <button class="btn" type="button" data-action="quick" data-kind="newReturn" data-route="visszaruk" hidden>${FL.icon('arrow-u-up-left')}Új visszáru</button>` : ''}
+      ${FL.isLead() || FL.role() === 'client' ? html`<button class="btn" type="button" data-action="quick" data-kind="newRequest" data-route="keresek" hidden>${FL.icon('paper-plane-tilt')}Új kérés</button>` : ''}
+      <span class="taskbar__page"></span>
+    </div>
+    <div class="taskbar__tools"></div>
+  </nav>`);
+
+  // The page head's buttons and links, copied to the taskbar. They stay in the page, hidden by the
+  // css, so the page's own handlers run: the copy of a button clicks the page's one (data-tb); a
+  // plain link is just copied. Lezártak and Exportálás ([data-tool]) go to the right.
+  let toolsKey = null;
+  function syncTools() {
+    const bar = document.querySelector('.taskbar');
+    if (!bar) return;
+    const acts = [...document.querySelectorAll('#content .page-head .page-actions > *')];
+    const route = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0];
+    acts.forEach((el, i) => { el.dataset.tb = String(i); });
+    const key = route + acts.map((t) => t.outerHTML).join('');
+    if (key === toolsKey) return;
+    toolsKey = key;
+    for (const b of bar.querySelectorAll('.taskbar__quick [data-route]')) b.hidden = b.dataset.route !== route;
+    const copy = (t) => {
+      const c = t.cloneNode(true);
+      if (t.tagName !== 'A' || t.dataset.action) c.dataset.action = 'tool';
+      return c;
+    };
+    bar.querySelector('.taskbar__page').replaceChildren(...acts.filter((t) => !t.hasAttribute('data-tool')).map(copy));
+    bar.querySelector('.taskbar__tools').replaceChildren(...acts.filter((t) => t.hasAttribute('data-tool')).map(copy));
+    bar.hidden = !bar.querySelector('.taskbar__quick [data-route]:not([hidden])') && !acts.length;
+  }
+
   function renderShell() {
     const me = FL.state.me;
     const open = navOpen();
@@ -360,6 +471,7 @@
           ${userMenu(me, 'top')}
         </header>
         <main class="content" id="content" tabindex="-1"></main>
+        ${taskbar()}
       </div>
     </div>`);
 
@@ -393,8 +505,13 @@
       group: (el) => setGroup(el.closest('.nav__group'), el.getAttribute('aria-expanded') !== 'true'),
       nav: () => setNav(root.dataset.nav !== 'open'),
       'nav-close': () => setNav(false),
+      quick: (el) => ui.run(el, () => FL.actions[el.dataset.kind]()),
+      tool: (el) => {
+        const page = document.querySelector(`#content .page-head [data-tb="${el.dataset.tb}"]`);
+        if (page) page.click();
+      },
     };
-    for (const el of root.querySelectorAll('.sidebar, .topbar, .scrim, .side-open')) ui.bind(el, shellActions);
+    for (const el of root.querySelectorAll('.sidebar, .topbar, .scrim, .side-open, .taskbar')) ui.bind(el, shellActions);
     root.querySelector('.nav').addEventListener('click', (e) => { if (e.target.closest('a')) setNav(false); });
     if (!docBound) {
       docBound = true;
@@ -402,6 +519,10 @@
       document.addEventListener('click', (e) => { if (!e.target.closest('.user-menu')) closePops(); });
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePops(); setNav(false); } });
     }
+    appEl().classList.toggle('app--taskbar', !!root.querySelector('.taskbar'));
+    toolsKey = null;
+    syncTools();
+    new MutationObserver(FL.debounce(syncTools, 50)).observe(root.querySelector('#content'), { childList: true, subtree: true });
     countsAt = 0;
     tickCutoff();
     refreshCounts();
@@ -513,10 +634,35 @@
     btn.setAttribute('href', crumb ? crumb.getAttribute('href') : parts.length > 1 ? `#/${parts.slice(0, -1).join('/')}` : '#/');
   }
 
+  /* ------------------------------------------------------------ release check */
+  // A tab left open across an update keeps running the old scripts against the new server, and a
+  // page whose API changed then fails (an answer without what the old code reads). On a page
+  // change, at most once a minute, and after any page error, ask which release the server serves
+  // (release.txt, written by build.mjs) and load the page afresh when it is a newer one.
+  const RELEASE = document.querySelector('meta[name="fully-release"]')?.content;
+  let releaseAt = Date.now();
+  async function checkRelease(now) {
+    if (!RELEASE || (!now && Date.now() - releaseAt < 60000)) return false;
+    releaseAt = Date.now();
+    let served;
+    try {
+      const res = await fetch('/release.txt', { cache: 'no-store' });
+      served = res.ok ? (await res.text()).trim() : RELEASE;
+    } catch { return false; }
+    // One reload per release: if the page still names the old one after it, a cache in between
+    // holds the old page, and reloading again would not help.
+    let tried;
+    try { tried = sessionStorage.getItem('fl-release'); sessionStorage.setItem('fl-release', served); } catch { return false; }
+    if (served === RELEASE || tried === served) return false;
+    location.reload();
+    return true;
+  }
+
   /* ------------------------------------------------------------ router */
   let current = null;
   async function render() {
     if (!FL.state.me) return;
+    checkRelease();
     const content = document.getElementById('content');
     if (!content) return;
     const { route, params, query, path } = parseHash();
@@ -569,6 +715,7 @@
       }
     } catch (err) {
       if (err instanceof FL.ApiError && err.status === 401) return;
+      if (await checkRelease(true)) return;
       console.error(err);
       section.innerHTML = String(ui.notice(err && err.message ? err.message : 'Hiba történt az oldal betöltésekor.', 'danger'));
     }
@@ -585,9 +732,10 @@
       authScreen('Hiba', '', ui.notice(err.message, 'danger'));
       return;
     }
+    const u = FL.state.me.user;
+    if (u.must_change_password || u.password_expired) { showPasswordChange({ expired: u.password_expired }); return; }
     FL.state.meta = await FL.api.get('/api/meta');
     renderShell();
-    if (FL.state.me.user.must_change_password) changePassword(true);
     await render();
   }
 

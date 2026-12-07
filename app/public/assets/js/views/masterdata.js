@@ -1,15 +1,18 @@
 /* Törzsadatok (#/torzsadatok/...): Ügyfelek, Cikkek (codes, photo, weight, storage mode, pallet
    quantity, pick face minimum and refill), Helyek (bulk, labels), Csomagolóanyagok
-   (docs/specifikacio.md 9.). The shift lead and the administrator edit them. An article and a
-   client open as their own page (#/torzsadatok/cikkek/12, #/torzsadatok/ugyfelek/101): the photo
-   or the client's mark top left, the data beside it, under them what belongs to it. */
+   (docs/specifikacio.md 9.). The shift lead and the administrator edit them. An article opens as
+   its own page (#/torzsadatok/cikkek/12): the photo top left, the data beside it, under them what
+   belongs to it. A client's page (#/torzsadatok/ugyfelek/101) is cards edited in place, after the
+   Bographic partner page. */
 (() => {
   'use strict';
   const FL = window.FL;
   const { html, ui, api, fmt } = FL;
   const BASE = '#/torzsadatok';
   const yes = (b) => (b ? 'igen' : '');
-  const exportBtn = html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>`;
+  // The client portal sees only its own articles (Cikkek); the server limits it to them too.
+  const portal = () => FL.role() === 'client';
+  const exportBtn = html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>`;
 
   function search(root, base, keys) {
     root.querySelector('[data-filters]').addEventListener('submit', (e) => {
@@ -20,8 +23,6 @@
   }
 
   /* ------------------------------------------------------------ Ügyfelek */
-  // The client's mark on its page: the first letters of its name (Kutyabarát Webshop Kft. -> KW).
-  const initials = (name) => String(name || '').split(/\s+/).filter((w) => /^[\p{L}\d]/u.test(w) && !/^(kft|zrt|bt|nyrt|kkt|ev)\.?$/i.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
   async function clients(root, ctx) {
     const q = ctx.query.get('q') || '';
     const { items } = await api.get('/api/clients', { q });
@@ -49,7 +50,7 @@
     });
   }
 
-  // The client's settings: the same fields in the new-client dialog and on the Adatok tab.
+  // The new client's dialog; then its page, where every value is edited in place.
   const clientFields = (c) => html`<div class="form-grid">
     ${ui.field({ name: 'code', label: 'Kód', type: 'code', required: true, value: c ? c.code : '' })}
     ${ui.field({ name: 'name', label: 'Név', required: true, value: c ? c.name : '' })}
@@ -61,22 +62,6 @@
     ${ui.field({ name: 'active', label: 'Aktív', type: 'checkbox', value: c ? c.active : true, span: 'all' })}
     ${ui.field({ name: 'notes', label: 'Megjegyzés', type: 'textarea', rows: 2, optional: true, value: c ? c.notes : '', span: 'all' })}
   </div>`;
-
-  // Számlázási adatok: on the invoice (empty name or e-mail: the client's name and notification e-mail).
-  const billingFields = (c) => html`<section class="panel"><h2>Számlázási adatok</h2><div class="form-grid">
-    ${ui.field({ name: 'billing_name', label: 'Számlázási név', optional: true, value: c.billing_name, hint: 'Üresen az ügyfél neve.', span: 2 })}
-    ${ui.field({ name: 'tax_number', label: 'Adószám', optional: true, value: c.tax_number })}
-    ${ui.field({ name: 'eu_vat_number', label: 'Közösségi adószám', optional: true, value: c.eu_vat_number })}
-    ${ui.field({ name: 'country', label: 'Ország (kód)', value: c.country || 'HU' })}
-    ${ui.field({ name: 'zip', label: 'Irányítószám', optional: true, value: c.zip })}
-    ${ui.field({ name: 'city', label: 'Város', optional: true, value: c.city })}
-    ${ui.field({ name: 'address', label: 'Cím', optional: true, value: c.address, span: 2 })}
-    ${ui.field({ name: 'billing_email', label: 'Számlázási e-mail', optional: true, value: c.billing_email, hint: 'Ide küldi a Billingo a számlát, ha be van kapcsolva. Üresen az értesítési e-mail.', span: 2 })}
-    ${ui.field({ name: 'currency', label: 'Pénznem (díjtábla és számla)', type: 'select', value: c.currency || 'HUF', options: FL.state.meta.currencies.map((x) => [x, x === 'HUF' ? 'HUF (forint)' : x]),
-    hint: 'A díjtábla árai és a számla ebben a pénznemben vannak. Csak az adminisztrátor módosíthatja.' })}
-    ${ui.field({ name: 'fx_rate_type', label: 'Árfolyam', type: 'select', value: c.fx_rate_type || 'mid', options: Object.entries(FL.state.meta.fxRateTypes),
-    hint: `Devizás számlánál: a számla ${FL.state.meta.fxInvoiceHour}:00 után készül, a kiállítás napi MNB árfolyamával. A vételi és az eladási eltérés a Számlázás beállításaiban.`, span: 2 })}
-  </div></section>`;
 
   function clientDialog() {
     return ui.dialog({
@@ -91,41 +76,145 @@
     });
   }
 
-  // The client's page: the header (its code as its mark, the name, the state), under it two tabs:
-  // Adatok (its settings and billing data, edited in place), Díjtábla (its prices, 12.) and
-  // Értesítések (what it gets from us).
+  // The client's page, after the Bographic partner page: the name and its state on top, under it
+  // the cards (Alapadatok, Számlázás, Raktárkezelés, Webshopok: what goes back to each shop) whose values are edited in place and
+  // saved at once, below them the tables as tabs on one card (Díjtábla, Értesítések), at the bottom
+  // when it was made and changed and the inactivation (the Bographic archiving: an inactive client
+  // keeps all its data and can be restored).
   async function clientPage(root, id, tab) {
-    const [c, extra] = await Promise.all([api.get(`/api/clients/${id}`),
-      tab === 'dijtabla' ? api.get(`/api/clients/${id}/prices`) : tab === 'ertesitesek' ? api.get(`/api/clients/${id}/notifications`) : null]);
+    const [c, prices, notes] = await Promise.all([api.get(`/api/clients/${id}`), api.get(`/api/clients/${id}/prices`),
+      api.get(`/api/clients/${id}/notifications`)]);
     const href = `${BASE}/ugyfelek/${id}`;
-    const formId = { ertesitesek: 'nt-form' }[tab] || 'cl-form';
+    const admin = FL.role() === 'admin';
+    const meta = FL.state.meta;
+    const F = ui.inline;
+    const card = (title, body, actions) => html`<section class="card"><div class="card__head"><h2>${title}</h2>${actions || ''}</div>
+      <dl class="card__body props">${body}</dl></section>`;
+    const statusChip = html`<span class="chip" data-tone="${c.active ? 'ok' : 'neutral'}">${c.active ? 'Aktív' : 'Inaktív'}</span>`;
+    const shopHost = (u) => String(u || '').replace(/^https?:\/\//, '');
+    const shops = c.webshops || [];
+    // what goes back to the shop: the connection's settings, edited here as well (ws<id>.<key>)
+    const shopEdit = FL.can('webshops.edit');
+    const feedback = (w) => (w.feedback || []).map((f) => (f.type === 'checkbox'
+      ? F({ name: `ws${w.id}.${f.key}`, label: f.label, type: 'checkbox', value: f.value, checkLabel: f.value ? 'Igen' : 'Nem', readonly: !shopEdit })
+      : F({ name: `ws${w.id}.${f.key}`, label: f.label, value: f.value, maxlength: 200, placeholder: 'nem küldjük', readonly: !shopEdit })));
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: c.name, crumb: { href: `${BASE}/ugyfelek`, label: 'Ügyfelek' }, actions: html`
-        ${tab === 'dijtabla' ? html`<a class="btn" href="#/szamlazas/${c.id}">${FL.icon('invoice')}Elszámolás</a>`
-    : html`<button class="btn btn--primary" type="submit" form="${formId}">${FL.icon('check')}Mentés</button>`}` })}
-      <section class="profile profile--compact">
-        <div class="profile__media profile__media--mark" aria-hidden="true">${initials(c.name)}</div>
-        <div class="profile__body">
-          <div class="profile__name"><h2>${c.name}</h2><span class="chip" data-tone="${c.active ? 'ok' : 'neutral'}">${c.active ? 'Aktív' : 'Inaktív'}</span></div>
-          <p class="muted small">${[c.email, c.phone, `${fmt.int(c.products)} cikk`].filter(Boolean).join(' · ')}</p>
-        </div>
-      </section>
-      ${ui.tabs([{ key: 'adatok', label: 'Adatok', href }, { key: 'dijtabla', label: 'Díjtábla', href: `${href}/dijtabla` },
-        { key: 'ertesitesek', label: 'Értesítések', href: `${href}/ertesitesek` }], tab, 'Az ügyfél adatai')}
-      ${tab === 'dijtabla' ? priceTab(c, extra) : tab === 'ertesitesek' ? notificationTab(c, extra) : html`<form class="form" id="cl-form" novalidate>${clientFields(c)}${billingFields(c)}</form>`}`);
-    if (tab === 'dijtabla') return bindPrices(root, c, extra);
-    if (tab === 'ertesitesek') return bindNotifications(root, c, extra);
-    const form = root.querySelector('#cl-form');
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const btn = root.querySelector('[form="cl-form"]');
-      btn.setAttribute('aria-busy', 'true');
-      try {
-        await api.patch(`/api/clients/${c.id}`, ui.formValues(form));
-        ui.toast('Ügyfél mentve.', 'ok');
-        FL.reload();
-      } catch (err) { ui.showErrors(form, err); } finally { btn.removeAttribute('aria-busy'); }
+      ${ui.pageHead({ title: c.name, crumb: { href: `${BASE}/ugyfelek`, label: 'Ügyfelek' }, chips: statusChip })}
+      <p class="small muted page-hint">Kattints egy adatra, és írd át. A változás azonnal mentődik.</p>
+      ${c.active ? '' : html`<div class="notice record-alert" data-tone="warn">
+        <span>Ez az ügyfél inaktív (${fmt.dateTime(c.updated_at)} óta): a webshop kapcsolatai szünetelnek, és új bizonylatnál nem választható. Minden adata megmarad.</span>
+        <span class="actions"><button class="btn btn--sm" type="button" data-action="restore">Visszaállítás</button>
+          <button class="btn btn--sm btn--danger" type="button" data-action="delete">Végleges törlés</button></span></div>`}
+      <div class="masonry" data-masonry>
+        ${card('Alapadatok', html`
+          ${F({ name: 'name', label: 'Ügyfél neve', value: c.name, maxlength: 200, placeholder: '' })}
+          ${F({ name: 'code', label: 'Kód', value: c.code, maxlength: 20, confirm: 'Biztosan módosítod az ügyfél kódját? A listákban és a keresésnél ezután az új kód azonosítja.' })}
+          ${F({ name: 'tax_number', label: 'Adószám', value: c.tax_number, maxlength: 30 })}
+          ${F({ name: 'eu_vat_number', label: 'Közösségi adószám', value: c.eu_vat_number, maxlength: 30 })}
+          ${F({ name: 'country', label: 'Ország', value: c.country, maxlength: 2 })}
+          ${F({ name: 'zip', label: 'Irányítószám', value: c.zip, maxlength: 12, type: 'numeric' })}
+          ${F({ name: 'city', label: 'Város', value: c.city, maxlength: 80, list: 'cl-cities' })}
+          <datalist id="cl-cities">${c.cities.map((x) => html`<option value="${x}"></option>`)}</datalist>
+          ${F({ name: 'address', label: 'Utca', value: c.address, maxlength: 200 })}
+          ${F({ name: 'phone', label: 'Telefon', value: c.phone, maxlength: 40, type: 'tel' })}
+          ${F({ name: 'email', label: 'Értesítési e-mail', value: c.email, type: 'email', maxlength: 200, link: 'mailto', hint: 'Ide megy az átvételi és a visszáru értesítő, és ide mennek a jelentések, ha nincs más címzett.' })}
+          <div><dt>Cikkek</dt><dd><a href="${BASE}/cikkek?client_id=${c.id}">${fmt.int(c.products)} cikk</a></dd></div>
+          ${F({ name: 'notes', label: 'Megjegyzés', value: c.notes, type: 'textarea', maxlength: 2000 })}`)}
+        ${card('Számlázás', html`
+          ${F({ name: 'billing_name', label: 'Számlázási név', value: c.billing_name, maxlength: 200, placeholder: `üresen: ${c.name}` })}
+          ${F({ name: 'billing_email', label: 'Számla e-mail (Billingo)', value: c.billing_email, maxlength: 300, link: 'mailto', placeholder: c.email ? `üresen: ${c.email}` : '-',
+    hint: 'Erre a címre küldi a Billingo a számlát, ha be van kapcsolva. Több cím vesszővel elválasztva.' })}
+          ${F({ name: 'currency', label: 'Pénznem', type: 'select', value: c.currency || 'HUF', readonly: !admin, options: meta.currencies.map((x) => [x, x === 'HUF' ? 'HUF (forint)' : x]),
+    confirm: 'Biztosan módosítod a pénznemet? A díjtábla árai és a számla ezután ebben a pénznemben lesznek.', hint: admin ? 'A díjtábla árai és a számla pénzneme.' : 'Az adminisztrátor állítja be.' })}
+          ${F({ name: 'fx_rate_type', label: 'Árfolyam', type: 'select', value: c.fx_rate_type || 'mid', readonly: !admin, options: Object.entries(meta.fxRateTypes),
+    confirm: 'Biztosan módosítod az árfolyam típusát? A következő devizás számla már ezzel készül.',
+    hint: `Devizás számlánál: a számla ${meta.fxInvoiceHour}:00 után készül, a kiállítás napi MNB árfolyamával.` })}`)}
+        ${card('Raktárkezelés', html`
+          ${F({ name: 'track_lot', label: 'LOT kezelés', type: 'checkbox', value: c.track_lot, checkLabel: 'Átvételkor bekérjük' })}
+          ${F({ name: 'track_expiry', label: 'Lejárat kezelés', type: 'checkbox', value: c.track_expiry, checkLabel: 'Átvételkor bekérjük, FEFO foglalás' })}
+          ${F({ name: 'track_serial', label: 'Sorozatszám kezelés', type: 'checkbox', value: c.track_serial, checkLabel: 'Átvételkor bekérjük' })}`)}
+        ${card(shops.length > 1 ? 'Webshopok' : 'Webshop', shops.length ? shops.map((w) => html`<div><dt>${w.platform_name}</dt><dd>
+            <a href="${w.shop_url}" target="_blank" rel="noopener noreferrer">${shopHost(w.shop_url)}</a>${w.active ? '' : html` <span class="chip" data-tone="neutral">kikapcsolva</span>`}
+            <p class="small muted">Cikkek: ${w.products_synced_at ? `${fmt.dateTime(w.products_synced_at)}-kor beolvasva` : 'még nem volt import'}</p>
+            ${w.products_error ? html`<p class="small field__error">${w.products_error}</p>` : ''}</dd></div>
+          ${w.feedback && w.feedback.length ? html`<div class="props__sub"><dt>Visszajelzés a webshopba</dt><dd class="small muted">${w.feedback.some((f) => f.type !== 'checkbox') ? 'Az állapot neve, ahogy a webshopban szerepel; üresen nem küldjük.' : ''}</dd></div>${feedback(w)}` : ''}`)
+    : html`<div><dt>Nincs kapcsolat</dt><dd><a href="#/beallitasok/webshopok">Webshop kapcsolat felvétele</a></dd></div>`,
+  shops.some((w) => w.active) ? html`<button class="btn btn--sm" type="button" data-action="shop-import" title="Új cikkek felvétele, a meglévők frissítése a webshopból">${FL.icon('arrow-clockwise')}Cikkek importálása</button>` : '')}
+        <div data-wide>${ui.tabPanels([
+    { key: 'dijtabla', label: 'Díjtábla', count: prices.items.length, href, body: priceTab(c, prices),
+      actions: html`<a class="btn btn--sm" href="#/szamlazas/${c.id}">${FL.icon('invoice')}Elszámolás</a>` },
+    { key: 'ertesitesek', label: 'Értesítések', count: notes.items.filter((n) => n.enabled).length, href: `${href}/ertesitesek`, body: notificationTab(c, notes),
+      actions: html`<button class="btn btn--sm btn--primary" type="submit" form="nt-form">${FL.icon('check')}Mentés</button>` },
+  ], 'Az ügyfél táblái', { active: tab, card: true })}</div>
+      </div>
+      <div class="record-foot">
+        <p class="meta">Felvéve: ${fmt.dateTime(c.created_at)}<br>Módosítva: <span data-out="updated">${fmt.dateTime(c.updated_at)}</span></p>
+        ${c.active ? html`<div class="record-foot__action"><button class="btn btn--sm" type="button" data-action="deactivate">${FL.icon('eye-slash')}Ügyfél inaktiválása</button>
+          <p class="small muted">Az inaktív ügyfél webshop kapcsolatai szünetelnek, és új bizonylatnál nem választható; minden adata megmarad, és visszaállítható.</p></div>` : ''}
+      </div>`);
+    ui.masonry(root.querySelector('[data-masonry]'));
+    const out = (name) => root.querySelector(`[data-out="${name}"]`);
+    const input = (name) => root.querySelector(`[data-field="${name}"]`);
+    ui.bindInline(root.querySelector('[data-masonry]'), {
+      save: async (field, value) => {
+        const shop = field.match(/^ws(\d+)\.(.+)$/);
+        if (!shop) return api.patch(`/api/clients/${c.id}`, { [field]: value });
+        try {
+          return await api.patch(`/api/webshops/${shop[1]}`, { settings: { [shop[2]]: value } });
+        } catch (err) {
+          // the connection's errors are keyed set_<key>
+          const msg = err.fields && err.fields[`set_${shop[2]}`];
+          if (msg) err.fields = { [field]: msg };
+          throw err;
+        }
+      },
+      after: (field, saved, el) => {
+        if (/^ws\d+\./.test(field)) {
+          if (el.type === 'checkbox') el.nextElementSibling.textContent = el.checked ? 'Igen' : 'Nem';
+          return;
+        }
+        // the currency changes the price table: show it anew
+        if (field === 'currency' || field === 'fx_rate_type') { FL.reload(); return; }
+        out('title').textContent = saved.name;
+        out('updated').textContent = fmt.dateTime(saved.updated_at);
+        input('billing_name').placeholder = `üresen: ${saved.name}`;
+        input('billing_email').placeholder = saved.email ? `üresen: ${saved.email}` : '-';
+        // the postcode may have filled in the city
+        const city = input('city');
+        if (city !== document.activeElement && city.value !== saved.city) { city.value = saved.city; city.dataset.saved = saved.city; }
+        root.querySelector('#cl-cities').replaceChildren(...saved.cities.map((x) => new Option(x, x)));
+      },
     });
+    const setActive = async (el, active) => ui.run(el, async () => {
+      await api.patch(`/api/clients/${c.id}`, { active });
+      ui.toast(active ? 'Az ügyfél újra aktív.' : 'Az ügyfél inaktív.', 'ok');
+      FL.reload();
+    });
+    ui.bind(root, {
+      deactivate: async (el) => {
+        if (await ui.confirm({ title: 'Ügyfél inaktiválása', text: 'Inaktiválod az ügyfelet? A webshop kapcsolatai szünetelnek, és új bizonylatnál nem választható, de minden adata megmarad, és bármikor visszaállítható.', confirmLabel: 'Inaktiválás' })) setActive(el, false);
+      },
+      restore: (el) => setActive(el, true),
+      delete: async (el) => {
+        if (!(await ui.confirm({ title: 'Végleges törlés', text: `Véglegesen törlöd ezt az ügyfelet: ${c.name}? Ez nem visszavonható. Csak az az ügyfél törölhető, akinek még nincs cikke, átvétele vagy rendelése.`, confirmLabel: 'Törlés', tone: 'danger' }))) return;
+        await ui.run(el, async () => {
+          await api.del(`/api/clients/${c.id}`);
+          ui.toast('Az ügyfelet töröltük.', 'ok');
+          FL.go(`${BASE}/ugyfelek`);
+        });
+      },
+      'shop-import': (el) => ui.run(el, async () => {
+        const r = await api.post(`/api/clients/${c.id}/webshop-products`, {});
+        const text = `${fmt.int(r.created)} új cikk, ${fmt.int(r.updated)} frissítve${r.skipped ? `, ${fmt.int(r.skipped)} kihagyva` : ''}.`;
+        if (r.errors.length) {
+          await ui.dialog({ title: 'Cikkek a webshopból', hideSubmit: true, cancelLabel: 'Bezárás',
+            body: html`<p>${text}</p>${ui.notice(html`<ul>${r.errors.slice(0, 50).map((e) => html`<li>${e}</li>`)}</ul>${r.errors.length > 50 ? html`<p>… és még ${fmt.int(r.errors.length - 50)} hiba.</p>` : ''}`, 'warn')}` }).done;
+        } else ui.toast(`Cikkek a webshopból: ${text}`, 'ok');
+        FL.reload();
+      }),
+    });
+    bindPrices(root, c, prices);
+    bindNotifications(root, c, notes);
     return null;
   }
 
@@ -146,7 +235,7 @@
       { key: 'act', label: '', cls: 'w-actions', render: (f) => (f.listPrice ? '' : html`<button class="btn btn--sm" type="button" data-action="price" data-item="${f.key}" ${admin ? FL.raw('data-row-open') : ''}>${admin ? 'Új ár' : 'Előzmények'}</button>`) },
     ];
     return html`<p class="small muted">A díjtételek a meglévő szkennelésekből keletkeznek (Számlázás). Egy napra az a nettó egységár érvényes, amelyik legkésőbb attól a naptól érvényes; árat az adminisztrátor állít be.
-        Pénznem: <b>${cur}</b>${d.currency === 'HUF' ? '' : html`, árfolyam: ${d.fx_label}`} (az Adatok fülön állítható).</p>
+        Pénznem: <b>${cur}</b>${d.currency === 'HUF' ? '' : html`, árfolyam: ${d.fx_label}`} (fent, a Számlázásnál állítható).</p>
       ${d.other_currency ? ui.notice(html`${fmt.int(d.other_currency)} ár más pénznemben van megadva, mint az ügyfélé (${d.currency}). A számlán a kiállítás napi MNB árfolyamon ${d.currency}-ra váltjuk; ha a díjtábla szerint ${d.currency}-ban kell, adj meg új árat.`, 'warn') : ''}
       ${ui.table({ caption: 'Díjtábla', rows: d.items, columns })}`;
   }
@@ -209,7 +298,7 @@
       { key: 'act', label: '', cls: 'w-actions', render: (s) => (s.def.event ? '' : html`<a class="btn btn--sm" href="/api/clients/${c.id}/notifications/${s.kind}/sample" title="A jelentés, ahogy most kimenne">${FL.icon('download-simple')}Minta</a>
         <button class="btn btn--sm btn--icon" type="button" data-action="send-now" data-kind="${s.kind}" aria-label="Küldés most" title="Küldés most">${FL.icon('paper-plane-tilt')}</button>`) },
     ];
-    return html`${d.client_email ? '' : ui.notice('Az ügyfélnek nincs értesítési e-mail címe: add meg az Adatok fülön, vagy írj címzettet az értesítéshez.', 'warn')}
+    return html`${d.client_email ? '' : ui.notice('Az ügyfélnek nincs értesítési e-mail címe: add meg fent, az Alapadatoknál, vagy írj címzettet az értesítéshez.', 'warn')}
       <p class="small muted">A jelentések a megadott órában (budapesti idő) mennek ki: naponta, hetente hétfőn, havonta 1-jén; az üres jelentés (például ha nem volt feladás) nem megy ki. Címzett nélkül az ügyfél értesítési e-mail címére megy (${d.client_email || 'nincs megadva'}); a Beállítás gombbal adhatsz meg más címeket.</p>
       <form id="nt-form" novalidate>${ui.table({ caption: 'Értesítések', rows, columns, cls: 'nt-table' })}</form>`;
   }
@@ -310,7 +399,9 @@
   const gram = (g) => (g == null ? '' : `${fmt.int(g)} g`);
   const photoUrl = (id) => `/api/documents/${id}?inline=1`;
   const thumb = (p) => (p.photo_id ? html`<span class="thumbs"><img src="${photoUrl(p.photo_id)}" alt="" loading="lazy"></span>` : '');
-  async function productDialog(id, clientOptions) {
+  // A new article for a given client (client: { id, name }) calls onCreated(product) instead of
+  // opening the article's page (Átvétel: an article missing from the master is added there).
+  async function productDialog(id, clientOptions, { client = null, onCreated = null } = {}) {
     const p = id ? await api.get(`/api/products/${id}`) : null;
     const meta = FL.state.meta;
     ui.dialog({
@@ -318,7 +409,7 @@
       size: 'wide',
       submitLabel: 'Mentés',
       body: html`<div class="form-grid">
-        ${p ? html`<div class="field"><span class="field__label">Ügyfél</span><p>${p.client_name}</p></div>`
+        ${portal() ? '' : p || client ? html`<div class="field"><span class="field__label">Ügyfél</span><p>${p ? p.client_name : client.name}</p></div>`
           : ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz ügyfelet', options: clientOptions })}
         ${ui.field({ name: 'sku', label: 'Cikkszám', required: true, value: p ? p.sku : '' })}
         ${ui.field({ name: 'name', label: 'Megnevezés', required: true, value: p ? p.name : '', span: 2 })}
@@ -338,15 +429,19 @@
         for (const k of ['weight_g', 'pallet_qty', 'box_qty', 'length_cm', 'width_cm', 'height_cm']) if (v[k] === undefined) v[k] = null;
         if (p) { await api.patch(`/api/products/${p.id}`, v); FL.reload(); }
         else {
-          v.client_id = Number(v.client_id);
+          if (portal()) delete v.client_id; // the server takes the portal user's client
+          else v.client_id = client ? client.id : Number(v.client_id);
           if (!v.barcode) delete v.barcode;
           const made = await api.post('/api/products', v);
-          FL.go(`${BASE}/cikkek/${made.id}`);
+          if (onCreated) onCreated(made);
+          else FL.go(`${BASE}/cikkek/${made.id}`);
         }
         ui.toast('Cikk mentve.', 'ok');
       },
     });
   }
+
+  FL.newProduct = (client, onCreated) => productDialog(null, null, { client, onCreated });
 
   // Készletjelzések: the article's low stock threshold and how many days before a batch's expiry the
   // client is told; set only here, on the article's page (the gear beside them). The client gets
@@ -362,7 +457,7 @@
         ${ui.field({ name: 'expiry_alert_days', label: 'Lejárati jelzés: ennyi nappal a lejárat előtt', type: 'number', int: true, min: 1, max: 3650, optional: true, value: p.expiry_alert_days ?? '',
           hint: 'A tételek, amelyek lejárata ennél közelebb van, a Lejáró készlet listába kerülnek. Üresen ez a cikk nem kerül bele.' })}
         <p class="small muted">Az ügyfél akkor kapja meg, ha az ügyfél Értesítések fülén be van kapcsolva a Fogyó készlet, illetve a Lejáró készlet értesítés.
-          ${p.client_id ? html`<a href="${BASE}/ugyfelek/${p.client_id}/ertesitesek">Az ügyfél értesítései</a>` : ''}</p>`,
+          ${p.client_id && !portal() ? html`<a href="${BASE}/ugyfelek/${p.client_id}/ertesitesek">Az ügyfél értesítései</a>` : ''}</p>`,
       onSubmit: async (form) => {
         const v = ui.formValues(form);
         await api.patch(`/api/products/${p.id}`, { alert_qty: v.alert_qty ?? null, expiry_alert_days: v.expiry_alert_days ?? null });
@@ -381,7 +476,7 @@
       { key: 'code', label: 'Kód', render: (b) => html`<span class="mono">${b.code}</span>` },
       { key: 'type', label: 'Típus' },
       { key: 'created_at', label: 'Felvéve', render: (b) => fmt.dateTime(b.created_at) },
-      { key: 'del', label: '', cls: 'w-actions', render: (b) => html`<button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="del-code" data-id="${b.id}" aria-label="${b.code} törlése">${FL.icon('trash')}</button>` },
+      ...(portal() ? [] : [{ key: 'del', label: '', cls: 'w-actions', render: (b) => html`<button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="del-code" data-id="${b.id}" aria-label="${b.code} törlése">${FL.icon('trash')}</button>` }]),
     ];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: `${p.sku} ${p.name}`, crumb: { href: `${BASE}/cikkek`, label: 'Cikkek' }, actions: html`
@@ -394,7 +489,7 @@
         <div class="profile__body">
           <div class="profile__name"><h2>${p.name}</h2><span class="mono muted">${p.sku}</span><span class="chip" data-tone="${p.active ? 'ok' : 'neutral'}">${p.active ? 'Aktív' : 'Inaktív'}</span></div>
           ${ui.facts([
-            { label: 'Ügyfél', value: html`<a href="${BASE}/ugyfelek/${p.client_id}">${p.client_name}</a>` },
+            ...(portal() ? [] : [{ label: 'Ügyfél', value: html`<a href="${BASE}/ugyfelek/${p.client_id}">${p.client_name}</a>` }]),
             { label: 'Tárolási mód', value: meta.storageModes[p.storage_mode] },
             { label: 'Súly', value: p.weight_g == null ? html`<span class="chip" data-tone="warn">nincs, betárolás előtt le kell mérni</span>` : gram(p.weight_g) },
             { label: 'Vonalkód', value: p.barcodes.length ? html`<span class="mono">${p.barcodes.map((b) => b.code).join(', ')}</span>` : 'nincs, saját kispolcra kerül' },
@@ -407,13 +502,10 @@
           ])}
         </div>
       </section>
-      <section class="panel"><h2>Vonalkódok</h2>
+      <section class="panel">
+        <div class="panel__head"><h2>Vonalkódok</h2><button class="btn btn--sm" type="button" data-action="add-code">${FL.icon('plus')}Felvétel</button></div>
         ${ui.table({ caption: 'Vonalkódok', rows: p.barcodes, columns: codeCols, empty: 'Nincs kódja: EAN nélküli cikk, dedikált kispolcra kerül, a raktáros név vagy cikkszám alapján keresi.' })}
-        <form class="toolbar" data-add-code>
-          <div class="field"><label for="bc-new">Új kód</label><input class="input mono" id="bc-new" name="code" autocomplete="off" required></div>
-          <div class="field"><label for="bc-type">Típus</label><select class="select" id="bc-type" name="type">${ui.options(meta.barcodeTypes.map((t) => [t, t]), 'EAN-13')}</select></div>
-          <div class="actions toolbar__buttons"><button class="btn" type="submit">${FL.icon('plus')}Kód hozzáadása</button></div>
-        </form></section>`);
+      </section>`);
     const file = root.querySelector('[data-photo-file]');
     file.addEventListener('change', async () => {
       if (!file.files[0]) return;
@@ -423,16 +515,21 @@
         FL.reload();
       } catch (err) { ui.toast(err.message, 'error'); }
     });
-    root.querySelector('[data-add-code]').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const f = e.target;
-      await ui.run(f.querySelector('[type="submit"]'), async () => {
-        await api.post(`/api/products/${p.id}/barcodes`, { code: f.code.value.trim(), type: f.type.value });
-        ui.toast('Kód hozzáadva.', 'ok');
-        FL.reload();
-      });
-    });
     ui.bind(root, {
+      // a new EAN (or other code) in its own dialog, from the button right of the panel's heading
+      'add-code': () => ui.dialog({
+        title: `Új vonalkód: ${p.sku}`,
+        size: 'narrow',
+        submitLabel: 'Felvétel',
+        body: html`${ui.field({ name: 'code', label: 'Kód', required: true, attrs: 'autocomplete="off" spellcheck="false"', hint: 'Szkenneld be, vagy írd be a dobozon lévő számot.' })}
+          ${ui.field({ name: 'type', label: 'Kódtípus', type: 'select', value: 'EAN-13', options: meta.barcodeTypes.map((t) => [t, t]) })}`,
+        onOpen: ({ form }) => form.code.focus(),
+        onSubmit: async (form) => {
+          await api.post(`/api/products/${p.id}/barcodes`, { code: form.code.value.trim(), type: form.type.value });
+          ui.toast('Vonalkód felvéve.', 'ok');
+          FL.reload();
+        },
+      }),
       edit: () => productDialog(p.id),
       alerts: () => alertsDialog(p),
       photo: () => file.click(),
@@ -447,10 +544,10 @@
     const q = ctx.query.get('q') || '';
     const clientId = ctx.query.get('client_id') || '';
     const noWeight = ctx.query.get('no_weight') || '';
-    const [{ items }, clientOptions] = await Promise.all([api.get('/api/products', { q, client_id: clientId, no_weight: noWeight }), ui.clientOptions()]);
+    const [{ items }, clientOptions] = await Promise.all([api.get('/api/products', { q, client_id: clientId, no_weight: noWeight }), portal() ? [] : ui.clientOptions()]);
     const modes = FL.state.meta.storageModes;
     const columns = [
-      { key: 'client_name', label: 'Ügyfél' },
+      ...(portal() ? [] : [{ key: 'client_name', label: 'Ügyfél' }]),
       { key: 'photo', label: '', cls: 'w-thumb', render: (p) => thumb(p) },
       { key: 'sku', label: 'Cikkszám', render: (p) => html`<a class="mono" href="${BASE}/cikkek/${p.id}">${p.sku}</a>` },
       { key: 'name', label: 'Megnevezés' },
@@ -463,10 +560,12 @@
       { key: 'active', label: 'Állapot', render: (p) => (p.active ? 'Aktív' : 'Inaktív') },
     ];
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Cikkek', actions: html`${exportBtn}<button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új cikk</button>` })}
+      ${ui.pageHead({ title: 'Cikkek', actions: html`${exportBtn}<button class="btn" type="button" data-action="import">${FL.icon('upload-simple')}Importálás</button>
+        <button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új cikk</button>` })}
+      ${portal() ? ui.notice('A cikktörzsedet itt adod meg: egyenként (Új cikk) vagy fájlból (Importálás). Csak a cikkszám és a megnevezés kötelező; a vonalkód, a súly, a teli raklap és doboz mennyisége és a méret segíti az átvételt és a betárolást.', 'info') : ''}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="pr-q">Keresés</label><input class="input" id="pr-q" name="q" type="search" value="${q}" placeholder="Cikkszám, név vagy vonalkód" autocomplete="off"></div>
-        ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: clientId, placeholder: 'Mind', options: clientOptions })}
+        ${portal() ? '' : ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: clientId, placeholder: 'Mind', options: clientOptions })}
         ${ui.field({ name: 'no_weight', label: 'Súly', type: 'select', value: noWeight, placeholder: 'Mind', options: [['1', 'Súly hiányzik']] })}
         ${ui.searchButtons(q || clientId || noWeight ? { href: `${BASE}/cikkek` } : {})}
       </form>
@@ -475,8 +574,24 @@
     ui.enableRowLinks(root);
     ui.bind(root, {
       new: () => productDialog(null, clientOptions),
+      import: () => importProducts(clientOptions, clientId),
       export: () => ui.exportCsv('cikkek', columns, items),
     });
+  }
+
+  // The article master (cikktörzs) from a CSV file: the client's own, or the file a client sent (the
+  // shift lead picks the client). A known article number updates that article.
+  async function importProducts(clientOptions, clientId) {
+    const res = await ui.csvImport({
+      title: 'Cikkek importálása',
+      endpoint: '/api/products/import',
+      help: 'Kötelező oszlop: Cikkszám és Megnevezés; a többi üresen hagyható vagy el is hagyható. Ha egy cikkszám már szerepel, a cikk megnevezése és a kitöltött oszlopai frissülnek. Excelből: Mentés másként, CSV (pontosvesszővel tagolt).',
+      templateName: 'cikktorzs-sablon.csv',
+      templateColumns: FL.state.meta.productImportColumns,
+      fields: portal() ? [] : [{ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, value: clientId, placeholder: 'Válassz ügyfelet', options: clientOptions }],
+      unit: 'cikk',
+    });
+    if (res) FL.reload();
   }
 
   /* ------------------------------------------------------------ Helytípusok */
@@ -697,8 +812,9 @@
   FL.view('masterdata', {
     async render(root, ctx) {
       const [section, id] = ctx.params;
+      if (portal() && section !== 'cikkek') { location.replace(`${BASE}/cikkek`); return undefined; }
       if (section === 'cikkek' && id) return productPage(root, Number(id));
-      if (section === 'ugyfelek' && id) return clientPage(root, Number(id), ['dijtabla', 'ertesitesek'].includes(ctx.params[2]) ? ctx.params[2] : 'adatok');
+      if (section === 'ugyfelek' && id) return clientPage(root, Number(id), ctx.params[2] === 'ertesitesek' ? 'ertesitesek' : 'dijtabla');
       root.classList.add('list-page');
       if (section === 'cikkek') return products(root, ctx);
       if (section === 'helyek') return locations(root, ctx);

@@ -80,7 +80,7 @@ for NAME in app teszt; do
     echo "$ENV: megvan, nem változik"
   fi
 done
-install -d /var/lib/fully-wms /var/lib/fully-wms-teszt /var/backups/fully-wms
+install -d /var/lib/fully-wms/files /var/lib/fully-wms-teszt/files /var/backups/fully-wms
 chown -R 1000:1000 /var/lib/fully-wms /var/lib/fully-wms-teszt  # the container runs as node (1000)
 chmod 700 /var/backups/fully-wms
 
@@ -145,6 +145,7 @@ install -d -m 700 "$DIR"
 docker compose -f /opt/fully-wms/compose.yaml exec -T app node -e "new (require('node:sqlite').DatabaseSync)(process.env.DB_PATH).exec(\"VACUUM INTO '/data/backup-$STAMP.sqlite'\")"
 mv "/var/lib/fully-wms/backup-$STAMP.sqlite" "$DIR/db-$STAMP.sqlite"
 gzip "$DIR/db-$STAMP.sqlite"
+install -d -o 1000 -g 1000 /var/lib/fully-wms/files  # empty until the first upload
 tar -czf "$DIR/files-$STAMP.tar.gz" -C /var/lib/fully-wms files
 find "$DIR" -type f -mtime +30 -delete
 echo "Mentés kész: $DIR (db-$STAMP.sqlite.gz, files-$STAMP.tar.gz)"
@@ -235,6 +236,7 @@ cat > /etc/systemd/system/fully-wms-autoupdate.timer <<'EOF'
 [Unit]
 Description=Check for a new Fully Logistics WMS version every minute
 [Timer]
+OnActiveSec=1min
 OnBootSec=2min
 OnUnitActiveSec=1min
 AccuracySec=5s

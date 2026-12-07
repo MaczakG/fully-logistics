@@ -9,8 +9,15 @@
 //   syncConnection(env, connectionId)     -> Promise<{ imported, skipped, errors }>  (errors: Hungarian strings;
 //        also cancelled, fulfilled, partial)
 //   pushFulfillments(env, orderIds)       -> Promise<void>  after shipping: send tracking numbers back
+//   stageReached(ctx, orderIds, stage)    -> Promise<void>  picking started ('picking') or packed ('packed'):
+//        the shop gets the status the connection's settings name, in the background; never throws
+//   checkSettings(code, settings)         -> { set_<key>: message }  the platform's own checks of the settings
 //   testConnection(env, connectionId)     -> Promise<{ ok, message }>
 //   listPendingOrders(env, connectionId)  -> Promise<[{ remote_id, external_number, error, attempts, first_seen_at, last_attempt_at }]>
+//   importProducts(env, connectionId)     -> Promise<{ created, updated, skipped, codes, errors, done }>  the client's
+//        articles from its webshop (the client page's button)
+//   importAllProducts(env)                -> Promise<void>  cron: the same for every active connection, as often as
+//        the general settings say (every hour by default, or off)
 //
 // The connection row (webshop_connections) holds shop_url, credentials (encrypted JSON of
 // credentialFields) and settings (JSON of settingFields). Each adapter (shopify.js ...) talks to
@@ -32,12 +39,19 @@
 // packages, carrier and tracking URL; failures are retried with backoff by every sync of the
 // connection.
 //
+// Intermediate statuses (stages): when picking starts and when the order is packed, the shop gets the
+// status the connection's settings name (picking_status, packed_status; Shopify: in progress). The
+// stage waits in webshop_orders.stage until it is sent (at once in the background, failures retried
+// by the sync like the fulfilment). Never backwards: a stage not further than the last one sent is
+// not queued, one still waiting when the order ships is dropped (the fulfilment goes instead), and
+// the adapters leave an order that is cancelled or shipped in the shop as it is.
+//
 // Limits: every run has a budget of D1 queries plus HTTP calls (a Worker invocation may make 1000
 // subrequests), and stops gracefully when it runs out; the next run continues. Refused credentials
 // pause the connection (UNAS bans the IP after a few failed logins, so a refused UNAS key is not
 // tried again by the cron until it changes).
 
-import { all, batch, first, marks, parseJson, run, stmt } from '../../lib/db.js';
+import { all, batch, first, getSetting, marks, parseJson, run, stmt } from '../../lib/db.js';
 import { HttpError } from '../../lib/http.js';
 import { audit, integrationLog } from '../../lib/audit.js';
 import { decryptJson, encryptJson } from '../../lib/crypto.js';
@@ -50,8 +64,9 @@ import * as dpd from '../couriers/dpd.js';
 import * as foxpost from '../couriers/foxpost.js';
 import * as mpl from '../couriers/mpl.js';
 import * as dhl from '../couriers/dhl.js';
-import { SHOP_URL_HINTS, WebshopError, createHttp, defaultFetch, defaultSleep, readSettings } from './common.js';
+import { SHOP_URL_HINTS, STAGES, WebshopError, createHttp, defaultFetch, defaultSleep, feedbackFields, readSettings } from './common.js';
 import { scriptedFetch } from './testing.js';
+import { checkArticles, codeType, codeValid, gs1Valid, saveArticles } from '../../lib/articles.js';
 import * as shopify from './shopify.js';
 import * as woocommerce from './woocommerce.js';
 import * as shoprenter from './shoprenter.js';
@@ -73,12 +88,19 @@ const LOCK_MS = 5 * 60 * 1000;
 const UNSORTED_OVERLAP_MS = 10 * 60 * 1000;
 const UNAS_MANUAL_RETRY_MS = 15 * 60 * 1000;
 
+// The platform's own checks of the settings (a cancel status as an intermediate status ...).
+export function checkSettings(code, settings) {
+  const p = PLATFORMS[code];
+  return p && p.checkSettings ? p.checkSettings(settings || {}) : {};
+}
+
 export function listPlatforms() {
   return Object.values(PLATFORMS).map((p) => ({
     code: p.code,
     name: p.name,
     credentialFields: p.credentialFields,
-    settingFields: p.settingFields,
+    // what goes back to the shop last, in the order of the work
+    settingFields: [...p.settingFields.filter((f) => !f.feedback), ...feedbackFields(p.settingFields)],
     shopUrl: SHOP_URL_HINTS[p.code],
   }));
 }
@@ -479,7 +501,7 @@ async function pushPendingForConnection(env, ctx, conn, client, deps, result) {
 
 export async function syncConnection(env, connectionId, opts = {}) {
   const deps = makeDeps(opts);
-  const result = { imported: 0, skipped: 0, cancelled: 0, fulfilled: 0, errors: [] };
+  const result = { imported: 0, skipped: 0, cancelled: 0, fulfilled: 0, staged: 0, errors: [] };
   deps.budget.spend(6);
   const conn = await loadConnection(env, connectionId);
   if (!conn) {
@@ -511,6 +533,7 @@ export async function syncConnection(env, connectionId, opts = {}) {
     const client = connectClient(env, conn, state, deps);
     await retryPending(env, ctx, conn, deps, result, seen);
     await importOrders(env, ctx, conn, client, deps, result, seen, progress);
+    await pushStagesForConnection(env, ctx, conn, client, deps, result);
     if (conn.settings.push_fulfillment) await pushPendingForConnection(env, ctx, conn, client, deps, result);
   } catch (err) {
     fatal = err;
@@ -529,6 +552,155 @@ export async function syncConnection(env, connectionId, opts = {}) {
     nowIso(), progress.cursor || '', lastError.slice(0, 1000), conn.id);
   if (!fatal && state.backoff_until) await clearBackoff(env, conn.id);
   return result;
+}
+
+// ---------------------------------------------------------------- articles (cikktörzs)
+//
+// Every product of the shop (every variant: a variant is an article of its own) with an article
+// number, page by page (adapter.listProducts({ page }) -> { products: [{ sku, name, barcode,
+// weight_g, length_cm, width_cm, height_cm, skip }], nextPage }). New articles are added; a known
+// one (by article number) gets its name, and its weight and size only where they are still empty
+// (the warehouse's own measurements win); new codes are added. The same check and save as the CSV
+// import (lib/articles.js). A product without article number is left out (the warehouse cannot
+// take it), so are the ones the adapter skips (digital, no shipping). A long catalogue goes on in the
+// next run from the page it stopped at (products_cursor); products_synced_at is the end of the last
+// full read.
+
+const PRODUCT_PAGES = 40;
+
+// A shop's barcode as we keep it: a 12 digit UPC-A as the EAN-13 with a leading 0, a code that is
+// not a valid GS1 code as "egyéb" (it is still what is printed on the box).
+function shopBarcode(raw) {
+  let code = String(raw ?? '').replace(/\s+/g, '').trim();
+  if (!code) return {};
+  if (/^\d{12}$/.test(code) && gs1Valid(`0${code}`)) code = `0${code}`;
+  const type = codeType(code);
+  return { barcode: code, barcode_type: codeValid(code, type) ? type : 'egyéb' };
+}
+const positive = (v, digits) => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const f = 10 ** digits;
+  return Math.round(n * f) / f || null;
+};
+
+async function saveProductPage(env, conn, products, result, seen, deps) {
+  const recs = [];
+  for (const p of products || []) {
+    const sku = String((p && p.sku) || '').trim();
+    if (!p || p.skip || !sku) { result.skipped += 1; continue; }
+    if (seen.has(sku)) { result.errors.push(`${sku}: ez a cikkszám több terméknél is szerepel a webshopban, csak az elsőt vettük át.`); continue; }
+    seen.add(sku);
+    recs.push({
+      line: sku, sku, name: String(p.name || '').replace(/\s+/g, ' ').trim().slice(0, 200), ...shopBarcode(p.barcode),
+      weight_g: positive(p.weight_g, 0), length_cm: positive(p.length_cm, 1), width_cm: positive(p.width_cm, 1), height_cm: positive(p.height_cm, 1),
+    });
+  }
+  if (!recs.length) return;
+  deps.budget.spend(4);
+  const { rows, errors } = await checkArticles(env.DB, conn.client_id, recs, { where: (line) => `a(z) ${line} cikknél` });
+  for (const e of errors) result.errors.push(`${e.line}: ${e.message}`);
+  const saved = await saveArticles(env.DB, conn.client_id, rows, { fillOnly: true });
+  result.created += saved.created;
+  result.updated += saved.updated;
+  result.codes += saved.codes;
+}
+
+export async function importProducts(env, connectionId, opts = {}) {
+  const deps = makeDeps(opts);
+  const result = { created: 0, updated: 0, skipped: 0, codes: 0, errors: [], done: false };
+  deps.budget.spend(6);
+  const conn = await loadConnection(env, connectionId);
+  if (!conn) {
+    result.errors.push('A webshop kapcsolat nem található.');
+    return result;
+  }
+  const why = unusable(conn);
+  if (why) {
+    result.errors.push(why);
+    return result;
+  }
+  const state = await getState(env, conn.id);
+  const hash = await credentialHash(conn);
+  const paused = pausedMessage(conn, state, hash, deps.scheduled);
+  if (paused) {
+    result.errors.push(paused);
+    return result;
+  }
+  if (!(await acquireLock(env, conn.id))) {
+    result.errors.push('Ennél a kapcsolatnál épp fut egy szinkron, próbáld újra pár perc múlva.');
+    return result;
+  }
+  let page = parseJson(conn.products_cursor, {}).page ?? null;
+  let fatal = null;
+  try {
+    const client = connectClient(env, conn, state, deps);
+    if (!client.listProducts) throw new WebshopError(`A(z) ${conn.platformDef.name} webshopból még nem tudunk cikket olvasni.`, { kind: 'config' });
+    const seen = new Set();
+    for (let n = 0; n < PRODUCT_PAGES && !deps.budget.low; n++) {
+      const res = await client.listProducts({ page });
+      await saveProductPage(env, conn, res.products, result, seen, deps);
+      page = res.nextPage ?? null;
+      if (page == null) {
+        result.done = true;
+        break;
+      }
+    }
+  } catch (err) {
+    fatal = err;
+    if (!(err instanceof WebshopError) && !(err instanceof HttpError)) console.error(`webshop products ${conn.id} failed`, err && err.stack ? err.stack : err);
+    result.errors.unshift(messageOf(fatal));
+    try {
+      await applyBackoff(env, conn, err, hash);
+    } catch (e) {
+      console.error('webshop backoff failed', e && e.message);
+    }
+  } finally {
+    await releaseLock(env, conn.id);
+  }
+  const problems = fatal ? messageOf(fatal)
+    : result.errors.length ? `${result.errors.length} cikk nem jött át: ${result.errors.slice(0, 3).join(' ')}${result.errors.length > 3 ? ' ...' : ''}` : '';
+  await run(env.DB, `UPDATE webshop_connections SET products_cursor = ?, products_error = ?${result.done ? ', products_synced_at = ?' : ''} WHERE id = ?`,
+    result.done ? '' : JSON.stringify({ page }), problems.slice(0, 1000), ...(result.done ? [nowIso()] : []), conn.id);
+  if (!fatal && state.backoff_until) await clearBackoff(env, conn.id);
+  if (result.created || result.updated || result.codes) {
+    await audit(systemCtx(env), { module: 'products', action: 'import', entity: 'client', entityId: conn.client_id,
+      summary: `Cikkek a webshopból (${conn.shop_url}): ${result.created} új, ${result.updated} frissítve, ${result.codes} új kód` });
+  }
+  return result;
+}
+
+// cron (hourly): the connections whose last full read is older than the interval of the general
+// settings (Webshop cikk import, hours; 0 = off), the oldest first; an unfinished read goes on.
+export async function importAllProducts(env, opts = {}) {
+  const hours = await productImportHours(env.DB);
+  if (!hours) return [];
+  const budget = opts.budget || newBudget();
+  // a little early: the hourly job comes at about the same minute each time
+  const due = new Date(Date.now() - hours * 3600 * 1000 + 5 * 60 * 1000).toISOString();
+  const rows = await all(env.DB,
+    `SELECT c.id, c.platform FROM webshop_connections c JOIN clients cl ON cl.id = c.client_id
+     WHERE c.active = 1 AND cl.active = 1 AND (c.products_cursor <> '' OR c.products_synced_at IS NULL OR c.products_synced_at < ?)
+     ORDER BY COALESCE(c.products_synced_at, ''), c.id`, due);
+  const results = [];
+  for (const r of rows) {
+    if (budget.left < 100) break;
+    if (!PLATFORMS[r.platform]) continue;
+    if (r.platform === 'unas' && unasMaintenance()) continue;
+    try {
+      results.push({ id: r.id, ...(await importProducts(env, r.id, { ...opts, budget, scheduled: true })) });
+    } catch (err) {
+      console.error(`webshop products ${r.id} failed`, err && err.stack ? err.stack : err);
+    }
+  }
+  return results;
+}
+
+// Általános beállítások > Webshop cikk import: every how many hours (default 1), 0 = off.
+export async function productImportHours(db) {
+  const rules = await getSetting(db, 'rules', {});
+  const h = rules.product_import_hours;
+  return Number.isInteger(h) && h >= 0 ? h : 1;
 }
 
 // UNAS does maintenance around midnight (plus or minus 10 minutes).
@@ -556,9 +728,12 @@ export async function syncAll(env, opts = {}) {
   return results;
 }
 
-export async function pushFulfillments(env, orderIds, opts = {}) {
+// Orders of several connections pushed connection by connection: each connection loaded once, and
+// left for its sync (counted as waiting) when it cannot be used now. where: the SQL condition of the
+// orders still to send (w: webshop_orders, o: orders); one(...): sends one order.
+async function pushByConnection(env, orderIds, opts, { where, enabled, one, label }) {
   const ids = [...new Set((Array.isArray(orderIds) ? orderIds : [orderIds]).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
-  const summary = { fulfilled: 0, errors: [], waiting: 0 };
+  const summary = { done: 0, errors: [], waiting: 0 };
   if (!ids.length) return summary;
   const deps = makeDeps(opts);
   const byConnection = new Map();
@@ -566,7 +741,7 @@ export async function pushFulfillments(env, orderIds, opts = {}) {
     const chunk = ids.slice(i, i + 90);
     const rows = await all(env.DB,
       `SELECT w.order_id, w.connection_id FROM webshop_orders w JOIN orders o ON o.id = w.order_id
-       WHERE w.order_id IN (${marks(chunk.length)}) AND o.fulfillment_synced_at IS NULL ORDER BY w.order_id`, ...chunk);
+       WHERE w.order_id IN (${marks(chunk.length)}) AND ${where} ORDER BY w.order_id`, ...chunk);
     for (const r of rows) {
       if (!byConnection.has(r.connection_id)) byConnection.set(r.connection_id, []);
       byConnection.get(r.connection_id).push(r.order_id);
@@ -577,7 +752,7 @@ export async function pushFulfillments(env, orderIds, opts = {}) {
     try {
       const conn = await loadConnection(env, connectionId);
       // Not now (connection off, paused ...): the sync of the connection retries them later.
-      if (!conn || unusable(conn) || !conn.settings.push_fulfillment) {
+      if (!conn || unusable(conn) || !enabled(conn)) {
         summary.waiting += orders.length;
         continue;
       }
@@ -588,14 +763,14 @@ export async function pushFulfillments(env, orderIds, opts = {}) {
         continue;
       }
       const client = connectClient(env, conn, state, deps);
-      const result = { fulfilled: 0, errors: [] };
+      const result = { done: 0, errors: [] };
       for (let i = 0; i < orders.length; i++) {
         if (deps.budget.low || i >= PUSH_PER_RUN * 2) {
           summary.waiting += orders.length - i;
           break;
         }
         try {
-          await pushOne(env, ctx, conn, client, orders[i], deps, result);
+          await one(env, ctx, conn, client, orders[i], deps, result);
         } catch (err) {
           await applyBackoff(env, conn, err, hash);
           await run(env.DB, 'UPDATE webshop_connections SET last_error = ? WHERE id = ?', messageOf(err).slice(0, 1000), conn.id);
@@ -604,14 +779,130 @@ export async function pushFulfillments(env, orderIds, opts = {}) {
           break;
         }
       }
-      summary.fulfilled += result.fulfilled;
+      summary.done += result.done;
       summary.errors.push(...result.errors);
     } catch (err) {
-      console.error(`fulfilment push for connection ${connectionId} failed`, err && err.stack ? err.stack : err);
+      console.error(`${label} for connection ${connectionId} failed`, err && err.stack ? err.stack : err);
       summary.errors.push(messageOf(err));
     }
   }
   return summary;
+}
+
+export async function pushFulfillments(env, orderIds, opts = {}) {
+  const r = await pushByConnection(env, orderIds, opts, {
+    where: 'o.fulfillment_synced_at IS NULL', enabled: (conn) => conn.settings.push_fulfillment, label: 'fulfilment push',
+    one: async (env2, ctx, conn, client, orderId, deps, result) => {
+      const one = { fulfilled: 0, errors: result.errors };
+      await pushOne(env2, ctx, conn, client, orderId, deps, one);
+      result.done += one.fulfilled;
+    },
+  });
+  return { fulfilled: r.done, errors: r.errors, waiting: r.waiting };
+}
+
+// ---------------------------------------------------------------- stages (köztes állapotok)
+
+const STAGE_EVENT = { picking: 'A kiszedés indulása', packed: 'A csomagolás' };
+const stageRank = (stage) => STAGES.indexOf(stage) + 1; // '' -> 0
+// Does the connection send this stage? (Its status is set; Shopify: progress reports are on.)
+const wantsStage = (conn, stage) => !!conn.platformDef && STAGES.includes(stage)
+  && (conn.platformDef.wantsStage ? conn.platformDef.wantsStage(conn.settings, stage) : !!String(conn.settings[`${stage}_status`] || '').trim());
+
+// The stage waits on the webshop orders whose connection sends it, unless the shop already got it or
+// one further on. Returns the order ids queued.
+async function queueStages(env, orderIds, stage) {
+  const ids = [...new Set((Array.isArray(orderIds) ? orderIds : [orderIds]).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  if (!ids.length || !STAGES.includes(stage)) return [];
+  const rows = await all(env.DB,
+    `SELECT w.order_id, w.connection_id, w.stage, w.stage_sent FROM webshop_orders w JOIN orders o ON o.id = w.order_id
+     WHERE w.order_id IN (${marks(ids.length)}) AND o.fulfillment_synced_at IS NULL`, ...ids);
+  const conns = new Map();
+  const queued = [];
+  for (const r of rows) {
+    if (stageRank(stage) <= Math.max(stageRank(r.stage), stageRank(r.stage_sent))) continue;
+    if (!conns.has(r.connection_id)) conns.set(r.connection_id, await loadConnection(env, r.connection_id));
+    const conn = conns.get(r.connection_id);
+    if (!conn || !wantsStage(conn, stage)) continue;
+    await run(env.DB, "UPDATE webshop_orders SET stage = ?, stage_attempts = 0, stage_error = '', stage_next_at = NULL WHERE order_id = ?", stage, r.order_id);
+    queued.push(r.order_id);
+  }
+  return queued;
+}
+
+async function pushStageOne(env, ctx, conn, client, orderId, deps, result) {
+  deps.budget.spend(6);
+  const o = await first(env.DB,
+    `SELECT o.id, o.status, o.fulfillment_synced_at, w.remote_id, w.remote_number, w.stage, w.stage_attempts
+     FROM orders o JOIN webshop_orders w ON w.order_id = o.id WHERE o.id = ? AND w.connection_id = ?`, orderId, conn.id);
+  if (!o || !o.stage) return;
+  const stage = o.stage;
+  // shipped or cancelled meanwhile, or no longer asked for: nothing to send
+  if (o.fulfillment_synced_at || ['shipped', 'cancelled'].includes(o.status) || !wantsStage(conn, stage) || !client.setStage) {
+    await run(env.DB, "UPDATE webshop_orders SET stage = '', stage_next_at = NULL WHERE order_id = ? AND stage = ?", o.id, stage);
+    return;
+  }
+  try {
+    const out = (await client.setStage({ remoteId: o.remote_id, number: o.remote_number, stage })) || {};
+    // a newer stage queued meanwhile keeps waiting
+    await run(env.DB,
+      `UPDATE webshop_orders SET stage_sent = ?, stage = CASE WHEN stage = ? THEN '' ELSE stage END,
+         stage_attempts = 0, stage_error = '', stage_next_at = NULL WHERE order_id = ?`, stage, stage, o.id);
+    const name = conn.platformDef.name;
+    if (out.skipped) await addOrderEvent(ctx, o.id, `${STAGE_EVENT[stage]} nem ment vissza a webshopba (${name}): ${out.skipped}.`);
+    else if (!out.already) await addOrderEvent(ctx, o.id, `${STAGE_EVENT[stage]} visszajelezve a webshopba (${name})${out.status ? `: ${out.status}` : ''}.`);
+    result.done++;
+  } catch (err) {
+    if (connectionLevel(err)) throw err;
+    if (!(err instanceof WebshopError)) console.error('stage push failed', err && err.stack ? err.stack : err);
+    const msg = messageOf(err);
+    const attempts = (o.stage_attempts || 0) + 1;
+    const next = new Date(Date.now() + Math.min(10 * 2 ** (attempts - 1), 12 * 60) * 60 * 1000).toISOString();
+    await run(env.DB, 'UPDATE webshop_orders SET stage_attempts = ?, stage_error = ?, stage_next_at = ? WHERE order_id = ? AND stage = ?',
+      attempts, msg.slice(0, 1000), next, o.id, stage);
+    if (attempts === 1) await addOrderEvent(ctx, o.id, `${STAGE_EVENT[stage]} nem ment vissza a webshopba: ${msg} Később újrapróbáljuk.`);
+    else if (attempts >= PUSH_MAX_ATTEMPTS) await addOrderEvent(ctx, o.id, `${STAGE_EVENT[stage]} ${attempts} próbálkozás után sem ment vissza a webshopba, nem próbáljuk tovább: ${msg}`);
+    result.errors.push(`${STAGE_EVENT[stage]}: ${msg}`);
+  }
+}
+
+async function pushStagesForConnection(env, ctx, conn, client, deps, result) {
+  const rows = await all(env.DB,
+    `SELECT w.order_id FROM webshop_orders w
+     WHERE w.connection_id = ? AND w.stage <> '' AND w.stage_attempts < ? AND (w.stage_next_at IS NULL OR w.stage_next_at <= ?)
+     ORDER BY w.order_id LIMIT ?`, conn.id, PUSH_MAX_ATTEMPTS, nowIso(), PUSH_PER_RUN);
+  const one = { done: 0, errors: [] };
+  for (const r of rows) {
+    if (deps.budget.low) {
+      result.partial = true;
+      break;
+    }
+    await pushStageOne(env, ctx, conn, client, r.order_id, deps, one);
+  }
+  result.staged = (result.staged || 0) + one.done;
+  result.errors.push(...one.errors);
+}
+
+// The queued stages of these orders, at once.
+export async function pushStages(env, orderIds, opts = {}) {
+  const r = await pushByConnection(env, orderIds, opts, {
+    where: "w.stage <> '' AND w.stage_attempts < " + PUSH_MAX_ATTEMPTS, enabled: () => true, label: 'stage push',
+    one: (env2, ctx, conn, client, orderId, deps, result) => pushStageOne(env2, ctx, conn, client, orderId, deps, result),
+  });
+  return { staged: r.done, errors: r.errors, waiting: r.waiting };
+}
+
+// Picking started or the order is packed: queued, and sent in the background (the operator does not
+// wait for the shop). Never throws: the step in the warehouse is done whatever the shop says.
+export async function stageReached(ctx, orderIds, stage) {
+  try {
+    const queued = await queueStages(ctx.env, orderIds, stage);
+    if (queued.length) {
+      ctx.waitUntil(pushStages(ctx.env, queued).catch((err) => console.error('stage push failed', err && err.stack ? err.stack : err)));
+    }
+  } catch (err) {
+    console.error('stage queue failed', err && err.stack ? err.stack : err);
+  }
 }
 
 export async function testConnection(env, connectionId, opts = {}) {
@@ -639,7 +930,7 @@ export async function testConnection(env, connectionId, opts = {}) {
 // Test support (reached only through test/test-worker.js): runs one of the functions above with a
 // scripted HTTP transport and returns the result with every request made.
 export async function runWithMockedHttp(env, { call, args = [], routes = [], budget } = {}) {
-  const fns = { syncConnection, syncAll, pushFulfillments, testConnection };
+  const fns = { syncConnection, syncAll, pushFulfillments, pushStages, testConnection, importProducts, importAllProducts };
   if (!fns[call]) throw new Error(`unknown function ${call}`);
   const { fetch, requests } = scriptedFetch(routes);
   const opts = { fetch, sleep: async () => {} };

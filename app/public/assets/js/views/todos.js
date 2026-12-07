@@ -27,13 +27,13 @@
             if (t.status !== 'open') return '';
             // VR7: the client chooses one of the two buttons
             if (t.kind === 'return_decision') return html`${(t.details.choices || []).map((c) => html`<button class="btn btn--sm" type="button" data-action="decide" data-id="${t.ref_id}" data-choice="${c}">${c}</button> `)}`;
-            if (['return_unmatched', 'return_action'].includes(t.kind)) return t.link ? html`<a class="btn btn--sm" href="${t.link}">Megnyitás</a>` : '';
+            if (['return_unmatched', 'return_action', 'client_request'].includes(t.kind)) return t.link ? html`<a class="btn btn--sm" href="${t.link}">Megnyitás</a>` : '';
             return html`<button class="btn btn--sm" type="button" data-action="close" data-id="${t.id}" ${t.link ? '' : FL.raw('data-row-open')}>${FL.icon('check')}Lezárás döntéssel</button>`;
           },
         },
       ];
       root.innerHTML = String(html`
-        ${ui.pageHead({ title: 'Teendők', actions: html`<button class="btn" type="button" data-action="export">${FL.icon('download-simple')}Exportálás</button>` })}
+        ${ui.pageHead({ title: 'Teendők', actions: html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
         <form class="toolbar" data-filters role="search">
           ${ui.field({ name: 'status', label: 'Állapot', type: 'select', value: status, options: [['open', 'Nyitott'], ['closed', 'Lezárt'], ['all', 'Mind']] })}
           ${portal ? '' : ui.field({ name: 'kind', label: 'Típus', type: 'select', value: kind, placeholder: 'Mind', options: Object.entries(kinds) })}
