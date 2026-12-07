@@ -287,12 +287,10 @@
       const client = ctx.query.get('client_id') || '';
       const [d, clients] = await Promise.all([api.get('/api/picking'), view === 'komissiok' ? ui.clientOptions() : []]);
       d.rounds = d.rounds.filter((r) => r.status !== 'done'); // the done ones are in Rendeléstörténet
-      let place = 0;
-      const queue = d.queue.map((o) => ({ ...o, place: o.status === 'pickable' ? ++place : null }))
+      const queue = d.queue
         .filter((o) => (!client || String(o.client_id) === client)
           && (!q || [o.number, o.external_number, o.customer_name, o.client_name, o.task_number, o.tote].some((t) => String(t || '').toLowerCase().includes(q.toLowerCase()))));
       const orderCols = [
-        { key: 'place', label: 'Sor', align: 'num', render: (o) => (o.place ? `${o.place}.` : '') },
         { key: 'number', label: 'Rendelés', render: (o) => html`<a href="#/rendelesek/${o.id}">${o.number}</a>` },
         { key: 'client_name', label: 'Ügyfél' },
         { key: 'customer_name', label: 'Vásárló' },
