@@ -2,9 +2,9 @@
    Kézi eszköz:
      #/kezi/csomagolas[/<order>]  scan the tote (CS1); every piece (CS2; without EAN chosen from the list
                                   with its photo); a mismatch goes to Teendők and back to picking (CS4); the
-                                  packaging location (CS5), the weight is worked out; more packages when it
-                                  is too heavy; the courier label or parcel numbers typed in (CS6); the
-                                  courier's dispatch location (CS7).
+                                  packaging location (CS5), the weight is worked out; one order is one package,
+                                  closed with every item in it; the courier label or parcel numbers typed in
+                                  (CS6); the courier's dispatch location (CS7).
      #/kezi/atadas[/<courier>]    the parcels scanned at handover, the driver signs (CS7); shipped (CS8).
    Asztali nézet: #/atadasok the handover lists; Beállítások > Futárszolgálatok the courier accounts. */
 (() => {
@@ -49,7 +49,7 @@
     const lineList = () => html`<div class="hh-list">${d.lines.map((l) => html`<div class="hh-item hh-item--static">${FL.hh.photo(l.photo_id, l.name)}
       <span><b>${l.sku} ${l.name}</b><small>${fmt.int(l.packed_qty)} / ${fmt.int(l.qty)} db${l.weight_g ? '' : ' · súly hiányzik'}</small></span>
       ${l.packed_qty >= l.qty ? FL.icon('check-circle') : !l.has_barcode ? html`<button class="btn btn--sm" type="button" data-action="choose" data-id="${l.product_id}">Ez az</button>` : ''}</div>`)}</div>`;
-    const pkgCard = (p) => html`<div class="hh-card ${p.closed_at ? '' : 'hh-card--target'}"><div class="hh-row"><b>${p.seq}. csomag</b>
+    const pkgCard = (p) => html`<div class="hh-card ${p.closed_at ? '' : 'hh-card--target'}"><div class="hh-row"><b>${d.packages.length > 1 ? `${p.seq}. csomag` : 'Csomag'}</b>
         <span>${p.closed_at ? kg(p.weight_g) : 'nyitott'}</span></div>
       <small class="muted">${p.packaging || 'nincs doboz'}${p.filler ? ` + ${p.filler}` : ''}${p.tracking_number ? ` · ${p.tracking_number}` : ''}</small>
       ${p.items.map((i) => html`<div class="hh-row"><span>${i.sku}</span><span>${fmt.int(i.qty)} db
@@ -65,7 +65,7 @@
           ${lineList()}${d.packages.filter((p) => p.items.length || !p.closed_at).map(pkgCard)}
           <div class="hh-actions">
             <button class="btn" type="button" data-action="mismatch">${FL.icon('warning-circle')}Eltérés</button>
-            <button class="btn btn--primary" type="button" data-action="topack" ${open() && open().items.length ? '' : 'disabled'}>${FL.icon('package')}${d.complete ? 'Csomag lezárása' : 'Csomag lezárása, új csomag'}</button></div>`;
+            <button class="btn btn--primary" type="button" data-action="topack" ${d.complete && open() && open().items.length ? '' : 'disabled'}>${FL.icon('package')}Csomag lezárása</button></div>`;
       } else if (step === 'packaging') {
         const p = open();
         body = html`${pkgCard(p)}<p>Szkenneld be a doboz vagy boríték helyét${p.packaging ? ', ha kell, a töltőanyagét is' : ''}. A súlyt a rendszer számolja.</p>
@@ -134,7 +134,7 @@
         size: 'narrow',
         submitLabel: 'Eltérés jelzése',
         submitTone: 'danger',
-        body: html`<p>Ami hiányzik, újra kiszedésre kerül, és a műszakvezető teendőt kap. A már beszkennelt tételek maradnak a csomagban.</p>
+        body: html`<p>Ami hiányzik, újra kiszedésre kerül ugyanabba a rekeszbe, és a műszakvezető teendőt kap. A már beszkennelt tételek maradnak a csomagban.</p>
           ${ui.field({ name: 'note', label: 'Mi történt?', type: 'textarea', rows: 2, optional: true })}`,
         onSubmit: async (form) => {
           const r = await api.post(`/api/packing/${d.id}/mismatch`, ui.formValues(form));

@@ -65,7 +65,8 @@
             <div class="hh-row"><span class="muted">Hely</span><span class="muted">${stepCode}</span></div><p class="hh-big">${it.location}</p>
             <div class="hh-prod">${FL.hh.photo(it.photo_id, it.name)}<span><b>${it.name}</b><span class="muted">${it.sku}${it.lot ? ` · LOT ${it.lot}` : ''}${it.unit ? ` · ${it.unit}` : ''}</span></span></div>
             <div class="hh-row"><span>Kiszedendő</span><b class="hh-big">${fmt.int(it.qty)} db</b></div>
-            <div class="hh-row"><span>${o.number}</span><b>Rekesz: ${o.tote}</b></div></div>
+            <div class="hh-row"><span>${o.number}</span><b>Rekesz: ${o.tote}</b></div>
+            ${o.again ? html`<small class="muted">A rendelés többi tétele ebben a rekeszben van.</small>` : ''}</div>
           ${phase === 'qty' ? html`<form class="hh-step" data-qty novalidate>
               ${ui.field({ name: 'qty', label: 'Mennyi van a kezedben? (db)', type: 'number', int: true, min: 0, max: it.qty, required: true, attrs: 'inputmode="numeric"' })}
               <div class="hh-actions"><button class="btn btn--primary" type="submit">${FL.icon('check')}Tovább</button></div></form>`

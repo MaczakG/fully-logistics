@@ -189,13 +189,13 @@ flowchart LR
 
 - CS1: a csomagoló beszkenneli a rekeszt, megnyílik a rendelés.
 - CS2: minden terméket beszkennel (EAN; EAN nélküli cikknél kiválasztás a listából fotóval); a rendszer ellenőrzi, hogy minden tétel és mennyiség stimmel.
-- CS4: eltérésnél (hiány, rossz termék) a rendelés nem zárható le; Teendők + újrakiszedés, utána CS2-től folytatás.
+- CS4: eltérésnél (hiány, rossz termék) a rendelés nem zárható le; Teendők + újrakiszedés, utána CS2-től folytatás. **Egy rendelés = egy rekesz = egy csomag:** az újrakiszedésnél a raktáros nem választ rekeszt, a rendszer automatikusan azt a rekeszt adja, amelyikben a rendelés többi tétele van (kivéve, ha közben másik rendelés foglalja), és a hiányzó tételek ugyanabba a csomagba kerülnek, amelybe a már beszkenneltek.
 - CS5: a csomagoló **beszkenneli a doboz / csomagolóanyag raktárhelyét**; ebből a rendszer tudja, melyik csomagolóanyag került felhasználásra, és csökkenti a készletét.
   - **A súlyt a rendszer számolja, csomagoláskor nincs mérés:** `csomag súlya = Σ (cikk súlya × db) + doboz súlya + csomagolóanyag súlya`.
-  - Több csomagnál a csomagoló csomagonként jelöli, mi melyik dobozba került, és a súly csomagonként számolódik.
+  - Egy rendelés egy csomag: a csomag csak akkor zárható le, ha minden tétel benne van (ami hiányzik, az eltérés, CS4).
   - Ha mégis van súly nélküli cikk (pl. indulás előtti készlet): a rendelés nem áll meg, a címke a meglevő súlyokkal készül, a csomagoló figyelmeztetést kap, és a cikk a Teendők „Súly hiányzik” listájára kerül.
-  - Ha a számolt súly túllépi a futár súlyhatárát: figyelmeztetés, a rendelést több csomagra kell bontani.
-- CS6: futárcímke generálása a futár API-ján a számolt súllyal, és nyomtatása. **A futárcímke azonosítóját (csomagszám) a rendeléshez menteni kell** – erre épül a visszáru azonosítása (VR2). Több csomag esetén csomagonként külön címke és azonosító.
+  - Ha a számolt súly túllépi a futár súlyhatárát: figyelmeztetés (a csomag így is lezárul; a futárváltás a műszakvezető dolga).
+- CS6: futárcímke generálása a futár API-ján a számolt súllyal, és nyomtatása. **A futárcímke azonosítóját (csomagszám) a rendeléshez menteni kell** – erre épül a visszáru azonosítása (VR2). Rendelésenként egy csomag, egy címke.
 - CS7: a csomag a futár szerinti kiadóhelyre kerül; átadáskor a csomagok szkennelése, futáronkénti átadási lista (PDF), aláírás.
 - CS8: a rendelés „Feladva”; a státusz és a csomagszám automatikusan visszamegy a webshopnak.
 - Webshop visszajelzés csomagoláskor: a kiadóhely szkennelésekor (CS7) a rendelés a webshopban a „csomagolva” állapotot kapja, ha a kapcsolatnál be van állítva. Mit írunk vissza (a köztes állapotok, a feladás, a vásárló értesítése), az ügyfél adatlapján, a Webshop kártyán módosítható. Törölt vagy már feladott rendelés állapotát nem írjuk felül, és olyan állapot nem adható meg, amely a webshopban törölt rendelést jelent.
@@ -320,7 +320,7 @@ Készletmozgás: a foglalás csökkenti az elérhető mennyiséget; kiszedéskor
 | Hogyan érkeznek a rendelések? | Webshopból API-n, automatikusan |
 | Egy kiszedésben több rendelés? | Nem: a raktáros egyszerre egy rendelést szed, egy rekeszbe |
 | Foglalási sorrend? | FEFO és FIFO |
-| Lehet egy rendelés több csomag? | Igen, csomagonként külön futárcímke |
+| Lehet egy rendelés több csomag? | Nem: egy rendelés egy rekesz és egy csomag, egy futárcímkével (újrakiszedésnél is ugyanaz a rekesz és csomag) |
 | Van súlymérés csomagoláskor? | Nincs: a rendszer számolja a cikktörzs és a doboz súlya alapján |
 | Napi zárási idő? | 14:00-ig beérkezett rendelés aznap megy |
 | Tárolási díj alapja? | Helyalapú (raklaphely, polchely, kispolc / nap) |

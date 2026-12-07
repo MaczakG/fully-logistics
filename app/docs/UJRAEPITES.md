@@ -131,12 +131,14 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   rekesz szkennelése megnyitja a rendelést; minden darabot be kell szkennelni (EAN nélkülit a
   listából, fotóval); többet vagy idegen cikket nem fogad el. Eltérésnél (CS4) teendő a
   műszakvezetőnek, a rekeszből hiányzó mennyiség kikerül a készletből, a hiányzó tételek újra
-  kiszedésre kerülnek (új rekeszbe), és utána a csomagolás folytatódik. A csomagolóanyag
+  kiszedésre kerülnek ugyanabba a rekeszbe (KS1 a rendelés előző rekeszét adja, ha más rendelés nem
+  foglalja; nincs rekeszszkennelés), és utána a csomagolás ugyanabban a csomagban folytatódik. A csomagolóanyag
   (doboz / boríték, töltőanyag) helyének szkennelése csökkenti a készletét; a csomag súlyát a rendszer
   számolja (cikkek + doboz + töltőanyag); súly nélküli cikknél figyelmeztet és a „Súly hiányzik”
-  listára teszi; a futár súlyhatára fölött nem zárja le a csomagot (több csomagra kell bontani).
+  listára teszi; egy rendelés egy csomag: csak minden tétellel zárható le; a futár súlyhatára fölött
+  figyelmeztet, de lezárja.
   Futárcímke a futár API-ján (GLS, DPD, Foxpost, MPL, DHL; Beállítások > Futárszolgálatok),
-  csomagonként külön csomagszám a csomaghoz mentve; ha a futár rendszere nem elérhető, kézzel
+  a csomagszám a csomaghoz mentve; ha a futár rendszere nem elérhető, kézzel
   megadható. A kiadóhely szkennelésekor az áru a rekeszből a kiadóhelyre kerül („Csomagolva”, a
   webshop a beállított csomagolás állapotot kapja).
   Átadáskor a futár csomagjainak szkennelése, aláírás, átadási lista PDF; a rendelések „Feladva”,

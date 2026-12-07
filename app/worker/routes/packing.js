@@ -7,7 +7,7 @@
 //   POST /api/packing/:id/unscan  { product_id }        one piece out of the current package (to split it)
 //   POST /api/packing/:id/mismatch { note }             CS4: something is missing: to-do, the rest is picked again
 //   POST /api/packing/:id/packaging { code }            CS5: the packaging location scanned (box or envelope, filler)
-//   POST /api/packing/:id/close-package                 CS5: the weight worked out; another package may follow
+//   POST /api/packing/:id/close-package                 CS5: every item in it: the weight worked out (one order, one package)
 //   POST /api/packing/:id/label                         CS6: courier labels, one parcel number per package
 //   POST /api/packing/:id/tracking { numbers }          CS6 without the courier API: parcel numbers typed in
 //   POST /api/packing/:id/dispatch { code }             CS7: onto the courier's dispatch location ("Csomagolva")
@@ -225,19 +225,23 @@ export function register(r) {
     const items = await all(db, `SELECT pi.qty, p.id AS product_id, p.sku, p.weight_g FROM package_items pi JOIN order_lines l ON l.id = pi.order_line_id
       JOIN products p ON p.id = l.product_id WHERE pi.package_id = ?`, pkg.id);
     if (!items.length) throw conflict('Üres a csomag: szkenneld be, mi kerül bele.');
+    // one order, one package: it closes with every item in it (a missing one: the discrepancy, CS4)
+    const open = await all(db, 'SELECT 1 FROM order_lines WHERE order_id = ? AND packed_qty < qty LIMIT 1', o.id);
+    if (open.length) throw conflict('Még nincs meg minden tétel: a rendelés egy csomag, minden tételnek benne kell lennie.');
     if (!pkg.packaging_id) throw conflict('Szkenneld be a doboz vagy a boríték helyét (CS5).');
     const box = await first(db, 'SELECT weight_g FROM packaging WHERE id = ?', pkg.packaging_id);
     const filler = pkg.filler_id ? await first(db, 'SELECT weight_g FROM packaging WHERE id = ?', pkg.filler_id) : { weight_g: 0 };
     const weight = items.reduce((s, i) => s + (i.weight_g || 0) * i.qty, 0) + box.weight_g + filler.weight_g;
     const max = CARRIER_MAX_KG[o.carrier];
-    if (max && weight > max * 1000) throw conflict(`A csomag ${kg(weight)}, több, mint ${CARRIERS[o.carrier]} súlyhatára (${max} kg). Bontsd több csomagra: vegyél ki belőle, és tedd új csomagba.`);
+    const over = max && weight > max * 1000 ? `A csomag ${kg(weight)}, több, mint ${CARRIERS[o.carrier]} súlyhatára (${max} kg).` : '';
     const noWeight = items.filter((i) => !i.weight_g);
     await batch(db, [
       stmt(db, 'UPDATE packages SET weight_g = ?, closed_at = ? WHERE id = ?', weight, nowIso(), pkg.id),
-      eventStmt(ctx, o.id, `${pkg.seq}. csomag kész: ${kg(weight)} (számolt súly).`),
+      eventStmt(ctx, o.id, `Csomag kész: ${kg(weight)} (számolt súly).`),
     ]);
     for (const i of noWeight) await weightTodo(ctx, i.product_id);
-    const warning = noWeight.length ? `Súly nélküli cikk: ${noWeight.map((i) => i.sku).join(', ')}. A címke a meglévő súlyokkal készül; a cikk a „Súly hiányzik” listára került.` : '';
+    const warning = [over, noWeight.length ? `Súly nélküli cikk: ${noWeight.map((i) => i.sku).join(', ')}. A címke a meglévő súlyokkal készül; a cikk a „Súly hiányzik” listára került.` : '']
+      .filter(Boolean).join(' ');
     return { ...(await packingDetail(db, o.id)), warning };
   }, { roles: STAFF });
 

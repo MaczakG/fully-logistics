@@ -1,5 +1,5 @@
 // Csomagolás és kiadás (CS1-CS8): the tote opens the order, every piece scanned (without EAN chosen
-// from the list), too many or a foreign article stops, a mismatch sends the rest back to picking,
+// from the list), too many or a foreign article stops, a mismatch sends the rest back to picking (same tote, same package),
 // the packaging location scanned, the weight worked out (no weighing) and checked against the
 // courier's limit, the parcel numbers (courier API or typed in), the dispatch location, the
 // handover with the driver's signature: shipped, out of stock. Courier accounts in Beállítások.
@@ -127,39 +127,40 @@ test('CS4: a missing piece: to-do, the rest is picked again, packing goes on', a
   const res = await srv.query('SELECT r.qty FROM reservations r JOIN order_lines l ON l.id = r.order_line_id WHERE l.order_id = ?', o.id);
   assert.deepEqual(res, [{ qty: 1 }], 'only the missing piece is reserved');
 
+  // picked again into the same tote, without a tote scan: one order, one tote, one package
   let t = ok(await op.post('/api/picking'));
-  ok(await op.post(`/api/picking/${t.id}/tote`, { order_id: o.id, code: 'T-003' }));
-  t = ok(await op.get(`/api/picking/${t.id}`));
+  assert.deepEqual(t.totes_missing, [], 'no tote to choose');
+  assert.deepEqual([t.orders[0].tote, t.orders[0].again], ['T-002', true]);
   assert.deepEqual(t.items.map((i) => i.qty), [1]);
   const it = t.next;
   ok(await op.post(`/api/picking/${t.id}/items/${it.id}/location`, { code: it.location }));
   ok(await op.post(`/api/picking/${t.id}/items/${it.id}/product`, { code: EAN['KG-2002'] }));
-  ok(await op.post(`/api/picking/${t.id}/items/${it.id}/pick`, { qty: 1, tote: 'T-003' }));
+  ok(await op.post(`/api/picking/${t.id}/items/${it.id}/pick`, { qty: 1, tote: 'T-002' }));
   ok(await op.post(`/api/picking/${t.id}/finish`, {}));
-  const d = ok(await op.post('/api/packing/open', { code: 'T-003' }));
+  assert.deepEqual(await stockAt('T-002'), [{ sku: 'KG-2002', qty: 3 }]);
+  const d = ok(await op.post('/api/packing/open', { code: 'T-002' }));
+  assert.deepEqual(d.totes, ['T-002']);
   assert.deepEqual(d.lines.map((l) => [l.packed_qty, l.qty]), [[2, 3]], 'what was packed stays');
-  assert.equal(ok(await op.post(`/api/packing/${o.id}/scan`, { code: EAN['KG-2002'] })).complete, true);
+  const done = ok(await op.post(`/api/packing/${o.id}/scan`, { code: EAN['KG-2002'] }));
+  assert.equal(done.complete, true);
+  assert.deepEqual(done.packages.map((p) => p.items.map((i) => i.qty)), [[3]], 'the same package');
 });
 
-test('CS5: over the courier\'s weight limit the order goes in more packages', async () => {
+test('CS5: one order is one package: it closes with every item in it; over the weight limit a warning', async () => {
   const o = await pickedOrder(101, 'foxpost', [{ product_id: 1001, qty: 3 }], 'T-001');
   ok(await op.post('/api/packing/open', { code: 'T-001' }));
-  for (let i = 0; i < 3; i++) ok(await op.post(`/api/packing/${o.id}/scan`, { code: EAN['KB-1001'] }));
+  for (let i = 0; i < 2; i++) ok(await op.post(`/api/packing/${o.id}/scan`, { code: EAN['KB-1001'] }));
   ok(await op.post(`/api/packing/${o.id}/packaging`, { code: 'ANYAG-01' }));
-  const heavy = await op.post(`/api/packing/${o.id}/close-package`);
-  assert.equal(heavy.status, 409);
-  assert.match(heavy.data.error.message, /Foxpost súlyhatára \(25 kg\)/);
-  ok(await op.post(`/api/packing/${o.id}/unscan`, { product_id: 1001 }));
-  ok(await op.post(`/api/packing/${o.id}/close-package`));
+  const early = await op.post(`/api/packing/${o.id}/close-package`);
+  assert.equal(early.status, 409, 'not every item in it');
+  assert.match(early.data.error.message, /egy csomag/);
   ok(await op.post(`/api/packing/${o.id}/scan`, { code: EAN['KB-1001'] }));
-  ok(await op.post(`/api/packing/${o.id}/packaging`, { code: 'ANYAG-01' }));
   const d = ok(await op.post(`/api/packing/${o.id}/close-package`));
-  assert.deepEqual(d.packages.map((p) => p.weight_g), [2 * 12100 + 120, 12100 + 120]);
-  ok(await op.post(`/api/packing/${o.id}/tracking`, { numbers: ['FOX1', 'FOX2'] }));
+  assert.match(d.warning, /Foxpost súlyhatára \(25 kg\)/);
+  assert.deepEqual(d.packages.map((p) => p.weight_g), [3 * 12100 + 120]);
+  ok(await op.post(`/api/packing/${o.id}/tracking`, { numbers: ['FOX1'] }));
   ok(await op.post(`/api/packing/${o.id}/dispatch`, { code: 'KIADO-FOXPOST' }));
   const h = ok(await op.post('/api/handovers/scan', { carrier: 'foxpost', code: 'FOX1' }));
-  assert.equal((await op.post(`/api/handovers/${h.handover.id}/close`, { signature: SIG })).status, 409, 'the second package is missing');
-  ok(await op.post('/api/handovers/scan', { carrier: 'foxpost', code: 'FOX2' }));
   ok(await op.post(`/api/handovers/${h.handover.id}/close`, { signature: SIG }));
   assert.equal((await srv.query('SELECT status FROM orders WHERE id = ?', o.id))[0].status, 'shipped');
 });
