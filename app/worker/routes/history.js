@@ -4,12 +4,12 @@
 // looked up here (state=closed, the default), or all of them. A client sees its own ÁT and VR.
 //
 //   GET /api/history?q=&type=&client_id=&state=closed|open|all&from=YYYY-MM-DD
-//   GET /api/history/:type/:id     the sheet of a BT, K, FA or ÁTT (ÁT, R and VR have their own page)
+//   GET /api/history/:type/:id     the sheet of a K, FA or ÁTT (ÁT, BT, R and VR have their own page)
 
 import { all, first } from '../lib/db.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { LEADS, clientScope } from '../lib/perm.js';
-import { unitsOfItem } from './putaway.js';
+import { MOVES_SQL } from '../lib/wms.js';
 
 export const DOC_TYPES = { AT: 'Átvétel', BT: 'Betárolás', R: 'Rendelés', K: 'Kiszedés', FA: 'Futárátadás', VR: 'Visszáru', ATT: 'Áttárolás' };
 
@@ -19,12 +19,14 @@ const SOURCES = {
   AT: `SELECT 'AT' AS type, r.id, r.number, r.client_id, c.name AS client_name, r.status, r.status = 'closed' AS closed, r.created_at AS at,
       r.delivery_note AS ref, '' AS article, (SELECT COUNT(*) FROM receipt_lines WHERE receipt_id = r.id) AS qty, 'line' AS qty_unit, u.name AS user_name
     FROM receipts r JOIN clients c ON c.id = r.client_id LEFT JOIN users u ON u.id = r.created_by`,
-  BT: `SELECT 'BT', pi.id, pi.number, pi.client_id, c.name, pi.status, pi.status = 'stored', pi.created_at,
-      COALESCE((SELECT x.number FROM receipt_lines rl JOIN receipts x ON x.id = rl.receipt_id WHERE pi.source_type = 'receipt' AND rl.id = pi.source_id),
-        (SELECT x.number FROM return_lines rl JOIN returns x ON x.id = rl.return_id WHERE pi.source_type = 'return' AND rl.id = pi.source_id), ''),
-      p.sku || ' ' || p.name, pi.qty, pi.unit_type,
-      (SELECT u.name FROM movements m JOIN users u ON u.id = m.user_id WHERE m.ref_type = 'putaway_item' AND m.ref_id = pi.id ORDER BY m.id DESC LIMIT 1)
-    FROM putaway_items pi JOIN clients c ON c.id = pi.client_id JOIN products p ON p.id = pi.product_id`,
+  BT: `SELECT 'BT', pw.id, pw.number, pw.client_id, c.name, pw.status, pw.status = 'stored', pw.created_at,
+      COALESCE(CASE pw.source_type WHEN 'receipt' THEN (SELECT number FROM receipts WHERE id = pw.source_id) ELSE (SELECT number FROM returns WHERE id = pw.source_id) END, ''),
+      (SELECT GROUP_CONCAT(t, ', ') FROM (SELECT DISTINCT p.sku || ' ' || p.name AS t FROM putaway_items pi JOIN products p ON p.id = pi.product_id
+        WHERE pi.putaway_id = pw.id ORDER BY pi.id)),
+      (SELECT COUNT(DISTINCT product_id || '|' || lot) FROM putaway_items WHERE putaway_id = pw.id), 'line',
+      (SELECT u.name FROM movements m JOIN users u ON u.id = m.user_id JOIN putaway_items pi ON pi.id = m.ref_id
+        WHERE m.ref_type = 'putaway_item' AND pi.putaway_id = pw.id ORDER BY m.id DESC LIMIT 1)
+    FROM putaways pw JOIN clients c ON c.id = pw.client_id`,
   R: `SELECT 'R', o.id, o.number, o.client_id, c.name, o.status, o.status IN ('shipped', 'cancelled'), o.created_at,
       o.external_number, '', (SELECT COALESCE(SUM(qty), 0) FROM order_lines WHERE order_id = o.id), 'piece', o.customer_name
     FROM orders o JOIN clients c ON c.id = o.client_id`,
@@ -49,26 +51,7 @@ const SOURCES = {
 const COLUMNS = 'type, id, number, client_id, client_name, status, closed, at, ref, article, qty, qty_unit, user_name';
 const like = (s) => `%${s}%`;
 
-const MOVES_SQL = `SELECT m.id, m.at, m.reason, m.qty, m.lot, m.note, u.name AS user_name, p.sku, p.name AS product_name,
-    lf.code AS from_code, lt.code AS to_code, un.code AS unit
-  FROM movements m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN products p ON p.id = m.product_id
-  LEFT JOIN locations lf ON lf.id = m.from_location_id LEFT JOIN locations lt ON lt.id = m.to_location_id LEFT JOIN units un ON un.id = m.unit_id`;
-
 async function sheet(db, type, id) {
-  if (type === 'BT') {
-    const doc = await first(db, `SELECT pi.*, p.sku, p.name, p.photo_id, c.code AS client_code, c.name AS client_name,
-        COALESCE(r.number, rt.number, '') AS source_number, COALESCE(r.id, rt.id) AS source_doc_id
-      FROM putaway_items pi JOIN products p ON p.id = pi.product_id JOIN clients c ON c.id = pi.client_id
-      LEFT JOIN receipt_lines rl ON pi.source_type = 'receipt' AND rl.id = pi.source_id LEFT JOIN receipts r ON r.id = rl.receipt_id
-      LEFT JOIN return_lines xl ON pi.source_type = 'return' AND xl.id = pi.source_id LEFT JOIN returns rt ON rt.id = xl.return_id
-      WHERE pi.id = ?`, id);
-    if (!doc) return null;
-    return {
-      doc,
-      units: doc.unit_type === 'piece' ? [] : await unitsOfItem(db, id),
-      movements: await all(db, `${MOVES_SQL} WHERE m.ref_type = 'putaway_item' AND m.ref_id = ? ORDER BY m.id`, id),
-    };
-  }
   if (type === 'K') {
     const doc = await first(db, 'SELECT t.*, u.name AS user_name FROM pick_tasks t LEFT JOIN users u ON u.id = t.user_id WHERE t.id = ?', id);
     if (!doc) return null;

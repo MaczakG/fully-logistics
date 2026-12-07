@@ -1,7 +1,8 @@
 /* Rendeléstörténet (#/rendelestortenet): every document (bizonylat) that moves stock in one list:
    ÁT, BT, R, K, FA, VR, ÁTT. The process lists show the open ones, the closed ones are found here.
    A row opens the document: an átvétel, a rendelés and a visszáru their own page, the others their
-   sheet here (#/rendelestortenet/bt/12, /k/3, /fa/2, /att/5). The client sees its own ÁT and VR. */
+   sheet here (#/rendelestortenet/k/3, /fa/2, /att/5; ÁT, BT, R and VR have their own page), its
+   tables as tabs under the facts. The client sees its own ÁT and VR. */
 (() => {
   'use strict';
   const FL = window.FL;
@@ -10,7 +11,7 @@
   const TYPES = { AT: 'Átvétel', BT: 'Betárolás', R: 'Rendelés', K: 'Kiszedés', FA: 'Futárátadás', VR: 'Visszáru', ATT: 'Áttárolás' };
   const KIND = { AT: 'receipt', BT: 'putaway', R: 'order', K: 'pick_task', FA: 'handover', VR: 'return', ATT: 'transfer' };
   const UNITS = { line: 'tétel', pallet: 'raklap', box: 'doboz', piece: 'db', order: 'rendelés', package: 'csomag' };
-  const OWN_PAGE = { AT: '#/atvetelek', R: '#/rendelesek', VR: '#/visszaruk' };
+  const OWN_PAGE = { AT: '#/atvetelek', BT: '#/betarolas', R: '#/rendelesek', VR: '#/visszaruk' };
 
   // Where a document opens: its own page, or its sheet here.
   FL.docHref = (type, id) => (OWN_PAGE[type] ? `${OWN_PAGE[type]}/${id}` : `${BASE}/${type.toLowerCase()}/${id}`);
@@ -59,7 +60,7 @@
     ui.bind(root, { export: () => ui.exportCsv('rendelestortenet', columns, items) });
   }
 
-  const moveCols = [
+  const moveCols = FL.movementColumns = [
     { key: 'at', label: 'Időpont', render: (m) => fmt.dateTime(m.at) },
     { key: 'reason', label: 'Mozgás', render: (m) => reason(m.reason) },
     { key: 'sku', label: 'Cikk', render: (m) => (m.sku ? `${m.sku} ${m.product_name}` : '') },
@@ -70,7 +71,6 @@
     { key: 'lot', label: 'LOT' },
     { key: 'user_name', label: 'Felhasználó' },
   ];
-  const panel = (title, table) => html`<section class="panel"><h2>${title}</h2>${table}</section>`;
   const head = (d, type, title) => ui.pageHead({ title: `${d.number} · ${title}`, crumb: { href: `${BASE}?type=${type}`, label: 'Rendeléstörténet' } });
   const product = (d) => html`<a href="#/torzsadatok/cikkek/${d.product_id}">${d.sku} ${d.name}</a>`;
   const clientLink = (d) => html`<a href="#/torzsadatok/ugyfelek/${d.client_id}">${d.client_name}</a>`;
@@ -79,26 +79,7 @@
   async function sheet(root, type, id) {
     const s = await api.get(`/api/history/${type.toLowerCase()}/${id}`);
     const d = s.doc;
-    if (type === 'BT') {
-      const unit = UNITS[d.unit_type];
-      root.innerHTML = String(html`${head(d, type, `${d.sku} ${d.name}`)}
-        <section class="panel">${ui.facts([
-          { label: 'Típus', value: 'Betárolás (BT)' },
-          { label: 'Állapot', value: FL.status('putaway', d.status) },
-          { label: 'Ügyfél', value: clientLink(d) },
-          { label: 'Cikk', value: product(d) },
-          { label: 'Mennyiség', value: `${fmt.int(d.qty)} ${unit}` },
-          { label: 'Betárolva', value: `${fmt.int(d.done_qty)} ${unit}` },
-          { label: 'LOT', value: d.lot },
-          { label: 'Lejárat', value: d.expiry ? fmt.date(d.expiry) : '' },
-          { label: 'Forrás', value: d.source_number ? html`<a href="${FL.docHref(d.source_type === 'return' ? 'VR' : 'AT', d.source_doc_id)}">${d.source_number}</a>` : '' },
-          { label: 'Beérkezett', value: fmt.date(d.received_on) },
-          { label: 'Határidő', value: when(d.deadline_at) },
-          { label: 'Létrehozva', value: when(d.created_at) },
-        ])}</section>
-        ${d.unit_type === 'piece' ? '' : FL.putawayUnits(d, s.units)}
-        ${panel('Mozgások', ui.table({ caption: 'Mozgások', rows: s.movements, columns: moveCols, empty: 'Még nincs betárolva.' }))}`);
-    } else if (type === 'K') {
+    if (type === 'K') {
       const itemStatus = { open: 'Nyitott', done: 'Kész', short: 'Hiány' };
       s.lines.forEach((l, i) => { l.n = i + 1; });
       root.innerHTML = String(html`${head(d, type, 'Kiszedési kör')}
@@ -112,15 +93,15 @@
           { label: 'Indult', value: when(d.started_at || d.created_at) },
           { label: 'Lezárva', value: when(d.done_at) },
         ])}</section>
-        ${panel('Rendelések', ui.table({ caption: 'Rendelések', rows: s.orders, rowHref: (o) => `#/rendelesek/${o.id}`, columns: [
+        ${ui.tabPanels([{ key: 'orders', label: 'Rendelések', count: s.orders.length, body: ui.table({ caption: 'Rendelések', rows: s.orders, rowHref: (o) => `#/rendelesek/${o.id}`, columns: [
           { key: 'number', label: 'Szám', render: (o) => html`<a href="#/rendelesek/${o.id}">${o.number}</a>` },
           { key: 'external_number', label: 'Webshop szám' },
           { key: 'client_name', label: 'Ügyfél' },
           { key: 'customer_name', label: 'Vásárló' },
           { key: 'tote', label: 'Rekesz', render: (o) => mono(o.tote) },
           { key: 'status', label: 'Állapot', render: (o) => FL.status('order', o.status) },
-        ] }))}
-        ${panel('Tételek', ui.table({ caption: 'Tételek', rows: s.lines, columns: [
+        ] }) },
+        { key: 'lines', label: 'Tételek', count: s.lines.length, body: ui.table({ caption: 'Tételek', rows: s.lines, columns: [
           { key: 'n', label: '#', align: 'num' },
           { key: 'location', label: 'Hely', render: (l) => mono(l.location) },
           { key: 'sku', label: 'Cikk', render: (l) => `${l.sku} ${l.name}` },
@@ -128,7 +109,7 @@
           { key: 'qty', label: 'Kért', align: 'num', render: (l) => fmt.int(l.qty) },
           { key: 'picked_qty', label: 'Kiszedve', align: 'num', render: (l) => fmt.int(l.picked_qty) },
           { key: 'status', label: 'Állapot', render: (l) => html`<span class="chip" data-tone="${l.status === 'done' ? 'ok' : l.status === 'short' ? 'danger' : 'info'}">${itemStatus[l.status]}</span>` },
-        ] }))}`);
+        ] }) }])}`);
     } else if (type === 'FA') {
       root.innerHTML = String(html`${head(d, type, `Futárátadás, ${carrier(d.carrier)}`)}
         <section class="panel">${ui.facts([
@@ -142,7 +123,7 @@
           { label: 'Átadási lista', value: d.list_id ? html`<a href="${api.documentUrl(d.list_id, true)}" target="_blank" rel="noopener">PDF</a>` : '' },
           { label: 'Sofőr aláírása', value: d.signature_id ? html`<a href="${api.documentUrl(d.signature_id, true)}" target="_blank" rel="noopener">Megnyitás</a>` : '' },
         ])}</section>
-        ${panel('Csomagok', ui.table({ caption: 'Csomagok', rows: s.packages, rowHref: (p) => `#/rendelesek/${p.order_id}`, columns: [
+        ${ui.tabPanels([{ key: 'packages', label: 'Csomagok', count: s.packages.length, body: ui.table({ caption: 'Csomagok', rows: s.packages, rowHref: (p) => `#/rendelesek/${p.order_id}`, columns: [
           { key: 'number', label: 'Rendelés', render: (p) => html`<a href="#/rendelesek/${p.order_id}">${p.number}</a>` },
           { key: 'client_name', label: 'Ügyfél' },
           { key: 'customer_name', label: 'Vásárló' },
@@ -150,7 +131,7 @@
           { key: 'tracking_number', label: 'Csomagszám', render: (p) => mono(p.tracking_number) },
           { key: 'weight_g', label: 'Súly', align: 'num', render: (p) => (p.weight_g ? `${fmt.int(p.weight_g)} g` : '') },
           { key: 'cod_amount', label: 'Utánvét', align: 'num', render: (p) => (p.cod_amount ? `${fmt.int(p.cod_amount)} Ft` : '') },
-        ], empty: 'Nincs csomag az átadásban.' }))}`);
+        ], empty: 'Nincs csomag az átadásban.' }) }])}`);
     } else {
       root.innerHTML = String(html`${head(d, type, `${d.sku} ${d.name}`)}
         <section class="panel">${ui.facts([
@@ -169,7 +150,7 @@
           { label: 'Kezdve', value: when(d.started_at) },
           { label: 'Kész', value: when(d.done_at) },
         ])}</section>
-        ${panel('Mozgások', ui.table({ caption: 'Mozgások', rows: s.movements, columns: moveCols, empty: 'Még nem mozgott.' }))}`);
+        ${ui.tabPanels([{ key: 'moves', label: 'Mozgások', count: s.movements.length, body: ui.table({ caption: 'Mozgások', rows: s.movements, columns: moveCols, empty: 'Még nem mozgott.' }) }])}`);
     }
     return null;
   }
@@ -177,6 +158,8 @@
   FL.view('history', {
     async render(root, ctx) {
       const [type, id] = ctx.params;
+      // a BT has its own page now (the old links of a sheet here keep their id)
+      if (type && id && type.toUpperCase() === 'BT') { location.replace(`#/betarolas/${id}`); return null; }
       if (type && id && TYPES[type.toUpperCase()]) return sheet(root, type.toUpperCase(), Number(id));
       return list(root, ctx);
     },

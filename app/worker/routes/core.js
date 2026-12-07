@@ -127,6 +127,7 @@ export function register(r) {
     return {
       counts: {
         receipts: await n("SELECT COUNT(*) AS n FROM receipts WHERE status <> 'closed'"),
+        putaways: await n("SELECT COUNT(*) AS n FROM putaways WHERE status = 'waiting'"),
         putaway: await n("SELECT (SELECT COUNT(*) FROM putaway_items WHERE status = 'waiting' AND done_qty < qty) + (SELECT COUNT(*) FROM units u JOIN locations l ON l.id = u.location_id WHERE l.kind = 'putaway') AS n"),
         picking: await n("SELECT COUNT(*) AS n FROM orders WHERE status = 'pickable'"),
         packing: await n("SELECT COUNT(*) AS n FROM orders WHERE status IN ('picked', 'packing')"),

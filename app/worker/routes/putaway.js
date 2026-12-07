@@ -1,6 +1,10 @@
 // Betárolás (docs/specifikacio.md 2., BT1-BT9).
 //
-//   GET  /api/putaway?client_id=&q=                       the list: items still to label or store, labelled units
+//   GET  /api/putaways?client_id=&q=&state=open|closed|all  the BT documents (one per receipt or return), the open ones
+//                                                         by default: the deadline first, how many items are stored
+//   GET  /api/putaways/:id                                one BT: its items (the article lines), their pallets and
+//                                                         boxes, where they went, and the putaway movements
+//   GET  /api/putaway?client_id=&q=                       the handheld list: items still to label or store, labelled units
 //                                                         on the putaway zone; the deadline (24 h from arrival) first
 //   GET  /api/putaway/:id                                 one item, with the pick face suggestion for pieces (BT6, BT7)
 //                                                         and its units so far (one row per pallet or box)
@@ -18,12 +22,12 @@
 // Before any of it the article needs a weight (POST /api/products/:id/weight: "Mérd le a terméket").
 // BT1: the unit chosen at receiving decides the branch: pallet or box → BT2, piece → BT5.
 
-import { all, batch, first, run, stmt } from '../lib/db.js';
+import { all, batch, first, nextNumber, run, stmt } from '../lib/db.js';
 import { HttpError, badRequest, conflict, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
 import { STAFF } from '../lib/perm.js';
-import { locationByCode, logScan, movementStmt, normCode, otherClientMessage, otherClientOn, productByCode, scanError } from '../lib/wms.js';
+import { MOVES_SQL, locationByCode, logScan, movementStmt, normCode, otherClientMessage, otherClientOn, productByCode, scanError } from '../lib/wms.js';
 import { nowIso } from '../lib/time.js';
 import { recheckShortages } from '../lib/orders.js';
 import { suggestForPieces, suggestForUnit } from '../lib/slotting.js';
@@ -32,10 +36,41 @@ import { fitCheck } from '../lib/fit.js';
 
 const ITEM_SQL = `SELECT pi.*, p.sku, p.name, p.photo_id, p.weight_g, p.storage_mode, p.pallet_qty, p.box_qty,
     EXISTS (SELECT 1 FROM barcodes b WHERE b.product_id = p.id) AS has_barcode, c.code AS client_code, c.name AS client_name,
-    COALESCE(r.number, rt.number, '') AS source_number
+    COALESCE(r.number, rt.number, '') AS source_number, rl.note_qty
   FROM putaway_items pi JOIN products p ON p.id = pi.product_id JOIN clients c ON c.id = pi.client_id
   LEFT JOIN receipt_lines rl ON pi.source_type = 'receipt' AND rl.id = pi.source_id LEFT JOIN receipts r ON r.id = rl.receipt_id
   LEFT JOIN return_lines xl ON pi.source_type = 'return' AND xl.id = pi.source_id LEFT JOIN returns rt ON rt.id = xl.return_id`;
+
+// A BT document: its client, its source (receipt or return) and the figures of its items, an item
+// being an article with one LOT (the lines of one article and LOT count once).
+const DOC_SQL = `SELECT pw.*, c.code AS client_code, c.name AS client_name, COALESCE(r.number, rt.number, '') AS source_number,
+    (SELECT MIN(deadline_at) FROM putaway_items WHERE putaway_id = pw.id AND status = 'waiting') AS deadline_at,
+    (SELECT MIN(received_on) FROM putaway_items WHERE putaway_id = pw.id) AS received_on,
+    (SELECT COUNT(DISTINCT product_id || '|' || lot) FROM putaway_items WHERE putaway_id = pw.id) AS items,
+    (SELECT COUNT(DISTINCT product_id || '|' || lot) FROM putaway_items WHERE putaway_id = pw.id)
+      - (SELECT COUNT(DISTINCT product_id || '|' || lot) FROM putaway_items WHERE putaway_id = pw.id AND status <> 'stored') AS stored,
+    (SELECT GROUP_CONCAT(t, ', ') FROM (SELECT DISTINCT p.sku || ' ' || p.name AS t FROM putaway_items pi JOIN products p ON p.id = pi.product_id
+      WHERE pi.putaway_id = pw.id ORDER BY pi.id)) AS articles,
+    (SELECT COUNT(*) FROM putaway_items pi JOIN products p ON p.id = pi.product_id WHERE pi.putaway_id = pw.id AND pi.status = 'waiting' AND COALESCE(p.weight_g, 0) = 0) AS no_weight,
+    (SELECT COALESCE(SUM(qty - done_qty), 0) FROM putaway_items WHERE putaway_id = pw.id AND unit_type <> 'piece' AND status = 'waiting') AS to_label,
+    (SELECT COUNT(DISTINCT s.unit_id) FROM stock s JOIN putaway_items pi ON pi.id = s.putaway_item_id
+      WHERE pi.putaway_id = pw.id AND s.status = 'putaway' AND s.qty > 0 AND s.unit_id IS NOT NULL) AS labelled
+  FROM putaways pw JOIN clients c ON c.id = pw.client_id
+  LEFT JOIN receipts r ON pw.source_type = 'receipt' AND r.id = pw.source_id LEFT JOIN returns rt ON pw.source_type = 'return' AND rt.id = pw.source_id`;
+
+// The Betárolás (BT) of a receipt or return: one document per source, made with its first item and
+// reopened when an item comes later (a pending line resolved, one more returned piece).
+// -> { number, stmts }: the statements make or reopen it; an item takes the document by its number.
+export async function putawayDoc(db, { clientId, sourceType, sourceId }) {
+  const doc = await first(db, 'SELECT id, number FROM putaways WHERE source_type = ? AND source_id = ? ORDER BY id DESC LIMIT 1', sourceType, sourceId);
+  if (doc) return { number: doc.number, stmts: [stmt(db, "UPDATE putaways SET status = 'waiting', done_at = NULL WHERE id = ?", doc.id)] };
+  const number = await nextNumber(db, 'BT');
+  return { number, stmts: [stmt(db, 'INSERT INTO putaways (number, client_id, source_type, source_id) VALUES (?, ?, ?, ?)', number, clientId, sourceType, sourceId)] };
+}
+
+// A BT is stored when every item of it is (and it has any).
+export const putawayDoneStmt = (db, docId) => stmt(db, `UPDATE putaways SET status = 'stored', done_at = ? WHERE id = ? AND status = 'waiting'
+  AND EXISTS (SELECT 1 FROM putaway_items WHERE putaway_id = putaways.id) AND NOT EXISTS (SELECT 1 FROM putaway_items WHERE putaway_id = putaways.id AND status <> 'stored')`, nowIso(), docId);
 
 const needConfirm = (message, suggestion) => Object.assign(new HttpError(409, message, 'needs_confirm'), { fields: { location: message, suggestion: suggestion ? suggestion.code : '' } });
 
@@ -95,6 +130,8 @@ function finishStmts(db, items) {
     stmt(db, `UPDATE putaway_items SET status = 'stored' WHERE id = ? AND status = 'waiting' AND done_qty >= qty
       AND NOT EXISTS (SELECT 1 FROM stock WHERE putaway_item_id = ? AND status = 'putaway' AND qty > 0)`, id, id),
     stmt(db, `UPDATE receipt_lines SET status = 'stored' WHERE id = (SELECT source_id FROM putaway_items WHERE id = ? AND source_type = 'receipt' AND status = 'stored')`, id),
+    stmt(db, `UPDATE putaways SET status = 'stored', done_at = ? WHERE id = (SELECT putaway_id FROM putaway_items WHERE id = ? AND status = 'stored') AND status = 'waiting'
+      AND NOT EXISTS (SELECT 1 FROM putaway_items WHERE putaway_id = putaways.id AND status <> 'stored')`, nowIso(), id),
   ]);
 }
 
@@ -127,6 +164,46 @@ export async function unitsOfItem(db, itemId) {
 }
 
 export function register(r) {
+  /* ---------------- the BT documents (desktop) */
+  r.get('/api/putaways', async (ctx) => {
+    const where = [];
+    const args = [];
+    const state = ctx.query.get('state') || 'open';
+    if (state === 'open') where.push("pw.status = 'waiting'");
+    else if (state === 'closed') where.push("pw.status = 'stored'");
+    const client = Number(ctx.query.get('client_id'));
+    if (client > 0) { where.push('pw.client_id = ?'); args.push(client); }
+    const q = (ctx.query.get('q') || '').trim();
+    if (q) {
+      // the number, the receipt or return, an article of it, a unit label of it
+      where.push(`(pw.number LIKE ? OR r.number LIKE ? OR rt.number LIKE ?
+        OR EXISTS (SELECT 1 FROM putaway_items pi JOIN products p ON p.id = pi.product_id WHERE pi.putaway_id = pw.id AND (p.sku LIKE ? OR p.name LIKE ?))
+        OR EXISTS (SELECT 1 FROM stock s JOIN putaway_items pi ON pi.id = s.putaway_item_id JOIN units u ON u.id = s.unit_id WHERE pi.putaway_id = pw.id AND u.code LIKE ?))`);
+      args.push(...Array(6).fill(`%${q}%`));
+    }
+    const items = await all(ctx.env.DB, `SELECT * FROM (${DOC_SQL}${where.length ? ` WHERE ${where.join(' AND ')}` : ''})
+      ORDER BY status = 'stored', deadline_at, number LIMIT 1000`, ...args);
+    return { items };
+  }, { roles: STAFF });
+
+  r.get('/api/putaways/:id', async (ctx) => {
+    const db = ctx.env.DB;
+    const doc = await first(db, `${DOC_SQL} WHERE pw.id = ?`, Number(ctx.params.id));
+    if (!doc) throw notFound('A betárolás nem található.');
+    const items = await all(db, `${ITEM_SQL} WHERE pi.putaway_id = ? ORDER BY pi.id`, doc.id);
+    for (const it of items) {
+      it.has_barcode = !!it.has_barcode;
+      it.units = it.unit_type === 'piece' ? [] : await unitsOfItem(db, it.id);
+      // where it went: the locations of its putaway movements, with the quantity each
+      it.places = await all(db, `SELECT l.code, SUM(m.qty) AS qty FROM movements m JOIN locations l ON l.id = m.to_location_id
+        WHERE m.ref_type = 'putaway_item' AND m.ref_id = ? AND m.reason = 'putaway' GROUP BY l.code ORDER BY MIN(m.id)`, it.id);
+    }
+    const ids = items.map((it) => it.id);
+    const movements = ids.length ? await all(db, `${MOVES_SQL} WHERE m.ref_type = 'putaway_item' AND m.ref_id IN (${ids.map(() => '?').join(', ')}) ORDER BY m.id`, ...ids) : [];
+    return { doc, items, movements };
+  }, { roles: STAFF });
+
+  /* ---------------- the handheld list */
   r.get('/api/putaway', async (ctx) => {
     const db = ctx.env.DB;
     const where = ["pi.status = 'waiting'", 'pi.done_qty < pi.qty'];

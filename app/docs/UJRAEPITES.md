@@ -18,6 +18,8 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
 | Szerepkörök | Adminisztrátor, Műszakvezető, Raktáros, Ügyfél (ügyfélportál). Felhasználónként: „Szabad áttárolás” jog. |
 | Kézi eszköz nézet | A Raktáros mindig ezt látja, bármilyen eszközön. A Műszakvezető és az Adminisztrátor az asztali nézetet látja, és átválthat a kézi eszközre. |
 | Ügyfélportál | Az Ügyfél szerepkörű felhasználó a saját ügyfele adatait látja: Áttekintés (nyitóoldal), Teendők (döntések), Kérések, Átvételek, Rendelések (új megrendelés piszkozattal), Visszáruk, Készlet (cikkenként vagy tételenként), Utánrendelés, Rendeléstörténet, Költségek, Cikkek. A szerver minden kérést az ügyfél saját adataira szűkít (GET /api/portal/overview, /api/portal/stock, /api/requests, /api/orders). |
+| Betárolás (BT) | Átvételenként és visszárunként egy BT bizonylat, a tételeit a cikkszám és a LOT különbözteti meg. A Betárolás lista bizonylatonként egy sort mutat; az adatlap (#/betarolas/:id) fülei: Tételek, Raklapok és dobozok, Mozgások. A korábbi BT számok megmaradtak, a régi hivatkozások is működnek. |
+| Bizonylatlapok | A Rendeléstörténetből nyíló lapokon (Kiszedés, Futárátadás, Áttárolás) és a BT adatlapon minden táblázat külön fül. |
 | Kérések | Az ügyfél utasításai és reklamációi (KR- sorszám, fotóval). A műszakvezető teendőt kap, a kérés oldalán Teljesítve / Elutasítás gombbal válaszol; a cím, az utánvét és a törlés teljesítéskor a rendelésen is átvezetődik. Alsó tálca: Új kérés. |
 | Táblázatok | Minden táblázatban függőleges oszlopszegély is van (a külső széleken is). |
 | Cikk oldal: vonalkód | Új vonalkód felvétele felugró ablakban; a Felvétel gomb a Vonalkódok panel fejlécének jobb oldalán. |

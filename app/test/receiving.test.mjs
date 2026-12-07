@@ -104,12 +104,15 @@ test('pending item: photo required, a to-do, resolved by the shift lead after cl
 
   ok(await op.post(`/api/receipts/${rc.id}/close`, {}));
   assert.equal((await srv.query('SELECT COUNT(*) AS n FROM putaway_items WHERE source_id = ?', line.id))[0].n, 0, 'waits for its article');
+  assert.equal((await srv.query("SELECT COUNT(*) AS n FROM putaways WHERE source_type = 'receipt' AND source_id = ?", rc.id))[0].n, 0, 'no BT without an item');
 
   const p = ok(await lead.post('/api/products', { client_id: 102, sku: 'KG-2009', name: 'Kávéfőző KF-9', storage_mode: 'box', weight_g: 2100 }));
   assert.equal((await op.post(`/api/receipt-lines/${line.id}/resolve`, { product_id: p.id })).status, 403);
   ok(await lead.post(`/api/receipt-lines/${line.id}/resolve`, { product_id: p.id }));
   const item = (await srv.query('SELECT product_id, unit_type, qty FROM putaway_items WHERE source_id = ?', line.id))[0];
   assert.deepEqual(item, { product_id: p.id, unit_type: 'box', qty: 2 });
+  const bt = await srv.query("SELECT pw.status, pw.number = pi.number AS same FROM putaways pw JOIN putaway_items pi ON pi.putaway_id = pw.id WHERE pw.source_type = 'receipt' AND pw.source_id = ?", rc.id);
+  assert.deepEqual(bt, [{ status: 'waiting', same: 1 }], 'the receipt gets its BT with the item');
   assert.equal((await srv.query("SELECT status FROM todos WHERE ref_type = 'receipt_line' AND ref_id = ?", line.id))[0].status, 'closed');
 });
 

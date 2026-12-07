@@ -314,6 +314,7 @@
           { label: 'Vásárló', value: r.customer_name || '-' },
           { label: 'Érkezett', value: `${fmt.dateTime(r.created_at)}${r.created_by_name && !portal ? ` (${r.created_by_name})` : ''}` },
           ...(r.done_at ? [{ label: 'Feldolgozva', value: fmt.dateTime(r.done_at) }] : []),
+          ...(r.putaways && r.putaways.length && !portal ? [{ label: 'Betárolás', value: FL.putawayLinks(r.putaways) }] : []),
         ])}</section>
         ${edit ? lineForm() : ''}
         <section class="panel"><h2>Tételek</h2>${ui.table({ caption: 'Tételek', rows: r.lines, columns: cols(), empty: 'Még nincs rögzített tétel.' })}</section>

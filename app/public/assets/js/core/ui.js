@@ -3,7 +3,7 @@
      FL.icon(name)                     inline icon from the sprite
      FL.allowed(roles), FL.isLead()    the role of the signed-in user (core/app.js)
      FL.status(kind, key)              status chip (labels and colours from /api/meta)
-     FL.ui.pageHead / facts / table / empty / tabs / pager
+     FL.ui.pageHead / facts / table / empty / tabs / tabPanels / pager
      FL.ui.field(...)                  labelled form field; FL.ui.formValues(form); FL.ui.showErrors(form, err)
      FL.ui.dialog(...) / confirm(...)  modal dialogs on the native <dialog>
      FL.ui.toast(text, tone)           short message bottom right
@@ -105,6 +105,36 @@
   // tabs([{ key, label, count, href }], activeKey): links (hash routes) styled as tabs.
   ui.tabs = (items, active, label = 'Fülek') => html`<nav class="tabs" aria-label="${label}">${items.map((t) => html`
     <a class="tab" href="${t.href}" ${t.key === active ? raw('aria-current="page"') : ''}>${t.label}${t.count != null ? html` <span class="count">${t.count}</span>` : ''}</a>`)}</nav>`;
+
+  // tabPanels([{ key, label, count, body }]): the tables of a record page as tabs on the page itself
+  // (no route change), one shown at a time, the first to begin with.
+  ui.tabPanels = (items, label = 'Fülek') => html`<div class="tab-panels" data-tabs>
+    <div class="tabs" role="tablist" aria-label="${label}">${items.map((t, i) => html`<button class="tab" type="button" role="tab" id="tab-${t.key}"
+      aria-controls="tp-${t.key}" aria-selected="${i === 0 ? 'true' : 'false'}" ${i ? raw('tabindex="-1"') : ''}>${t.label}${t.count != null ? html` <span class="count">${t.count}</span>` : ''}</button>`)}</div>
+    ${items.map((t, i) => html`<section class="tab-panel" role="tabpanel" id="tp-${t.key}" aria-labelledby="tab-${t.key}" ${i ? raw('hidden') : ''}>${t.body}</section>`)}
+  </div>`;
+  const showTab = (tab) => {
+    const box = tab.closest('[data-tabs]');
+    for (const t of box.querySelectorAll(':scope > .tabs > [role="tab"]')) {
+      t.setAttribute('aria-selected', String(t === tab));
+      t.tabIndex = t === tab ? 0 : -1;
+    }
+    for (const p of box.querySelectorAll(':scope > [role="tabpanel"]')) p.hidden = p.id !== tab.getAttribute('aria-controls');
+  };
+  document.addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-tabs] > .tabs > [role="tab"]');
+    if (tab) showTab(tab);
+  });
+  // the arrow keys move between the tabs
+  document.addEventListener('keydown', (e) => {
+    const tab = e.target.closest && e.target.closest('[data-tabs] > .tabs > [role="tab"]');
+    if (!tab || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    const tabs = [...tab.parentElement.children];
+    const next = tabs[(tabs.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+    showTab(next);
+    next.focus();
+    e.preventDefault();
+  });
 
   // The end of a filter form above a list: Keresés submits it; the reset is a link ({ href }) or a
   // data-action button ({ action }), or left out.

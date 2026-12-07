@@ -27,6 +27,7 @@ import { quarantineLocation } from './receiving.js';
 import { budapestDate, nowIso } from '../lib/time.js';
 import { decisionStmt, returnLineStmt, returnStmt } from '../lib/billing.js';
 import { consumeDraft } from './drafts.js';
+import { putawayDoc, putawayDoneStmt } from './putaway.js';
 
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -69,6 +70,7 @@ async function returnDetail(ctx, id) {
     ...r, photos: rp.get(r.id) || [],
     shipped: shipped.map((s) => ({ ...s, returned: lines.filter((l) => l.product_id === s.product_id).reduce((a, l) => a + l.qty, 0) })),
     lines: lines.map((l) => ({ ...l, sellable: !!l.sellable, photos: lp.get(l.id) || [] })),
+    putaways: await all(db, "SELECT id, number, status FROM putaways WHERE source_type = 'return' AND source_id = ? ORDER BY id", r.id),
   };
 }
 
@@ -218,10 +220,12 @@ export function register(r) {
     let quarantine = null;
     if (d.sellable) {
       // VR6: to the putaway list, as pieces (BT1)
+      // one Betárolás for the return: made with its first sellable line, reopened by a later one
       const rl = await rules(db);
-      await run(db, `INSERT INTO putaway_items (number, client_id, product_id, unit_type, qty, lot, expiry, source_type, source_id, received_on, deadline_at)
-        VALUES (?, ?, ?, 'piece', ?, ?, ?, 'return', ?, ?, ?)`, await nextNumber(db, 'BT'), rt.client_id, product.id, d.qty, shippedAs.lot, shippedAs.expiry, lineId, budapestDate(),
-      new Date(Date.now() + rl.putaway_hours * 3600 * 1000).toISOString());
+      const bt = await putawayDoc(db, { clientId: rt.client_id, sourceType: 'return', sourceId: rt.id });
+      await batch(db, [...bt.stmts, stmt(db, `INSERT INTO putaway_items (number, putaway_id, client_id, product_id, unit_type, qty, lot, expiry, source_type, source_id, received_on, deadline_at)
+        VALUES (?, (SELECT id FROM putaways WHERE number = ?), ?, ?, 'piece', ?, ?, ?, 'return', ?, ?, ?)`, bt.number, bt.number, rt.client_id, product.id, d.qty, shippedAs.lot, shippedAs.expiry, lineId, budapestDate(),
+      new Date(Date.now() + rl.putaway_hours * 3600 * 1000).toISOString())]);
     } else {
       // VR7: the assigned quarantine location; confirmed when the operator scans it there
       quarantine = await quarantineLocation(db, rt.client_id);
@@ -249,6 +253,9 @@ export function register(r) {
     if (st && st.status !== 'to_quarantine') throw conflict('Ez a tétel már a karantén helyen van: a műszakvezető rendezheti.');
     await batch(db, [
       item ? stmt(db, 'DELETE FROM putaway_items WHERE id = ?', item.id) : null,
+      // its Betárolás goes when it has no item left, else it may be all stored now
+      item ? stmt(db, 'DELETE FROM putaways WHERE id = ? AND NOT EXISTS (SELECT 1 FROM putaway_items WHERE putaway_id = ?)', item.putaway_id, item.putaway_id) : null,
+      item ? putawayDoneStmt(db, item.putaway_id) : null,
       l.stock_id ? stmt(db, 'UPDATE return_lines SET stock_id = NULL WHERE id = ?', l.id) : null,
       l.stock_id ? stmt(db, 'DELETE FROM stock WHERE id = ?', l.stock_id) : null,
       stmt(db, "DELETE FROM attachments WHERE entity = 'return_line' AND entity_id = ?", l.id),

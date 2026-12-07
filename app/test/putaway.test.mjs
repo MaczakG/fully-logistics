@@ -49,6 +49,17 @@ test('the list: every item with its 24-hour deadline', async () => {
   assert.ok(list.items.every((i) => i.source_number.startsWith('AT-') && i.deadline_at));
   assert.deepEqual(Object.keys(items).sort(), ['KB-1001/P1', 'KB-1002/B1', 'KB-1002/B2', 'KB-1003/C1', 'KG-2003/', 'KG-2004/']);
   assert.equal(ok(await op.get('/api/home')).counts.putaway, 6);
+  // one BT per receipt: its items are the lines received, told apart by article and LOT
+  const docs = ok(await op.get('/api/putaways')).items;
+  assert.deepEqual(docs.map((b) => [b.client_id, b.source_number.slice(0, 3), b.items, b.stored, b.status]), [[101, 'AT-', 4, 0, 'waiting'], [102, 'AT-', 2, 0, 'waiting']]);
+  assert.ok(docs.every((b) => /^BT-\d{4}-\d{5}$/.test(b.number) && b.deadline_at));
+  assert.match(docs[0].articles, /^KB-1001 [^,]+, KB-1002 [^,]+, KB-1003 /, 'every article once');
+  assert.equal(docs[0].to_label, 4, '1 pallet and 3 boxes to label');
+  assert.equal(ok(await op.get('/api/home')).counts.putaways, 2);
+  assert.deepEqual(ok(await op.get('/api/putaways?q=KG-2004')).items.map((b) => b.id), [docs[1].id], 'found by an article of it');
+  const [{ receipt_id: receiptId }] = await srv.query('SELECT receipt_id FROM receipt_lines WHERE id = ?', items['KB-1001/P1'].source_id);
+  const receipt = ok(await op.get(`/api/receipts/${receiptId}`));
+  assert.deepEqual(receipt.putaways.map((b) => b.number), [docs[0].number], 'the receipt links its BT');
 });
 
 test('weigh first: the article without weight cannot be put away, measuring closes the to-do', async () => {
@@ -114,11 +125,13 @@ test('boxes: a mixed unit, a shelf first, then the shelf where the article alrea
   assert.equal(ok(await op.post('/api/units/scan', { code: second.code })).suggestion.code, 'B-01-01', 'where the article already is');
   ok(await op.post(`/api/units/${second.id}/store`, { location: 'B-01-01' }));
   assert.equal((await srv.query('SELECT status FROM putaway_items WHERE id = ?', a.id))[0].status, 'stored');
-  // the BT sheet: every box with its pieces, where it went, when
-  const sheet = ok(await admin.get(`/api/history/bt/${a.id}`));
-  assert.deepEqual(sheet.units.map((u) => [u.code, u.stored_qty, u.stored_to, u.waiting_qty]), [[mixed.code, 20, 'B-01-01', 0], [second.code, 20, 'B-01-01', 0]]);
-  assert.ok(sheet.units.every((u) => u.stored_at && u.stored_by));
-  assert.deepEqual(ok(await admin.get(`/api/history/bt/${b.id}`)).units.map((u) => [u.code, u.stored_qty]), [[mixed.code, 10]], 'a mixed box: the pieces of this item');
+  // the BT adatlap: every box of an item with its pieces, where it went, when
+  const sheet = ok(await admin.get(`/api/putaways/${a.putaway_id}`));
+  const units = sheet.items.find((x) => x.id === a.id).units;
+  assert.deepEqual(units.map((u) => [u.code, u.stored_qty, u.stored_to, u.waiting_qty]), [[mixed.code, 20, 'B-01-01', 0], [second.code, 20, 'B-01-01', 0]]);
+  assert.ok(units.every((u) => u.stored_at && u.stored_by));
+  assert.deepEqual(sheet.items.find((x) => x.id === b.id).units.map((u) => [u.code, u.stored_qty]), [[mixed.code, 10]], 'a mixed box: the pieces of this item');
+  assert.deepEqual(sheet.items.find((x) => x.id === a.id).places, [{ code: 'B-01-01', qty: 40 }]);
 });
 
 test('BT5-BT8: pieces with EAN to the pick face where the article is, in parts', async () => {
@@ -162,32 +175,40 @@ test('the article page: its own stock rows and movements only', async () => {
   assert.ok(moves.some((m) => m.reason === 'putaway' && m.qty === 20), 'the putaway in parts');
 });
 
-test('BT numbers; Rendeléstörténet: the closed documents, a document sheet, a client sees its own', async () => {
-  const bts = await srv.query('SELECT number FROM putaway_items ORDER BY id');
+test('BT numbers: one per receipt; Rendeléstörténet: the closed documents, a client sees its own', async () => {
+  const bts = await srv.query('SELECT pi.number, pi.putaway_id, pw.number AS doc_number FROM putaway_items pi JOIN putaways pw ON pw.id = pi.putaway_id ORDER BY pi.id');
   assert.equal(bts.length, 6);
-  assert.ok(bts.every((b) => /^BT-\d{4}-\d{5}$/.test(b.number)));
-  assert.equal(new Set(bts.map((b) => b.number)).size, 6);
+  assert.ok(bts.every((b) => /^BT-\d{4}-\d{5}$/.test(b.number) && b.number === b.doc_number), 'an item carries its BT number');
+  assert.equal(new Set(bts.map((b) => b.number)).size, 2, 'two receipts, two BT');
   assert.equal((await srv.query("SELECT COUNT(*) AS n FROM movements WHERE reason = 'putaway' AND ref_type = 'unit'"))[0].n, 0, 'a unit putaway belongs to its BT');
+  assert.deepEqual((await srv.query('SELECT status, done_at IS NOT NULL AS done FROM putaways ORDER BY id')), [{ status: 'stored', done: 1 }, { status: 'stored', done: 1 }], 'every item stored: the BT too');
+  assert.deepEqual(ok(await op.get('/api/putaways')).items, [], 'none open');
+  assert.equal(ok(await op.get('/api/putaways?state=closed')).items.length, 2);
 
   const closed = ok(await admin.get('/api/history')).items;
   assert.deepEqual([...new Set(closed.map((d) => d.type))].sort(), ['AT', 'BT']);
   assert.ok(closed.every((d) => d.closed));
-  assert.equal(closed.filter((d) => d.type === 'BT').length, 6, 'every item stored');
+  const btRows = closed.filter((d) => d.type === 'BT');
+  assert.deepEqual(btRows.map((d) => [d.qty, d.qty_unit]).sort(), [[2, 'line'], [4, 'line']]);
   assert.equal(ok(await admin.get('/api/history?state=open')).items.length, 0);
   assert.deepEqual(ok(await admin.get('/api/history?type=AT&state=all')).items.map((d) => d.number).sort(), ['AT-2026-00001', 'AT-2026-00002'].map((n) => n.replace('2026', String(new Date().getFullYear()))));
   assert.equal(ok(await admin.get(`/api/history?q=${bts[0].number}`)).items.length, 1);
+  assert.equal(ok(await admin.get('/api/history?q=KB-1003')).items.filter((d) => d.type === 'BT').length, 1, 'by an article of it');
 
-  const bt = (await srv.query("SELECT id, number FROM putaway_items WHERE lot = 'C1'"))[0];
-  const sheet = ok(await admin.get(`/api/history/bt/${bt.id}`));
-  assert.equal(sheet.doc.number, bt.number);
-  assert.deepEqual(sheet.movements.map((m) => m.qty), [20, 10], 'stored in two parts');
+  const c1 = (await srv.query("SELECT putaway_id FROM putaway_items WHERE lot = 'C1'"))[0];
+  const sheet = ok(await admin.get(`/api/putaways/${c1.putaway_id}`));
+  assert.equal(sheet.doc.number, bts[0].number);
+  assert.deepEqual(sheet.items.map((i) => `${i.sku}/${i.lot}`), ['KB-1001/P1', 'KB-1002/B1', 'KB-1002/B2', 'KB-1003/C1'], 'article and LOT');
+  assert.deepEqual(sheet.movements.filter((m) => m.lot === 'C1').map((m) => m.qty), [20, 10], 'stored in two parts');
+  assert.equal((await admin.get(`/api/history/bt/${c1.putaway_id}`)).status, 400, 'a BT has its own page');
   assert.equal((await admin.get('/api/history/at/1')).status, 400, 'a receipt has its own page');
   assert.equal((await op.get('/api/history')).status, 403);
 
   const portal = await srv.userWithRole('client', 'portal@example.com', 'jelszo-12345', { client_id: 101 });
   const own = ok(await portal.get('/api/history?state=all')).items;
   assert.deepEqual([...new Set(own.map((d) => `${d.type}/${d.client_id}`))], ['AT/101']);
-  assert.equal((await portal.get(`/api/history/bt/${bt.id}`)).status, 403);
+  assert.equal((await portal.get(`/api/putaways/${c1.putaway_id}`)).status, 403);
+  assert.equal((await portal.get('/api/putaways')).status, 403);
 });
 
 test('BT2: a label for every box at once, pieces from the article, the broken one from receiving; BONTOTT', async () => {
@@ -223,9 +244,9 @@ test('BT2: a label for every box at once, pieces from the article, the broken on
   ok(await op.post(`/api/picking/${t.id}/items/${next.id}/pick`, { qty: 1, tote: 'T-002' }));
   assert.equal((await srv.query('SELECT broken FROM units WHERE id = ?', made[0].id))[0].broken, 1, '3 left of 4');
 
-  // the BT sheet shows every box with its count and the broken mark
-  const sheet = ok(await admin.get(`/api/history/bt/${it.id}`));
-  assert.deepEqual(sheet.units.map((u) => [u.seq, u.broken, u.waiting_qty || u.stored_qty]), [[1, 1, 4], [2, 1, 2], [3, 1, 2]]);
+  // the BT adatlap shows every box with its count and the broken mark
+  const sheet = ok(await admin.get(`/api/putaways/${it.putaway_id}`));
+  assert.deepEqual(sheet.items[0].units.map((u) => [u.seq, u.broken, u.waiting_qty || u.stored_qty]), [[1, 1, 4], [2, 1, 2], [3, 1, 2]]);
 });
 
 test('Befér-e: the size of a piece against the inside of the place, with what is there already', async () => {

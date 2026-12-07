@@ -110,3 +110,9 @@ export async function rules(db) {
 }
 
 export const today = () => budapestDate();
+
+// The movements of a document, with who made them, the article, the locations and the unit.
+export const MOVES_SQL = `SELECT m.id, m.at, m.reason, m.qty, m.lot, m.note, u.name AS user_name, p.sku, p.name AS product_name,
+    lf.code AS from_code, lt.code AS to_code, un.code AS unit
+  FROM movements m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN products p ON p.id = m.product_id
+  LEFT JOIN locations lf ON lf.id = m.from_location_id LEFT JOIN locations lt ON lt.id = m.to_location_id LEFT JOIN units un ON un.id = m.unit_id`;

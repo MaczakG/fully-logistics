@@ -278,7 +278,7 @@
 
   // The figures next to the menu entries: what waits on the warehouse (GET /api/home), fetched on
   // navigation at most every 15 seconds and every two minutes meanwhile.
-  const COUNTS = { teendok: 'todos', keresek: 'requests', atvetelek: 'receipts', betarolas: 'putaway', kiszedes: 'picking', atadasok: 'handover', visszaruk: 'returns', attar: 'transfers' };
+  const COUNTS = { teendok: 'todos', keresek: 'requests', atvetelek: 'receipts', betarolas: 'putaways', kiszedes: 'picking', atadasok: 'handover', visszaruk: 'returns', attar: 'transfers' };
   let countsAt = 0;
   let countsTimer;
   async function refreshCounts(force) {

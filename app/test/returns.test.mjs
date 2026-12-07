@@ -71,6 +71,14 @@ test('VR4-VR7: items checked against the order; sellable to putaway, not sellabl
   assert.match(r.warnings[0], /KB-1002 nem szerepelt/);
   r = ok(await op.post(`/api/returns/${ret.id}/lines`, { code: '5990000010015', qty: 2, sellable: true }));
   assert.match(r.warnings[0], /Több KB-1001 jött vissza \(3 db\), mint amennyit kiszállítottunk \(2 db\)/);
+  // one BT for the return, its sellable lines the items; a line deleted leaves the rest
+  const docs = await srv.query("SELECT id, number, status FROM putaways WHERE source_type = 'return' AND source_id = ?", ret.id);
+  assert.equal(docs.length, 1);
+  assert.deepEqual((await srv.query('SELECT DISTINCT number FROM putaway_items WHERE putaway_id = ?', docs[0].id)).map((x) => x.number), [docs[0].number]);
+  assert.deepEqual(r.putaways.map((b) => b.number), [docs[0].number], 'the return links its BT');
+  const extra = ok(await op.post(`/api/returns/${ret.id}/lines`, { product_id: 1002, qty: 1, sellable: true })).lines.at(-1);
+  ok(await op.del(`/api/returns/${ret.id}/lines/${extra.id}`));
+  assert.equal((await srv.query('SELECT COUNT(*) AS n FROM putaway_items WHERE putaway_id = ?', docs[0].id))[0].n, 3);
   assert.equal((await op.post(`/api/returns/${ret.id}/lines`, { code: '5990000010039', qty: 2, sellable: false, reason: 'damaged' })).status, 400, 'photo');
   r = ok(await op.post(`/api/returns/${ret.id}/lines`, { code: '5990000010039', qty: 2, sellable: false, reason: 'damaged', photo_ids: [await photo()] }));
   assert.equal(r.quarantine.location, 'Q-01');

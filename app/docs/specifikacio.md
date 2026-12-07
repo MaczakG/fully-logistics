@@ -90,7 +90,8 @@ flowchart LR
   BT8 --> BT9
 ```
 
-- Lista: a lezárt átvételek betárolásra váró tételei.
+- **BT bizonylat:** minden átvétel (és minden visszáru) egy betárolási bizonylat, saját BT számmal (pl. `BT-2026-00019`). A tételeit a **cikkszám és a LOT** különbözteti meg: ugyanannak a cikknek ugyanazzal a LOT-tal érkezett sorai (például egy raklap és néhány darab) egy tétel. A BT akkor lezárt, amikor minden tétele a helyére került.
+- Lista: a nyitott BT bizonylatok, a határidő szerint; bizonylatonként egy sor (forrás, cikkek, hány tétel van betárolva, mennyi egység vár címkére vagy a helyére). A BT adatlapja a tényeket és fülekre bontva a táblázatokat mutatja: Tételek (cikkszám, LOT, lejárat, mennyiség, felcímkézve, betárolva, hely), Raklapok és dobozok (egységenként), Mozgások.
 - **Súlymérés a BT1 előtt:** ha a cikknek nincs súlya a cikktörzsben, a kézi eszköz kiírja: **„Mérd le a terméket”**. A raktáros 1 darabot lemér a betárolásra váró zóna mérlegén, a súly a cikktörzsbe mentődik (cikkenként egyszer), utána folytatódik a betárolás. Ha a mérleg csatlakoztatható, a súly automatikusan beolvasódik.
 - BT1: az ágat az **átvételkor választott egység** dönti el: Raklap vagy Doboz → BT2; Darab → BT5.
 - **BT2 – egységcímkék:** a rendszer az átvételi sor alapján **minden raklaphoz és minden dobozhoz** automatikusan legenerálja az egységcímkét (egyedi azonosító, pl. `E-000123`; tartalom: cikk, db, LOT; egy egységben több cikk is lehet). A darabszámot automatikusan tölti ki: teli egységnél a cikktörzsből (teli raklap / doboz mennyisége), az átvételkor (ÁT6) azonosított bontott egységnél a tényleges darabszámmal. Ha a cikktörzsben nincs megadva, a raktáros írja be, és az érték a cikktörzsbe mentődik.

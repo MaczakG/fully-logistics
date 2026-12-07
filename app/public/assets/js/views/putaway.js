@@ -5,8 +5,9 @@
    of a full one from the article, the broken one from receiving, Bontott for another; a mixed unit
    one by one), BT3 scan the label, BT4 scan the suggested location; piece → BT5/BT7 the article
    (EAN or search) or BT6 its own pick face with a location label, BT8 scan the pick face.
-   Asztali nézet (#/betarolas): one list for the shift lead (labelled units and items still to label
-   or store, the deadline first), with a column showing which are labelled. */
+   Asztali nézet (#/betarolas): one BT is one receipt or return; the list shows the open ones, the
+   deadline first. Its adatlap (#/betarolas/12): the facts, then the tables as tabs: the items (told
+   apart by article number and LOT), the pallets and boxes, the putaway movements. */
 (() => {
   'use strict';
   const FL = window.FL;
@@ -48,7 +49,7 @@
   };
 
   // Every pallet or box of an item as a row, labelled or not: #, label, pieces, state, location,
-  // stored when and by whom. Shown on the BT sheet (Rendeléstörténet) and under the BT2 form.
+  // stored when and by whom. Shown under the BT2 form.
   FL.putawayUnits = (it, units, { compact = false } = {}) => {
     const rows = units.map((u, i) => ({ ...u, n: i + 1, qty: u.stored_qty ?? u.waiting_qty, state: u.stored_at ? 'stored' : 'labelled' }));
     for (let n = rows.length + 1; n <= it.qty; n++) rows.push({ n, state: 'pending' });
@@ -365,58 +366,153 @@
   });
 
   /* ---------------------------------------------------------------- desktop */
+  // A BT's links (the receipt and return pages show theirs).
+  FL.putawayLinks = (list) => html`${list.map((b, i) => html`${i ? ', ' : ''}<a class="mono" href="#/betarolas/${b.id}">${b.number}</a> ${FL.status('putaway', b.status)}`)}`;
+  const mono = (v) => (v ? html`<span class="mono">${v}</span>` : '');
+  const amount = (n, unit) => `${fmt.int(n)} ${unit === 'piece' ? 'db' : unitLabel(unit)}`;
+
+  // The list: one row per open BT (a receipt or a return), the deadline first.
+  async function list(root, ctx) {
+    root.classList.add('list-page');
+    const client = ctx.query.get('client_id') || '';
+    const q = ctx.query.get('q') || '';
+    const [{ items }, clients] = await Promise.all([api.get('/api/putaways', { client_id: client, q }), ui.clientOptions()]);
+    const columns = [
+      { key: 'number', label: 'BT szám', render: (b) => html`<a class="mono" href="#/betarolas/${b.id}">${b.number}</a>` },
+      { key: 'deadline_at', label: 'Határidő', render: (b) => deadline(b.deadline_at) },
+      { key: 'client_name', label: 'Ügyfél', cls: 'cap-s' },
+      { key: 'source_number', label: 'Forrás' },
+      { key: 'articles', label: 'Cikkek', cls: 'cap-m' },
+      { key: 'stored', label: 'Betárolva', align: 'num', render: (b) => `${fmt.int(b.stored)} / ${fmt.int(b.items)} tétel` },
+      { key: 'to_label', label: 'Címkére vár', align: 'num', render: (b) => (b.to_label ? `${fmt.int(b.to_label)} egység` : '') },
+      { key: 'labelled', label: 'Helyére vár', align: 'num', render: (b) => (b.labelled ? `${fmt.int(b.labelled)} egység` : '') },
+      { key: 'no_weight', label: 'Súly', render: (b) => (b.no_weight ? html`<span class="chip" data-tone="warn">Hiányzik: ${fmt.int(b.no_weight)} cikk</span>` : 'Megvan') },
+    ];
+    root.innerHTML = String(html`
+      ${ui.pageHead({ title: 'Betárolás', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=BT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
+      <form class="toolbar" data-filters role="search">
+        <div class="field field--grow"><label for="pa-q">Keresés</label><input class="input" id="pa-q" name="q" type="search" value="${q}" placeholder="BT szám, átvétel vagy visszáru száma, cikkszám, név, egységcímke" autocomplete="off"></div>
+        ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
+        ${ui.searchButtons(q || client ? { href: '#/betarolas' } : {})}
+      </form>
+      ${ui.table({ caption: 'Betárolásra vár', rows: items, columns, rowHref: (b) => `#/betarolas/${b.id}`, empty: 'Nincs betárolásra váró bizonylat.' })}`);
+    root.querySelector('[data-filters]').addEventListener('submit', (e) => {
+      e.preventDefault();
+      FL.go(`#/betarolas${FL.qs({ q: e.target.q.value.trim(), client_id: e.target.client_id.value })}`);
+    });
+    ui.bind(root, { export: () => ui.exportCsv('betarolas', columns, items) });
+    return null;
+  }
+
+  // The items of a BT are told apart by article number and LOT: the lines of one article with one
+  // LOT (a pallet line and a box line) are one item, their units under it.
+  function itemsBySkuLot(items) {
+    const groups = new Map();
+    for (const it of items) {
+      const key = `${it.product_id}|${it.lot}`;
+      if (!groups.has(key)) groups.set(key, { key, product_id: it.product_id, sku: it.sku, name: it.name, lot: it.lot, expiry: it.expiry, serial: it.serial, parts: [] });
+      const g = groups.get(key);
+      g.parts.push(it);
+      if (!g.expiry && it.expiry) g.expiry = it.expiry;
+    }
+    return [...groups.values()].map((g, i) => {
+      const units = g.parts.filter((x) => x.unit_type !== 'piece');
+      const pieces = g.parts.filter((x) => x.unit_type === 'piece');
+      const byType = new Map();
+      for (const x of g.parts) byType.set(x.unit_type, (byType.get(x.unit_type) || 0) + x.qty);
+      const places = new Map();
+      for (const x of g.parts) for (const pl of x.places) places.set(pl.code, (places.get(pl.code) || 0) + pl.qty);
+      const storedUnits = units.reduce((a, x) => a + x.units.filter((u) => u.stored_at).length, 0);
+      const unitCount = units.reduce((a, x) => a + x.qty, 0);
+      const known = g.parts.every((x) => x.unit_type === 'piece' || x.note_qty != null);
+      return {
+        ...g, n: i + 1,
+        qtyText: [...byType].map(([t, n]) => amount(n, t)).join(', '),
+        pcs: known ? g.parts.reduce((a, x) => a + (x.unit_type === 'piece' ? x.qty : x.note_qty), 0) : null,
+        labelled: units.length ? `${fmt.int(units.reduce((a, x) => a + x.done_qty, 0))} / ${fmt.int(unitCount)}` : 'Nem kell',
+        storedText: [units.length ? `${fmt.int(storedUnits)} / ${fmt.int(unitCount)} egység` : '', pieces.length ? `${fmt.int(pieces.reduce((a, x) => a + x.done_qty, 0))} / ${fmt.int(pieces.reduce((a, x) => a + x.qty, 0))} db` : ''].filter(Boolean).join(', '),
+        places: [...places].map(([code, qty]) => (places.size > 1 ? `${code} (${fmt.int(qty)} db)` : code)).join(', '),
+        no_weight: g.parts.some((x) => x.status === 'waiting' && !x.weight_g),
+        status: g.parts.every((x) => x.status === 'stored') ? 'stored' : 'waiting',
+      };
+    });
+  }
+
+  // Every pallet and box of the BT as a row, labelled or not.
+  function unitRows(items) {
+    const STATE = { pending: ['Címkére vár', 'neutral'], labelled: ['Felcímkézve, helyére vár', 'info'], stored: ['Betárolva', 'ok'] };
+    const rows = [];
+    for (const it of items.filter((x) => x.unit_type !== 'piece')) {
+      const made = it.units.map((u, i) => ({ ...u, no: i + 1, qty: u.stored_qty ?? u.waiting_qty, state: u.stored_at ? 'stored' : 'labelled' }));
+      for (let no = made.length + 1; no <= it.qty; no++) made.push({ no, state: 'pending' });
+      rows.push(...made.map((u) => ({ ...u, sku: it.sku, name: it.name, product_id: it.product_id, lot: it.lot, of: it.qty, kind: it.unit_type })));
+    }
+    const columns = [
+      { key: 'sku', label: 'Cikkszám', render: (u) => html`<a class="mono" href="#/torzsadatok/cikkek/${u.product_id}">${u.sku}</a>` },
+      { key: 'name', label: 'Megnevezés', cls: 'cap-m' },
+      { key: 'lot', label: 'LOT' },
+      { key: 'no', label: 'Egység', render: (u) => `${u.no}/${u.of} ${unitLabel(u.kind)}` },
+      { key: 'code', label: 'Egységcímke', render: (u) => mono(u.code) },
+      { key: 'qty', label: 'Darab', align: 'num', render: (u) => (u.qty == null ? '' : fmt.int(u.qty)) },
+      { key: 'state', label: 'Állapot', render: (u) => html`<span class="chip" data-tone="${STATE[u.state][1]}">${STATE[u.state][0]}</span>${u.broken ? html` <span class="chip" data-tone="warn">Bontott</span>` : ''}` },
+      { key: 'location', label: 'Hely', render: (u) => (u.state === 'pending' ? '' : mono(u.state === 'stored' ? u.location || u.stored_to : u.location)) },
+      { key: 'stored_at', label: 'Betárolva', render: (u) => (u.stored_at ? fmt.dateTime(u.stored_at) : '') },
+      { key: 'user', label: 'Felhasználó', render: (u) => u.stored_by || u.created_by_name || '' },
+    ];
+    return { rows, columns };
+  }
+
+  // The BT adatlap: the facts, then its tables as tabs: the items (article and LOT), the pallets
+  // and boxes, the putaway movements.
+  async function sheet(root, id) {
+    const { doc: d, items, movements } = await api.get(`/api/putaways/${id}`);
+    const groups = itemsBySkuLot(items);
+    const units = unitRows(items);
+    const stored = groups.filter((g) => g.status === 'stored').length;
+    const anyTrack = (k) => groups.some((g) => g[k]);
+    const itemCols = [
+      { key: 'n', label: '#', align: 'num' },
+      { key: 'sku', label: 'Cikkszám', render: (g) => html`<a class="mono" href="#/torzsadatok/cikkek/${g.product_id}">${g.sku}</a>` },
+      { key: 'name', label: 'Megnevezés', cls: 'cap-m' },
+      { key: 'lot', label: 'LOT' },
+      ...(anyTrack('expiry') ? [{ key: 'expiry', label: 'Lejárat', render: (g) => (g.expiry ? fmt.date(g.expiry) : '') }] : []),
+      ...(anyTrack('serial') ? [{ key: 'serial', label: 'Sorozatszám' }] : []),
+      { key: 'qtyText', label: 'Mennyiség', align: 'num' },
+      { key: 'pcs', label: 'Darab', align: 'num', render: (g) => (g.pcs == null ? '' : fmt.int(g.pcs)) },
+      { key: 'labelled', label: 'Felcímkézve', align: 'num' },
+      { key: 'storedText', label: 'Betárolva', align: 'num' },
+      { key: 'places', label: 'Hely', render: (g) => mono(g.places) },
+      { key: 'weight', label: 'Súly', render: (g) => (g.no_weight ? html`<span class="chip" data-tone="warn">Hiányzik</span>` : '') },
+      { key: 'status', label: 'Állapot', render: (g) => FL.status('putaway', g.status) },
+    ];
+    const source = d.source_number ? html`<a href="${FL.docHref(d.source_type === 'return' ? 'VR' : 'AT', d.source_id)}">${d.source_number}</a>` : '';
+    root.innerHTML = String(html`
+      ${ui.pageHead({ title: `${d.number} · ${d.client_name}`, crumb: { href: '#/betarolas', label: 'Betárolás' } })}
+      <section class="panel">${ui.facts([
+        { label: 'Állapot', value: FL.status('putaway', d.status) },
+        { label: 'Ügyfél', value: html`<a href="#/torzsadatok/ugyfelek/${d.client_id}">${d.client_name}</a>` },
+        { label: d.source_type === 'return' ? 'Visszáru' : 'Átvétel', value: source },
+        { label: 'Beérkezett', value: d.received_on ? fmt.date(d.received_on) : '' },
+        { label: 'Határidő', value: d.status === 'waiting' ? deadline(d.deadline_at) : '' },
+        { label: 'Tételek', value: `${fmt.int(groups.length)} (cikkszám és LOT szerint)` },
+        { label: 'Betárolva', value: `${fmt.int(stored)} / ${fmt.int(groups.length)} tétel` },
+        ...(d.to_label ? [{ label: 'Címkére vár', value: `${fmt.int(d.to_label)} egység` }] : []),
+        ...(d.labelled ? [{ label: 'Helyére vár', value: `${fmt.int(d.labelled)} felcímkézett egység` }] : []),
+        { label: 'Létrehozva', value: fmt.dateTime(d.created_at) },
+        { label: 'Lezárva', value: d.done_at ? fmt.dateTime(d.done_at) : '' },
+      ])}</section>
+      ${ui.tabPanels([
+        { key: 'items', label: 'Tételek', count: groups.length, body: ui.table({ caption: 'Tételek', rows: groups, columns: itemCols, rowHref: (g) => `#/torzsadatok/cikkek/${g.product_id}` }) },
+        ...(units.rows.length ? [{ key: 'units', label: 'Raklapok és dobozok', count: units.rows.length, body: ui.table({ caption: 'Raklapok és dobozok', rows: units.rows, columns: units.columns, cls: 'unit-table' }) }] : []),
+        { key: 'moves', label: 'Mozgások', count: movements.length, body: ui.table({ caption: 'Mozgások', rows: movements, columns: FL.movementColumns, empty: 'Még nincs betárolva.' }) },
+      ])}`);
+    return null;
+  }
+
   FL.view('putaway', {
-    async render(root, ctx) {
-      root.classList.add('list-page');
-      const client = ctx.query.get('client_id') || '';
-      const q = ctx.query.get('q') || '';
-      const [d, clients] = await Promise.all([api.get('/api/putaway', { client_id: client, q }), ui.clientOptions()]);
-      // one list: labelled units waiting for their place, and the items still to label or store
-      const uniq = (list) => [...new Set(list.filter(Boolean))];
-      const rows = [
-        ...d.units.map((u) => ({
-          id: u.contents[0] && u.contents[0].putaway_item_id, number: uniq(u.contents.map((c) => c.number)).join(', '),
-          deadline_at: u.deadline_at, client_name: u.client_name, label: u.code,
-          article: u.contents.map((c) => `${c.sku} ${c.name}`).join(', '),
-          left: `1 ${u.type === 'pallet' ? 'raklap' : 'doboz'}, ${fmt.int(u.contents.reduce((a, c) => a + c.qty, 0))} db`,
-          lot: uniq(u.contents.map((c) => c.lot)).join(', '), expiry: uniq(u.contents.map((c) => c.expiry)).sort()[0] || '',
-          source_number: uniq(u.contents.map((c) => c.source_number)).join(', '), weight_ok: u.contents.every((c) => c.weight_g),
-          weight_g: u.contents.length === 1 ? u.contents[0].weight_g : null,
-        })),
-        ...d.items.map((x) => ({
-          id: x.id, number: x.number,
-          deadline_at: x.deadline_at, client_name: x.client_name, label: x.unit_type === 'piece' ? null : '',
-          article: `${x.sku} ${x.name}`, left: `${fmt.int(x.remaining)} ${unitLabel(x.unit_type)}`, lot: x.lot, expiry: x.expiry,
-          source_number: x.source_number, weight_ok: !!x.weight_g, weight_g: x.weight_g,
-        })),
-      ].sort((a, b) => String(a.deadline_at).localeCompare(String(b.deadline_at)));
-      const columns = [
-        { key: 'number', label: 'BT szám', render: (x) => html`<span class="mono">${x.number}</span>` },
-        { key: 'deadline_at', label: 'Határidő', render: (x) => deadline(x.deadline_at) },
-        { key: 'client_name', label: 'Ügyfél' },
-        { key: 'article', label: 'Cikk' },
-        { key: 'left', label: 'Hátra van', align: 'num' },
-        { key: 'lot', label: 'LOT' },
-        { key: 'expiry', label: 'Lejárat', render: (x) => fmt.date(x.expiry) },
-        { key: 'source_number', label: 'Átvétel' },
-        { key: 'weight_g', label: 'Súly', render: (x) => (!x.weight_ok ? html`<span class="chip" data-tone="warn">Hiányzik</span>` : x.weight_g ? `${fmt.int(x.weight_g)} g` : 'Megvan') },
-        // pallets and boxes get a unit label (BT2); pieces go to a pick face without one
-        { key: 'label', label: 'Felcímkézve', render: (x) => (x.label ? html`<span class="chip" data-tone="ok">Igen: ${x.label}</span>` : x.label === null ? 'Nem kell' : 'Nem') },
-      ];
-      root.innerHTML = String(html`
-        ${ui.pageHead({ title: 'Betárolás', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=BT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
-        <form class="toolbar" data-filters role="search">
-          <div class="field field--grow"><label for="pa-q">Keresés</label><input class="input" id="pa-q" name="q" type="search" value="${q}" placeholder="BT szám, cikkszám, név, átvétel száma" autocomplete="off"></div>
-          ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
-          ${ui.searchButtons(q || client ? { href: '#/betarolas' } : {})}
-        </form>
-        ${ui.table({ caption: 'Betárolásra vár', rows, columns, rowHref: (x) => (x.id ? `#/rendelestortenet/bt/${x.id}` : null), empty: 'Nincs betárolásra váró tétel.' })}`);
-      root.querySelector('[data-filters]').addEventListener('submit', (e) => {
-        e.preventDefault();
-        FL.go(`#/betarolas${FL.qs({ q: e.target.q.value.trim(), client_id: e.target.client_id.value })}`);
-      });
-      ui.bind(root, { export: () => ui.exportCsv('betarolas', columns, rows) });
-      return null;
+    render(root, ctx) {
+      const [id] = ctx.params;
+      return id ? sheet(root, Number(id)) : list(root, ctx);
     },
   });
 })();

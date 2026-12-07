@@ -35,6 +35,7 @@ import { budapestDate, nowIso } from '../lib/time.js';
 import { inboundStmt } from '../lib/billing.js';
 import { articleChecks, closeProblems, unitSize } from '../lib/receiptcheck.js';
 import { consumeDraft } from './drafts.js';
+import { putawayDoc } from './putaway.js';
 
 const idOf = (v, what) => {
   const n = Number(v);
@@ -75,6 +76,7 @@ async function detail(ctx, id) {
     lines: lines.map((l) => ({ ...l, photos: lp.get(l.id) || [] })),
     issues: issues.map((i) => ({ ...i, photos: ip.get(i.id) || [] })),
     checks: articleChecks(lines, issues),
+    putaways: await all(db, "SELECT id, number, status FROM putaways WHERE source_type = 'receipt' AND source_id = ? ORDER BY id", id),
   };
 }
 
@@ -394,9 +396,13 @@ export function register(r) {
         warehouse_signature_id = ?, driver_signature_id = ? WHERE id = ? AND status <> 'closed'`,
       ctx.user.id, nowIso(), protocol.number, protocol.status, protocol.id, protocol.wsig, protocol.dsig, rc.id),
     ];
-    for (const l of full.lines.filter((x) => x.status === 'received')) {
-      statements.push(stmt(db, `INSERT INTO putaway_items (number, client_id, product_id, unit_type, qty, lot, expiry, serial, source_type, source_id, received_on, deadline_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'receipt', ?, ?, ?)`, await nextNumber(db, 'BT'), rc.client_id, l.product_id, l.unit_type, l.qty, l.lot, l.expiry, l.serial, l.id, receivedOn, deadline));
+    // BT1: one Betárolás for the receipt, its items the lines received
+    const received = full.lines.filter((x) => x.status === 'received');
+    const bt = received.length ? await putawayDoc(db, { clientId: rc.client_id, sourceType: 'receipt', sourceId: rc.id }) : null;
+    if (bt) statements.push(...bt.stmts);
+    for (const l of received) {
+      statements.push(stmt(db, `INSERT INTO putaway_items (number, putaway_id, client_id, product_id, unit_type, qty, lot, expiry, serial, source_type, source_id, received_on, deadline_at)
+        VALUES (?, (SELECT id FROM putaways WHERE number = ?), ?, ?, ?, ?, ?, ?, ?, 'receipt', ?, ?, ?)`, bt.number, bt.number, rc.client_id, l.product_id, l.unit_type, l.qty, l.lot, l.expiry, l.serial, l.id, receivedOn, deadline));
       statements.push(inboundStmt(ctx, rc, l)); // ÁT4: the fee per unit chosen at receiving
       statements.push(movementStmt(ctx, { clientId: rc.client_id, productId: l.product_id, qty: l.qty, to: zone ? zone.id : null, lot: l.lot, expiry: l.expiry, reason: 'receipt', refType: 'receipt', refId: rc.id,
         note: `${rc.number}: ${l.qty} ${UNIT_TYPES[l.unit_type].toLowerCase()}, betárolásra vár` }));
@@ -431,8 +437,11 @@ export function register(r) {
     const statements = [stmt(db, "UPDATE receipt_lines SET product_id = ?, status = 'received' WHERE id = ?", p.id, line.id)];
     if (line.receipt_status === 'closed') {
       const rl = await rules(db);
-      statements.push(stmt(db, `INSERT INTO putaway_items (number, client_id, product_id, unit_type, qty, lot, expiry, serial, source_type, source_id, received_on, deadline_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'receipt', ?, ?, ?)`, await nextNumber(db, 'BT'), line.client_id, p.id, line.unit_type, line.qty, line.lot, line.expiry, line.serial, line.id,
+      // the receipt's Betárolás gets the item (reopened if it was stored already)
+      const bt = await putawayDoc(db, { clientId: line.client_id, sourceType: 'receipt', sourceId: line.receipt_id });
+      statements.push(...bt.stmts);
+      statements.push(stmt(db, `INSERT INTO putaway_items (number, putaway_id, client_id, product_id, unit_type, qty, lot, expiry, serial, source_type, source_id, received_on, deadline_at)
+        VALUES (?, (SELECT id FROM putaways WHERE number = ?), ?, ?, ?, ?, ?, ?, ?, 'receipt', ?, ?, ?)`, bt.number, bt.number, line.client_id, p.id, line.unit_type, line.qty, line.lot, line.expiry, line.serial, line.id,
       budapestDate(new Date(line.receipt_created)), new Date(Date.now() + rl.putaway_hours * 3600 * 1000).toISOString()));
       statements.push(inboundStmt(ctx, { id: line.receipt_id, client_id: line.client_id, number: line.number }, line));
     }

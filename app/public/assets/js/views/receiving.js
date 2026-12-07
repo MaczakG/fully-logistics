@@ -717,6 +717,7 @@
           { label: 'Átvevő', value: rc.created_by_name || '-' },
           { label: 'Lezárva', value: rc.closed_at ? fmt.dateTime(rc.closed_at) : '-' },
           { label: 'Jegyzőkönyv', value: rc.protocol_number ? html`${doc(rc.protocol_id, `${rc.protocol_number} (PDF)`)} ${FL.status('protocol', rc.protocol_status)}` : (edit ? 'Eltérésnél a lezáráskor készül' : 'Nincs (eltérés nélkül)') },
+          ...(rc.putaways && rc.putaways.length && FL.role() !== 'client' ? [{ label: 'Betárolás', value: FL.putawayLinks(rc.putaways) }] : []),
           ...(rc.warehouse_signature_id ? [{ label: 'Aláírások', value: html`${doc(rc.warehouse_signature_id, 'Raktáros')}${rc.driver_signature_id ? html`, ${doc(rc.driver_signature_id, 'Sofőr')}` : ', a sofőr megtagadta'}` }] : []),
         ])}</section>
         ${edit ? lineForm() : ''}
