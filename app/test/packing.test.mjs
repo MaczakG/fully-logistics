@@ -78,8 +78,12 @@ test('CS6-CS8: parcel number, dispatch location, handover with signature', async
   let d = ok(await op.post(`/api/packing/${first.id}/tracking`, { numbers: ['GLS0001'] }));
   assert.equal(d.labelled, true);
   assert.equal((await op.post(`/api/packing/${first.id}/dispatch`, { code: 'KIADO-FOXPOST' })).status, 400, 'another courier\'s place');
+  // a webshop order whose connection sends the packed status (switched off here: the sync sends it later)
+  await srv.sql(`INSERT INTO webshop_connections (id, client_id, platform, shop_url, settings, active) VALUES (90, 102, 'woocommerce', 'https://bolt.example.hu', '{"packed_status":"ready-to-ship"}', 0);
+    INSERT INTO webshop_orders (order_id, connection_id, remote_id, remote_number) VALUES (${first.id}, 90, '900', '900')`);
   d = ok(await op.post(`/api/packing/${first.id}/dispatch`, { code: 'KIADO-GLS' }));
   assert.equal(d.status, 'packed');
+  assert.deepEqual(await srv.query('SELECT stage, stage_sent FROM webshop_orders WHERE order_id = ?', first.id), [{ stage: 'packed', stage_sent: '' }], 'packed: queued for the shop');
   assert.deepEqual(await stockAt('T-001'), [], 'the tote is free');
   assert.deepEqual(await stockAt('KIADO-GLS'), [{ sku: 'KG-2002', qty: 2 }, { sku: 'KG-2003', qty: 1 }]);
   assert.equal(ok(await op.get('/api/home')).counts.handover, 1);

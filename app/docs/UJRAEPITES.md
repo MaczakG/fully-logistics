@@ -39,7 +39,8 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
 | Alsó tálca (asztali nézet) | Minden oldal alján, az oldal összes funkciógombja (a keresés kivételével) itt van, oldalanként a megfelelők: bal oldalt az oldal saját új bizonylata (Átvételeknél Új átvétel, Rendeléseknél Új megrendelés, Visszáruknál Új visszáru, Kéréseknél Új kérés; műszakvezető és adminisztrátor, az ügyfélportálon az Új megrendelés és az Új kérés), mellette az oldal műveletei (pl. Lezárás, Készlet újraellenőrzése, Új cikk, Importálás); jobb oldalt a Lezártak és az Exportálás. Más oldal bizonylata innen nem indítható (a betárolásnál nincs megrendelés felvétel). Telefonon a gombok a fejlécben maradnak. Az Új átvétel ablakban a szállítólevél tételei táblázatban vehetők fel (cikk kereséssel vagy vonalkóddal, egység, egységek, szállítólevél szerinti db, db / egység, LOT, lejárat, sorozatszám, ha az ügyfélnél kötelező); az átvétel és a visszáru tételei az oldalukon is beírhatók, a **Tétel rögzítése** gombbal nyíló ablakban (a következő tételhez nyitva marad, az ÁT6 ellenőrzés ablaka fölötte nyílik; tétel nélküli nyitott bizonylatnál magától megnyílik) (ÁT6 ellenőrzés, eltérés fotóval, karantén hely kódja, lezárás aláírással). |
 | Futárok súlyhatára (CS5) | Alapértékek: GLS 40 kg, DPD 31,5 kg, Foxpost 25 kg, MPL 40 kg, DHL 70 kg (worker/lib/constants.js); a szerződések szerint egyeztetendő. |
 | Kézbesítés követése | A régi „Kézbesítve” állapot megszűnt (nincs a folyamatban); a futár követési API-k a várható visszáruhoz (VR) kellhetnek. |
-| Készlet visszaküldése a webshopba | Nincs a folyamatban, ezért kikerült (a webshop kapcsolat csak rendelést hoz és feladást küld vissza). |
+| Készlet visszaküldése a webshopba | Nincs a folyamatban, ezért kikerült (a webshop kapcsolat rendelést hoz, és a rendelés állapotát küldi vissza). |
+| Webshop visszajelzés | Kapcsolatonként (az ügyfél adatlapján, a Webshop kártyán, és a kapcsolat ablakában „Visszajelzés a webshopba”): állapot a kiszedés indulásakor és csomagoláskor (WooCommerce, Shoprenter, UNAS: az állapot neve; Shopify: „folyamatban” jelzés, a meglévő jogosultsággal), és a feladás visszaküldése (teljesítés, csomagszám, vásárló értesítése). Háttérben megy, hibánál a szinkron újrapróbálja; törölt vagy feladott rendelés állapotát nem írja felül. |
 
 ## Adatmodell (új)
 
@@ -116,7 +117,8 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   továbblépni. Ha kevesebb van a helyen: hiány, a maradék másik helyről (ha van), a hely a
   műszakvezető Teendői közé kerül, és amíg ellenőrzi, onnan a rendszer nem foglal. A végén a
   rekesz a csomagolóhelyre kerül (a csomagolóhely szkennelésével), és jöhet a következő rendelés.
-  Kilépés gomb: a kiszedés nyitva marad. Asztali nézet: Folyamatok > Kiszedés (Komissiók: a
+  Kilépés gomb: a kiszedés nyitva marad. A rendelés kiválasztásakor a webshop a beállított
+  állapotot kapja (ha van). Asztali nézet: Folyamatok > Kiszedés (Komissiók: a
   kiszedés alatt álló és a kiszedhető rendelések sorrendben; Folyamatban lévő kiszedések) és
   Folyamatok > Rekeszek.
 - [x] **5. Csomagolás és kiadás (CS1–CS8):** kézi eszközön (Csomagolás, Átadás futárnak). A
@@ -129,7 +131,8 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   listára teszi; a futár súlyhatára fölött nem zárja le a csomagot (több csomagra kell bontani).
   Futárcímke a futár API-ján (GLS, DPD, Foxpost, MPL, DHL; Beállítások > Futárszolgálatok),
   csomagonként külön csomagszám a csomaghoz mentve; ha a futár rendszere nem elérhető, kézzel
-  megadható. A kiadóhely szkennelésekor az áru a rekeszből a kiadóhelyre kerül („Csomagolva”).
+  megadható. A kiadóhely szkennelésekor az áru a rekeszből a kiadóhelyre kerül („Csomagolva”, a
+  webshop a beállított csomagolás állapotot kapja).
   Átadáskor a futár csomagjainak szkennelése, aláírás, átadási lista PDF; a rendelések „Feladva”,
   az áru kikerül a készletből, a csomagszám visszamegy a webshopba, MPL-nél napi zárás.
   Asztali nézet: Folyamatok > Átadások.

@@ -77,7 +77,7 @@
   }
 
   // The client's page, after the Bographic partner page: the name and its state on top, under it
-  // the cards (Alapadatok, Számlázás, Raktárkezelés, Webshopok) whose values are edited in place and
+  // the cards (Alapadatok, Számlázás, Raktárkezelés, Webshopok: what goes back to each shop) whose values are edited in place and
   // saved at once, below them the tables as tabs on one card (Díjtábla, Értesítések), at the bottom
   // when it was made and changed and the inactivation (the Bographic archiving: an inactive client
   // keeps all its data and can be restored).
@@ -93,6 +93,11 @@
     const statusChip = html`<span class="chip" data-tone="${c.active ? 'ok' : 'neutral'}">${c.active ? 'Aktív' : 'Inaktív'}</span>`;
     const shopHost = (u) => String(u || '').replace(/^https?:\/\//, '');
     const shops = c.webshops || [];
+    // what goes back to the shop: the connection's settings, edited here as well (ws<id>.<key>)
+    const shopEdit = FL.can('webshops.edit');
+    const feedback = (w) => (w.feedback || []).map((f) => (f.type === 'checkbox'
+      ? F({ name: `ws${w.id}.${f.key}`, label: f.label, type: 'checkbox', value: f.value, checkLabel: f.value ? 'Igen' : 'Nem', readonly: !shopEdit })
+      : F({ name: `ws${w.id}.${f.key}`, label: f.label, value: f.value, maxlength: 200, placeholder: 'nem küldjük', readonly: !shopEdit })));
     root.innerHTML = String(html`
       ${ui.pageHead({ title: c.name, crumb: { href: `${BASE}/ugyfelek`, label: 'Ügyfelek' }, chips: statusChip })}
       <p class="small muted page-hint">Kattints egy adatra, és írd át. A változás azonnal mentődik.</p>
@@ -131,7 +136,8 @@
         ${card(shops.length > 1 ? 'Webshopok' : 'Webshop', shops.length ? shops.map((w) => html`<div><dt>${w.platform_name}</dt><dd>
             <a href="${w.shop_url}" target="_blank" rel="noopener noreferrer">${shopHost(w.shop_url)}</a>${w.active ? '' : html` <span class="chip" data-tone="neutral">kikapcsolva</span>`}
             <p class="small muted">Cikkek: ${w.products_synced_at ? `${fmt.dateTime(w.products_synced_at)}-kor beolvasva` : 'még nem volt import'}</p>
-            ${w.products_error ? html`<p class="small field__error">${w.products_error}</p>` : ''}</dd></div>`)
+            ${w.products_error ? html`<p class="small field__error">${w.products_error}</p>` : ''}</dd></div>
+          ${w.feedback && w.feedback.length ? html`<div class="props__sub"><dt>Visszajelzés a webshopba</dt><dd class="small muted">${w.feedback.some((f) => f.type !== 'checkbox') ? 'Az állapot neve, ahogy a webshopban szerepel; üresen nem küldjük.' : ''}</dd></div>${feedback(w)}` : ''}`)
     : html`<div><dt>Nincs kapcsolat</dt><dd><a href="#/beallitasok/webshopok">Webshop kapcsolat felvétele</a></dd></div>`,
   shops.some((w) => w.active) ? html`<button class="btn btn--sm" type="button" data-action="shop-import" title="Új cikkek felvétele, a meglévők frissítése a webshopból">${FL.icon('arrow-clockwise')}Cikkek importálása</button>` : '')}
         <div data-wide>${ui.tabPanels([
@@ -150,8 +156,23 @@
     const out = (name) => root.querySelector(`[data-out="${name}"]`);
     const input = (name) => root.querySelector(`[data-field="${name}"]`);
     ui.bindInline(root.querySelector('[data-masonry]'), {
-      save: (field, value) => api.patch(`/api/clients/${c.id}`, { [field]: value }),
-      after: (field, saved) => {
+      save: async (field, value) => {
+        const shop = field.match(/^ws(\d+)\.(.+)$/);
+        if (!shop) return api.patch(`/api/clients/${c.id}`, { [field]: value });
+        try {
+          return await api.patch(`/api/webshops/${shop[1]}`, { settings: { [shop[2]]: value } });
+        } catch (err) {
+          // the connection's errors are keyed set_<key>
+          const msg = err.fields && err.fields[`set_${shop[2]}`];
+          if (msg) err.fields = { [field]: msg };
+          throw err;
+        }
+      },
+      after: (field, saved, el) => {
+        if (/^ws\d+\./.test(field)) {
+          if (el.type === 'checkbox') el.nextElementSibling.textContent = el.checked ? 'Igen' : 'Nem';
+          return;
+        }
         // the currency changes the price table: show it anew
         if (field === 'currency' || field === 'fx_rate_type') { FL.reload(); return; }
         out('title').textContent = saved.name;

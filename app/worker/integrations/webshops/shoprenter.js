@@ -18,9 +18,11 @@
 //   localization.weightUnit:read, localization.lengthUnit:read, localization.language:read.
 // Fulfilment: PUT /orders/{id} { orderStatus: { id } }. The public API has no tracking number field;
 //   optionally the tracking number is appended to the order comment.
+// Intermediate statuses: the same PUT with the picking_status / packed_status when picking starts and
+//   when the order is packed.
 
 import {
-  WebshopError, commonSettingFields, excerpt, fromBudapestLocal, isCod, joinParts, list, money, orderInput, orderLines, remoteOrder, resolveShipping,
+  WebshopError, checkStageStatuses, commonSettingFields, excerpt, stageStatusFields, fromBudapestLocal, isCod, joinParts, list, money, orderInput, orderLines, remoteOrder, resolveShipping,
   toBudapestLocal,
 } from './common.js';
 
@@ -42,9 +44,10 @@ export const settingFields = [
     help: 'Az állapotok neve vagy azonosítója vesszővel elválasztva (például: Feldolgozás alatt). Üresen minden befejezett, nem törölt rendelés bekerül.' },
   { key: 'cancel_statuses', label: 'Törölt rendelési állapotok', type: 'text', required: false, default: '',
     help: 'Azok az állapotok (név vagy azonosító), amelyek a rendelés visszavonását jelentik.' },
-  { key: 'shipped_status', label: 'Feladott állapot', type: 'text', required: false, default: '',
+  ...stageStatusFields({ example: 'név vagy azonosító, például: Feldolgozás alatt' }),
+  { key: 'shipped_status', label: 'Feladott állapot', short: 'Feladáskor', type: 'text', required: false, default: '', feedback: true,
     help: 'Erre az állapotra állítjuk a rendelést feladáskor (név vagy azonosító, például: Szállítás alatt). Enélkül nem tudjuk visszajelezni a feladást.' },
-  { key: 'tracking_in_comment', label: 'Csomagszám beírása a megjegyzésbe', type: 'checkbox', required: false, default: false,
+  { key: 'tracking_in_comment', label: 'Csomagszám beírása a megjegyzésbe', short: 'Csomagszám megjegyzésben', type: 'checkbox', required: false, default: false, feedback: true,
     help: 'A Shoprenter API-ban nincs csomagszám mező. Bekapcsolva a csomagszámot és a követési linket a rendelés megjegyzéséhez fűzzük.' },
   ...commonSettingFields({ codDefault: 'COD, COD2, COD3, COD4', carrierHelp: ', illetve a Shoprenter szállítási mód típusából' }),
 ];
@@ -304,8 +307,27 @@ export function connect({ shopUrl, credentials = {}, settings, http, tokens }) {
       await request('order.update', `/orders/${id}`, { method: 'PUT', body });
       return { message: 'Feladott állapotra állítva a Shoprenterben.' };
     },
+
+    // Kiszedés indul / Csomagolva: the status the settings name; a cancelled or shipped order is
+    // left as it is.
+    async setStage({ remoteId, stage }) {
+      const name = String(settings[`${stage}_status`] || '').trim();
+      const wanted = await statusIds(name);
+      if (!wanted || !wanted.size) throw new WebshopError(`Nincs beállítva a Shoprenter állapot (${name}).`, { kind: 'config' });
+      const statusId = [...wanted][0];
+      const id = encodeURIComponent(remoteId);
+      const current = await request('order.get', `/orders/${id}`);
+      const now = statusIdOf(current.data);
+      if (now === statusId) return { status: name, already: true };
+      const stop = new Set([...((await statusIds(settings.cancel_statuses)) || []), ...((await statusIds(settings.shipped_status)) || [])]);
+      if (stop.has(now)) return { status: name, skipped: 'a rendelés már törölt vagy feladott állapotú' };
+      await request('order.stage', `/orders/${id}`, { method: 'PUT', body: { orderStatus: { id: statusId } } });
+      return { status: name };
+    },
   };
 }
 
+const checkSettings = (settings) => checkStageStatuses(settings, list(settings.cancel_statuses).map((x) => x.toLowerCase()));
+
 // Unsorted results: the engine pages through the whole window, see index.js.
-export const platform = { code: 'shoprenter', name: 'Shoprenter', sorted: false, minIntervalMs: 350, credentialFields, settingFields, connect };
+export const platform = { code: 'shoprenter', name: 'Shoprenter', sorted: false, minIntervalMs: 350, credentialFields, settingFields, checkSettings, connect };

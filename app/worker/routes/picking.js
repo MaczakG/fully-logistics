@@ -29,6 +29,7 @@ import { locationByCode, logScan, movementStmt, normCode, openTodo, productByCod
 import { eventStmt, freeStock } from '../lib/orders.js';
 import { nowIso } from '../lib/time.js';
 import { markBroken } from '../lib/stockmove.js';
+import { stageReached } from '../integrations/webshops/index.js';
 
 
 // The order in a tote now: the latest picked order on it that is not past packing.
@@ -212,6 +213,7 @@ export function register(r) {
       eventStmt(ctx, order.id, `Kiszedés alatt: ${number} (${ctx.user.name}).`),
     ]);
     await audit(ctx, { module: 'picking', action: 'create', entity: 'pick_task', entityId: taskId, summary: `${number}: ${order.number}` });
+    await stageReached(ctx, [order.id], 'picking'); // the shop's status, if the connection sends it
     return taskDetail(ctx, taskId);
   }, { roles: STAFF });
 

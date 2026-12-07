@@ -330,7 +330,7 @@
       return ui.field({ name: `cred_${f.key}`, label: f.label, type: ['text', 'url', 'email'].includes(t) ? 'text' : 'password', required: !!f.required && !saved, optional: !f.required,
         placeholder: saved ? `Mentve: ${saved}` : '', hint: [saved ? 'Hagyd üresen, ha nem változik.' : '', f.help || ''].filter(Boolean).join(' '), attrs: 'autocomplete="new-password" spellcheck="false"' });
     });
-    const sets = (def.settingFields || []).map((f) => {
+    const setting = (f) => {
       const value = settings[f.key] !== undefined ? settings[f.key] : f.default;
       const t = String(f.type || 'text').toLowerCase();
       const common = { name: `set_${f.key}`, label: f.label, required: !!f.required, optional: !f.required && t !== 'checkbox', hint: f.help || '', value };
@@ -338,9 +338,14 @@
       if (t === 'select') return ui.field({ ...common, type: 'select', options: f.options || [], placeholder: f.required ? undefined : 'Nincs megadva' });
       if (t === 'number') return ui.field({ ...common, type: 'number' });
       return ui.field({ ...common, type: 'text', span: 'all' });
-    });
+    };
+    // what goes back to the shop in a part of its own (also on the client's page, Webshop card)
+    const fields = def.settingFields || [];
+    const sets = fields.filter((f) => !f.feedback).map(setting);
+    const back = fields.filter((f) => f.feedback).map(setting);
     return html`${creds.length ? html`<section class="form-section"><h3>Hozzáférési adatok</h3><p class="small muted">Titkosítva tároljuk, és nem küldjük vissza a böngészőbe.</p><div class="form-grid form-grid--rows">${creds}</div></section>` : ''}
-      ${sets.length ? html`<section class="form-section"><h3>Beállítások</h3><div class="form-grid form-grid--rows">${sets}</div></section>` : ''}`;
+      ${sets.length ? html`<section class="form-section"><h3>Beállítások</h3><div class="form-grid form-grid--rows">${sets}</div></section>` : ''}
+      ${back.length ? html`<section class="form-section"><h3>Visszajelzés a webshopba</h3><p class="small muted">Mit írunk vissza a rendelésre a webshopban a kiszedés indulásakor, csomagoláskor és feladáskor. Az ügyfél adatlapján, a Webshop kártyán is módosítható.</p><div class="form-grid form-grid--rows">${back}</div></section>` : ''}`;
   }
 
   function connectionDialog(defs, clients, conn) {
@@ -392,7 +397,7 @@
     ];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Webshop kapcsolatok', actions: html`<button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új kapcsolat</button>` })}
-      ${ui.notice('A rendelések a webshopokból API-n érkeznek, 10 percenként (MR1). Feladáskor a csomagszám és az állapot visszamegy a webshopba (CS8).', 'info')}
+      ${ui.notice('A rendelések a webshopokból API-n érkeznek, 10 percenként (MR1). Feladáskor a csomagszám és az állapot visszamegy a webshopba (CS8); ha a kapcsolatnál be van állítva, a kiszedés indulásakor és csomagoláskor is.', 'info')}
       ${ui.table({ caption: 'Webshop kapcsolatok', rows: d.items, columns, empty: 'Még nincs webshop kapcsolat.' })}`);
     const byId = (el) => d.items.find((c) => c.id === Number(el.dataset.id));
     ui.bind(root, {

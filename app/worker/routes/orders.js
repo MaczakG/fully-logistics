@@ -23,7 +23,7 @@ import { decryptJson, encryptJson, maskCredentials } from '../lib/crypto.js';
 import { fieldsOf, mergeCredentials, optionList, readSettings } from '../lib/fields.js';
 import { allocate, cancelOrder, createOrder } from '../lib/orders.js';
 import { consumeDraft } from './drafts.js';
-import { importAllProducts, importProducts, listPendingOrders, listPlatforms, syncAll, syncConnection, testConnection } from '../integrations/webshops/index.js';
+import { checkSettings, importAllProducts, importProducts, listPendingOrders, listPlatforms, syncAll, syncConnection, testConnection } from '../integrations/webshops/index.js';
 import { registerJob } from '../cron.js';
 
 registerJob('*/10 * * * *', 'webshops', (env) => syncAll(env));
@@ -187,7 +187,7 @@ export function register(r) {
     if (shop.error) errors.shop_url = shop.error;
     const creds = mergeCredentials(def.credentialFields, body.credentials, {});
     const sets = readSettings(def.settingFields, body.settings, {});
-    Object.assign(errors, creds.errors, sets.errors);
+    Object.assign(errors, creds.errors, sets.errors, checkSettings(def.code, sets.settings));
     if (Object.keys(errors).length) throw badRequest('Ellenőrizd a megjelölt mezőket.', errors);
     const res = await run(db, 'INSERT INTO webshop_connections (client_id, platform, shop_url, credentials, settings, active) VALUES (?, ?, ?, ?, ?, ?)',
       client.id, def.code, shop.url, await encryptJson(ctx.env, creds.credentials), JSON.stringify(sets.settings), body.active === false ? 0 : 1);
@@ -219,7 +219,7 @@ export function register(r) {
     }
     if (body.settings !== undefined) {
       const sets = readSettings(def.settingFields, body.settings, parseJson(cur.settings, {}));
-      Object.assign(errors, sets.errors);
+      Object.assign(errors, sets.errors, checkSettings(def.code, sets.settings));
       changes.settings = JSON.stringify(sets.settings);
     }
     if (Object.keys(errors).length) throw badRequest('Ellenőrizd a megjelölt mezőket.', errors);

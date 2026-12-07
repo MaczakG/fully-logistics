@@ -27,6 +27,7 @@ import { nowIso } from '../lib/time.js';
 import { citiesFor } from '../lib/postcodes.js';
 import { MAX_IMPORT_ROWS, checkArticles, codeValid, saveArticles } from '../lib/articles.js';
 import { PLATFORMS } from '../integrations/webshops/index.js';
+import { feedbackFields, readSettings } from '../integrations/webshops/common.js';
 
 const idOf = (ctx, what) => {
   const n = Number(ctx.params.id);
@@ -81,14 +82,25 @@ const clientRow = async (db, id) => {
   if (!c) throw notFound('Az ügyfél nem található.');
   return bools(c, ['track_lot', 'track_expiry', 'track_serial', 'active']);
 };
+// What goes back to the shop (the settings marked feedback), with their values: the client page's
+// Webshop card edits them (PATCH /api/webshops/:id).
+const feedbackOf = (w) => {
+  const p = PLATFORMS[w.platform];
+  if (!p) return [];
+  let raw = {};
+  try { raw = JSON.parse(w.settings || '{}') || {}; } catch { raw = {}; }
+  const values = readSettings(p.settingFields, raw);
+  return feedbackFields(p.settingFields).map((f) => ({ key: f.key, label: f.short || f.label, type: f.type, help: f.help || '', value: values[f.key] }));
+};
 // The client's page: its data, the settlements of its postcode (the city field's suggestions) and
-// its webshops (the article import from them).
+// its webshops (the article import from them, what goes back to them).
 const clientPageRow = async (db, id) => {
   const c = await clientRow(db, id);
-  const shops = await all(db, `SELECT id, platform, shop_url, active, last_sync_at, products_synced_at, products_error
+  const shops = await all(db, `SELECT id, platform, shop_url, active, settings, last_sync_at, products_synced_at, products_error
     FROM webshop_connections WHERE client_id = ? ORDER BY id`, id);
   return { ...c, cities: c.country === 'HU' ? citiesFor(c.zip) : [],
-    webshops: shops.map((w) => ({ ...w, active: !!w.active, platform_name: (PLATFORMS[w.platform] || {}).name || w.platform })) };
+    webshops: shops.map(({ settings, ...w }) => ({ ...w, active: !!w.active, platform_name: (PLATFORMS[w.platform] || {}).name || w.platform,
+      feedback: feedbackOf({ ...w, settings }) })) };
 };
 
 /* ------------------------------------------------------------ products */

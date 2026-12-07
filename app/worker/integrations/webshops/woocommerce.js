@@ -7,6 +7,8 @@
 // Fulfilment: PUT /wp-json/wc/v3/orders/<id> { status: "completed" }, a customer note
 //   POST /wp-json/wc/v3/orders/<id>/notes { note, customer_note: true }, and optionally the official
 //   Shipment Tracking extension: POST /wp-json/wc-shipment-tracking/v3/orders/<id>/shipment-trackings.
+// Intermediate statuses: PUT /wp-json/wc/v3/orders/<id> { status } when picking starts and when packed
+//   (picking_status, packed_status: a status slug, a plugin's own status too, without "wc-").
 // Articles: GET /wp-json/wc/v3/products (per_page, page; X-WP-TotalPages); a variable product's
 //   variants from /products/<id>/variations, each an article of its own (a variant without its own
 //   SKU shows the parent's: left out). EAN: global_unique_id (WooCommerce 9.2+). The weight and size
@@ -18,7 +20,7 @@
 //   writes the provider to "_vp_woo_pont_provider").
 
 import {
-  WebshopError, commonSettingFields, excerpt, isCod, isoSeconds, joinParts, list, money, orderInput, orderLines, remoteOrder, resolveShipping,
+  WebshopError, checkStageStatuses, commonSettingFields, excerpt, stageStatusFields, isCod, isoSeconds, joinParts, list, money, orderInput, orderLines, remoteOrder, resolveShipping,
 } from './common.js';
 import { budapestDate } from '../../lib/time.js';
 
@@ -40,12 +42,14 @@ export const settingFields = [
     help: 'Vesszővel elválasztva: pending, processing, on-hold, completed. Alapból csak a feldolgozás alatti (processing) rendelések jönnek.' },
   { key: 'pickup_point_meta', label: 'Csomagpont azonosító meta kulcs', type: 'text', required: false, default: '_vp_woo_pont_point_id',
     help: 'A rendelés meta mezője, amelybe a csomagpontválasztó bővítmény az azonosítót írja. A Csomagpontok és Címkék WooCommerce-hez bővítménynél: _vp_woo_pont_point_id.' },
-  { key: 'complete_order', label: 'Rendelés teljesítettre állítása feladáskor', type: 'checkbox', required: false, default: true,
+  { key: 'complete_order', label: 'Rendelés teljesítettre állítása feladáskor', short: 'Feladáskor teljesítettre', type: 'checkbox', required: false, default: true, feedback: true,
     help: 'Feladáskor a rendelés állapota completed lesz (a WooCommerce ilyenkor e-mailt küldhet a vásárlónak).' },
-  { key: 'customer_note', label: 'Vásárlói megjegyzés a csomagszámmal', type: 'checkbox', required: false, default: true,
+  { key: 'customer_note', label: 'Vásárlói megjegyzés a csomagszámmal', short: 'Csomagszám megjegyzésben', type: 'checkbox', required: false, default: true, feedback: true,
     help: 'A csomagszámot és a nyomkövetési linket vásárlói megjegyzésként a rendeléshez írjuk (a vásárló e-mailben is megkapja).' },
-  { key: 'shipment_tracking', label: 'Shipment Tracking bővítmény használata', type: 'checkbox', required: false, default: false,
+  { key: 'shipment_tracking', label: 'Shipment Tracking bővítmény használata', short: 'Shipment Tracking', type: 'checkbox', required: false, default: false, feedback: true,
     help: 'Ha a webshopban fut a hivatalos WooCommerce Shipment Tracking bővítmény, a csomagszámot oda is beírjuk.' },
+  ...stageStatusFields({ example: 'például on-hold, vagy egy bővítmény saját állapota, wc- előtag nélkül',
+    help: ' Ha az állapothoz a WooCommerce e-mailt küld, a vásárló megkapja.' }),
   { key: 'query_auth', label: 'Hitelesítés URL paraméterben', type: 'checkbox', required: false, default: false,
     help: 'Csak akkor kapcsold be, ha a szerver nem engedi át az Authorization fejlécet (Consumer key is missing hiba).' },
   ...commonSettingFields({ codDefault: 'cod', carrierHelp: ', illetve a csomagpont bővítmény szolgáltatójából' }),
@@ -266,7 +270,24 @@ export function connect({ shopUrl, credentials = {}, settings, http }) {
       }
       return { message: 'Teljesítve a WooCommerce-ben.' };
     },
+
+    // Kiszedés indul / Csomagolva: the status the settings name; an order already further on (or
+    // cancelled, completed) is left as it is.
+    async setStage({ remoteId, stage }) {
+      const status = stageStatus(settings, stage);
+      const id = encodeURIComponent(remoteId);
+      const current = await request('order.get', `wc/v3/orders/${id}`);
+      const now = current.data.status;
+      if (now === status) return { status, already: true };
+      if (CANCELLED.includes(now) || now === 'completed') return { status: now, skipped: `a rendelés ${now} állapotú` };
+      await request('order.stage', `wc/v3/orders/${id}`, { method: 'PUT', body: { status } });
+      return { status };
+    },
   };
 }
 
-export const platform = { code: 'woocommerce', name: 'WooCommerce', sorted: true, credentialFields, settingFields, connect };
+const stageStatus = (settings, stage) => String(settings[`${stage}_status`] || '').trim().replace(/^wc-/i, '').toLowerCase();
+
+const checkSettings = (settings) => checkStageStatuses(settings, [...CANCELLED, ...CANCELLED.map((x) => `wc-${x}`)]);
+
+export const platform = { code: 'woocommerce', name: 'WooCommerce', sorted: true, credentialFields, settingFields, checkSettings, connect };

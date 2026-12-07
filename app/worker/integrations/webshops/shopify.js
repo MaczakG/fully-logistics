@@ -18,6 +18,9 @@
 //   Shopify keeps no size. Variants that need no shipping, gift cards and archived products are left out.
 // Fulfilment: order.fulfillmentOrders (those that support CREATE_FULFILLMENT), then one
 //   fulfillmentCreate per assigned location with trackingInfo { company, number, url }.
+// Intermediate statuses: Shopify has no order status of its own for them; with report_progress the
+//   fulfillment orders are marked in progress (fulfillmentOrderReportProgress, with a note) when
+//   picking starts and when the order is packed. Same scope as the fulfilment.
 
 import {
   WebshopError, commonSettingFields, isCod, isoSeconds, joinParts, list, money, orderInput, orderLines, remoteOrder, resolveShipping,
@@ -81,6 +84,14 @@ export const FULFILLMENT_ORDERS_QUERY = `query FlFulfillmentOrders($id: ID!) {
   }
 }`;
 
+export const REPORT_PROGRESS = `mutation FlReportProgress($id: ID!, $progressReport: FulfillmentOrderReportProgressInput) {
+  fulfillmentOrderReportProgress(id: $id, progressReport: $progressReport) {
+    fulfillmentOrder { id status }
+    userErrors { field message }
+  }
+}`;
+const PROGRESS_NOTE = { picking: 'A raktár elkezdte kiszedni a rendelést.', packed: 'A rendelés becsomagolva, a futárra vár.' };
+
 export const FULFILLMENT_CREATE = `mutation FlFulfillmentCreate($fulfillment: FulfillmentInput!) {
   fulfillmentCreate(fulfillment: $fulfillment) {
     fulfillment { id status }
@@ -105,8 +116,10 @@ export const settingFields = [
     help: 'Vesszővel elválasztva: paid, authorized, partially_paid, pending. Az utánvétes rendelések fizetés előtt (pending) is bekerülnek.' },
   { key: 'pickup_point_attribute', label: 'Csomagpont azonosító mező', type: 'text', required: false, default: '',
     help: 'Ha a csomagpontválasztó alkalmazás a rendelés további adatai (note attributes) között adja át a csomagpont azonosítót, add meg a mező nevét.' },
-  { key: 'notify_customer', label: 'Vásárló értesítése feladáskor', type: 'checkbox', required: false, default: true,
+  { key: 'notify_customer', label: 'Vásárló értesítése feladáskor', short: 'Vásárló értesítése', type: 'checkbox', required: false, default: true, feedback: true,
     help: 'A Shopify elküldi a vásárlónak a szállítási értesítőt a csomagszámmal.' },
+  { key: 'report_progress', label: 'Folyamatban jelzés kiszedéskor és csomagoláskor', short: 'Folyamatban jelzés', type: 'checkbox', required: false, default: false, feedback: true,
+    help: 'Amikor a kiszedés elindul, a rendelés teljesítése a Shopifyban Folyamatban lesz; csomagoláskor megjegyzést írunk hozzá. A vásárló ettől nem kap értesítést.' },
   ...commonSettingFields({ codDefault: 'Cash on Delivery (COD), Utánvét' }),
 ];
 
@@ -311,7 +324,25 @@ export function connect({ shopUrl, credentials = {}, settings, http, tokens, sle
       }
       return { message: 'Teljesítve a Shopifyban.' };
     },
+
+    // Kiszedés indul / Csomagolva: every fulfillment order that can take it is marked in progress,
+    // with a note of the step.
+    async setStage({ remoteId, stage }) {
+      const data = await graphql('fulfillment.orders', FULFILLMENT_ORDERS_QUERY, { id: remoteId });
+      if (!data.order) throw new WebshopError('A rendelés nem található a Shopifyban.', { kind: 'data', status: 404 });
+      const open = data.order.fulfillmentOrders.nodes.filter((fo) => (fo.supportedActions || []).some((a) => a.action === 'REPORT_PROGRESS'));
+      if (!open.length) return { status: 'folyamatban', skipped: 'a rendelésnek nincs nyitott teljesítése' };
+      for (const fo of open) {
+        const out = await graphql('fulfillment.progress', REPORT_PROGRESS, { id: fo.id, progressReport: { reasonNotes: PROGRESS_NOTE[stage] } });
+        const errs = out.fulfillmentOrderReportProgress ? out.fulfillmentOrderReportProgress.userErrors : [];
+        if (errs && errs.length) throw new WebshopError(`Shopify: ${errs.map((e) => e.message).join('; ').slice(0, 500)}`, { kind: 'data' });
+      }
+      return { status: 'folyamatban' };
+    },
   };
 }
 
-export const platform = { code: 'shopify', name: 'Shopify', sorted: true, credentialFields, settingFields, connect };
+// Shopify reports progress instead of an order status.
+const wantsStage = (settings) => !!settings.report_progress;
+
+export const platform = { code: 'shopify', name: 'Shopify', sorted: true, credentialFields, settingFields, wantsStage, connect };

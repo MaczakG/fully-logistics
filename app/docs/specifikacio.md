@@ -161,6 +161,7 @@ flowchart LR
 - Rossz hely vagy rossz termék szkennelése: hibaüzenet, nem lehet továbblépni.
 - KS3 / KS4: ha a helyen kevesebb van: hiány rögzítése, a rendszer másik helyet javasol, ha van; a hely megjelenik a műszakvezető Teendők menüpontjában ellenőrzésre.
 - KS5: minden termék a rekeszben: a rekesz a csomagolóhelyre kerül (a csomagolóhely kódját szkenneli), onnan mehet a csomagolásra. Utána a raktáros a listából a következő rendelést választja.
+- Webshop visszajelzés: amikor a raktáros kiválasztja a rendelést (KS1), a webshopban a rendelés a beállított állapotot kapja (például „Kiszedés alatt”); Shopify-nál „folyamatban” jelzést. Ügyfelenként, webshop kapcsolatonként állítható (az ügyfél adatlapján, a Webshop kártyán); üresen nem küldjük. A raktáros nem vár a webshopra: ha az nem elérhető, a szinkron később újrapróbálja.
 - A kiszedés képernyőin **Kilépés** gomb: a kiszedés nyitva marad, a Kiszedésbe visszalépve onnan folytatódik.
 - **Rekeszek** (asztali menü, Folyamatok > Rekeszek): minden rekesz az állapotával (Szabad · Kiszedés alatt · Csomagolásra vár · Áru van benne, rendelés nélkül), a benne lévő rendeléssel, kiszedéssel, raktárossal, kiszedett / rendelt és kiszedésre váró darabszámmal. Egy rekeszt megnyitva a rendelés tételei **egy táblázatban**: cikk, rendelt, kiszedve, kiszedésre vár, honnan kell még kiszedni, állapot (Kiszedésre vár · Kiszedve · Hiány, nincs készlet); elöl a még kiszedésre várók. Új rekeszek tartományként vehetők fel (pl. R-001 … R-020).
 
@@ -191,6 +192,7 @@ flowchart LR
 - CS6: futárcímke generálása a futár API-ján a számolt súllyal, és nyomtatása. **A futárcímke azonosítóját (csomagszám) a rendeléshez menteni kell** – erre épül a visszáru azonosítása (VR2). Több csomag esetén csomagonként külön címke és azonosító.
 - CS7: a csomag a futár szerinti kiadóhelyre kerül; átadáskor a csomagok szkennelése, futáronkénti átadási lista (PDF), aláírás.
 - CS8: a rendelés „Feladva”; a státusz és a csomagszám automatikusan visszamegy a webshopnak.
+- Webshop visszajelzés csomagoláskor: a kiadóhely szkennelésekor (CS7) a rendelés a webshopban a „csomagolva” állapotot kapja, ha a kapcsolatnál be van állítva. Mit írunk vissza (a köztes állapotok, a feladás, a vásárló értesítése), az ügyfél adatlapján, a Webshop kártyán módosítható. Törölt vagy már feladott rendelés állapotát nem írjuk felül, és olyan állapot nem adható meg, amely a webshopban törölt rendelést jelent.
 - Napi zárás: a 14:00-ig beérkezett rendelés aznap feladásra kerül; a később beérkezettek a következő munkanapra.
 - Rendelés törlése a webshopból: kiszedés előtt a foglalás felszabadul; kiszedés után Teendők + visszatárolás.
 
