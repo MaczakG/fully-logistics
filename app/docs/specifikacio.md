@@ -104,6 +104,7 @@ flowchart LR
 - BT4 / BT8: hely szkennelése; ha eltér a javaslattól, figyelmeztetés, megerősítéssel elfogadható.
 - BT9: a készlet a helyre kerül, állapota „Elérhető”.
 - Betárolási határidő: **beérkezéstől számított 24 óra**; a lejáró és lejárt tételek kiemelve a betárolási listában.
+- **Csomagolóanyag betárolása** (asztali gépen): a beszerzett csomagolóanyag is BT-vel kerül a helyére. A beszállító olyan partner, akinek a típusa **Csomagolóanyag-beszállító** (Ügyfelek; rendelésnél, átvételnél és számlázásnál nem választható). A Betárolás oldal „Csomagolóanyag betárolása” gombjával: beszállító, majd soronként a csomagolóanyag, a mennyiség és a csomagolóanyag-hely (alapból a csomagolóanyag mostani helye; másik, üres csomagolóanyag-hely is választható, más csomagolóanyag helye nem). A BT azonnal „Betárolva”, a mennyiség a hely készletéhez adódik; a BT adatlapján a sorok, a Rendeléstörténetben a többi BT között.
 
 ---
 
@@ -255,7 +256,7 @@ flowchart LR
 
 **Cikktörzs:** a cikktörzset az ügyfél adja meg: az ügyfélportál Cikkek oldalán egyenként, vagy egyszerre CSV fájlból (az ügyféltől kapott fájlt a műszakvezető is importálhatja). **Kötelező a cikkszám és a megnevezés**; minden más adat (vonalkód, tárolási mód, súly, teli raklap és doboz mennyisége, méret) megadható, de nem kötelező. Ha a fájlban szereplő cikkszám már megvan, a cikk megnevezése és a kitöltött adatai frissülnek. Ami hiányzik, azt a raktár pótolja: a súlyt a BT1 előtt mérjük, a teli raklap és doboz mennyiségét a raktáros írja be (BT2), az EAN nélküli cikk saját kispolcra kerül.
 
-**Csomagolóanyag-törzs:** egyenként a Csomagolóanyagok oldalon, vagy egyszerre CSV fájlból (Importálás, pl. a beszállító árlistájából). **Kötelező a megnevezés**, új csomagolóanyagnál a típus is (Doboz; Boríték, tasak; Töltőanyag). Ha a megnevezés már megvan (kis- és nagybetű mindegy), csak a kitöltött oszlopok frissülnek (méret, súly, nettó listaár, raktárhely, készlet, aktív). A raktárhely csomagolóanyag-hely kódja: ha nincs ilyen hely, létrejön; polc vagy más csomagolóanyag helye nem adható meg. Az import előbb ellenőriz (hibás sorok, figyelmeztetések), rögzíteni csak utána lehet.
+**Csomagolóanyag-törzs:** egyenként a Csomagolóanyagok oldalon, vagy egyszerre CSV fájlból (Importálás, pl. a beszállító árlistájából). **Kötelező a megnevezés**, új csomagolóanyagnál a típus is (Doboz; Boríték, tasak; Töltőanyag). Ha a megnevezés már megvan (kis- és nagybetű mindegy), csak a kitöltött oszlopok frissülnek (méret, súly, nettó listaár, raktárhely, készlet, aktív). A raktárhely csomagolóanyag-hely kódja: ha nincs ilyen hely, létrejön; polc vagy más csomagolóanyag helye nem adható meg. Az import előbb ellenőriz (hibás sorok, figyelmeztetések), rögzíteni csak utána lehet. A csomagolóanyag helye a listában a **Hely és készlet** gombbal szerkeszthető: soronként hely és darabszám; egy anyag több helyen is lehet, áthelyezéshez a hely átírható, a törölt sor helye felszabadul. A beszerzett anyag a Csomagolóanyag betárolásával (BT) kerül a helyére.
 
 | Hol | Mező / beállítás | Mire hat |
 |---|---|---|
@@ -265,6 +266,7 @@ flowchart LR
 | Cikk | kispolc minimum (db), kispolc feltöltési mennyiség (db) | automatikus utántöltés (ÁTT1) |
 | Vonalkód | kód, típus (EAN-13, EAN-8, ITF-14 gyűjtőkarton), cikk; egy cikkhez több is | azonosítás ügyfél + kód alapján |
 | Csomagolóanyag-törzs | doboz / boríték, tasak / töltőanyag, megnevezés, méret, súly (g), nettó listaár, raktárhely; készlet helyenként; CSV import | csomag súlya, anyagfelhasználás (CS5) |
+| Ügyfél | partner típusa: Ügyfél vagy Csomagolóanyag-beszállító (cikkel, bizonylattal rendelkező ügyfél nem lehet beszállító) | a beszállító csak a csomagolóanyag betárolásánál választható |
 | Ügyfél | LOT / lejárat / sorozatszám kezelése (be/ki) | bekérés átvételkor, FEFO foglalás |
 | Felhasználó | „Szabad áttárolás” jog (igen/nem) | SZ1 |
 | Felhasználó | műszakvezetői jogkör | ismeretlen kód hozzárendelése (ÁT5), Teendők |

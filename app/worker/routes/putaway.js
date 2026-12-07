@@ -3,7 +3,11 @@
 //   GET  /api/putaways?client_id=&q=&state=open|closed|all  the BT documents (one per receipt or return), the open ones
 //                                                         by default: the deadline first, how many items are stored
 //   GET  /api/putaways/:id                                one BT: its items (the article lines), their pallets and
-//                                                         boxes, where they went, and the putaway movements
+//                                                         boxes, where they went, and the putaway movements; a
+//                                                         packaging BT its packaging lines
+//   POST /api/putaways/packaging { client_id, lines: [{ packaging_id, qty, location_id }] }   packaging from a
+//                                                         supplier (a partner of kind packaging) onto packaging
+//                                                         locations, on the desktop in one go: the BT is stored
 //   GET  /api/putaway?client_id=&q=                       the handheld list: items still to label or store, labelled units
 //                                                         on the putaway zone; the deadline (24 h from arrival) first
 //   GET  /api/putaway/:id                                 one item, with the pick face suggestion for pieces (BT6, BT7)
@@ -42,15 +46,20 @@ const ITEM_SQL = `SELECT pi.*, p.sku, p.name, p.photo_id, p.weight_g, p.storage_
   LEFT JOIN return_lines xl ON pi.source_type = 'return' AND xl.id = pi.source_id LEFT JOIN returns rt ON rt.id = xl.return_id`;
 
 // A BT document: its client, its source (receipt or return) and the figures of its items, an item
-// being an article with one LOT (the lines of one article and LOT count once).
+// being an article with one LOT (the lines of one article and LOT count once). A packaging BT
+// (source 'packaging') has packaging lines instead, stored when it is made.
+const PACKAGING_LINES = '(SELECT COUNT(*) FROM putaway_packaging WHERE putaway_id = pw.id)';
 const DOC_SQL = `SELECT pw.*, c.code AS client_code, c.name AS client_name, COALESCE(r.number, rt.number, '') AS source_number,
+    (SELECT name FROM users WHERE id = pw.created_by) AS created_by_name,
     (SELECT MIN(deadline_at) FROM putaway_items WHERE putaway_id = pw.id AND status = 'waiting') AS deadline_at,
     (SELECT MIN(received_on) FROM putaway_items WHERE putaway_id = pw.id) AS received_on,
-    (SELECT COUNT(DISTINCT product_id || '|' || lot) FROM putaway_items WHERE putaway_id = pw.id) AS items,
-    (SELECT COUNT(DISTINCT product_id || '|' || lot) FROM putaway_items WHERE putaway_id = pw.id)
+    (SELECT COUNT(DISTINCT product_id || '|' || lot) FROM putaway_items WHERE putaway_id = pw.id) + ${PACKAGING_LINES} AS items,
+    (SELECT COUNT(DISTINCT product_id || '|' || lot) FROM putaway_items WHERE putaway_id = pw.id) + ${PACKAGING_LINES}
       - (SELECT COUNT(DISTINCT product_id || '|' || lot) FROM putaway_items WHERE putaway_id = pw.id AND status <> 'stored') AS stored,
-    (SELECT GROUP_CONCAT(t, ', ') FROM (SELECT DISTINCT p.sku || ' ' || p.name AS t FROM putaway_items pi JOIN products p ON p.id = pi.product_id
-      WHERE pi.putaway_id = pw.id ORDER BY pi.id)) AS articles,
+    COALESCE((SELECT GROUP_CONCAT(t, ', ') FROM (SELECT DISTINCT p.sku || ' ' || p.name AS t FROM putaway_items pi JOIN products p ON p.id = pi.product_id
+      WHERE pi.putaway_id = pw.id ORDER BY pi.id)),
+      (SELECT GROUP_CONCAT(t, ', ') FROM (SELECT DISTINCT p.name AS t FROM putaway_packaging pp JOIN packaging p ON p.id = pp.packaging_id
+      WHERE pp.putaway_id = pw.id ORDER BY pp.id))) AS articles,
     (SELECT COUNT(*) FROM putaway_items pi JOIN products p ON p.id = pi.product_id WHERE pi.putaway_id = pw.id AND pi.status = 'waiting' AND COALESCE(p.weight_g, 0) = 0) AS no_weight,
     (SELECT COALESCE(SUM(qty - done_qty), 0) FROM putaway_items WHERE putaway_id = pw.id AND unit_type <> 'piece' AND status = 'waiting') AS to_label,
     (SELECT COUNT(DISTINCT s.unit_id) FROM stock s JOIN putaway_items pi ON pi.id = s.putaway_item_id
@@ -178,8 +187,9 @@ export function register(r) {
       // the number, the receipt or return, an article of it, a unit label of it
       where.push(`(pw.number LIKE ? OR r.number LIKE ? OR rt.number LIKE ?
         OR EXISTS (SELECT 1 FROM putaway_items pi JOIN products p ON p.id = pi.product_id WHERE pi.putaway_id = pw.id AND (p.sku LIKE ? OR p.name LIKE ?))
-        OR EXISTS (SELECT 1 FROM stock s JOIN putaway_items pi ON pi.id = s.putaway_item_id JOIN units u ON u.id = s.unit_id WHERE pi.putaway_id = pw.id AND u.code LIKE ?))`);
-      args.push(...Array(6).fill(`%${q}%`));
+        OR EXISTS (SELECT 1 FROM stock s JOIN putaway_items pi ON pi.id = s.putaway_item_id JOIN units u ON u.id = s.unit_id WHERE pi.putaway_id = pw.id AND u.code LIKE ?)
+        OR EXISTS (SELECT 1 FROM putaway_packaging pp JOIN packaging p ON p.id = pp.packaging_id WHERE pp.putaway_id = pw.id AND p.name LIKE ?))`);
+      args.push(...Array(7).fill(`%${q}%`));
     }
     const items = await all(ctx.env.DB, `SELECT * FROM (${DOC_SQL}${where.length ? ` WHERE ${where.join(' AND ')}` : ''})
       ORDER BY status = 'stored', deadline_at, number LIMIT 1000`, ...args);
@@ -200,7 +210,52 @@ export function register(r) {
     }
     const ids = items.map((it) => it.id);
     const movements = ids.length ? await all(db, `${MOVES_SQL} WHERE m.ref_type = 'putaway_item' AND m.ref_id IN (${ids.map(() => '?').join(', ')}) ORDER BY m.id`, ...ids) : [];
-    return { doc, items, movements };
+    const packaging = await all(db, `SELECT pp.id, pp.packaging_id, pp.qty, p.name, p.kind, p.size, l.code AS location_code
+      FROM putaway_packaging pp JOIN packaging p ON p.id = pp.packaging_id JOIN locations l ON l.id = pp.location_id WHERE pp.putaway_id = ? ORDER BY pp.id`, doc.id);
+    return { doc, items, movements, packaging };
+  }, { roles: STAFF });
+
+  // Packaging from a supplier: each line a packaging, how many, and the packaging location it goes
+  // onto (its own place, or a free one). The BT is made stored, the count added to the place.
+  r.post('/api/putaways/packaging', async (ctx) => {
+    const db = ctx.env.DB;
+    const body = await ctx.body();
+    const fields = {};
+    const client = await first(db, 'SELECT id, name, kind, active FROM clients WHERE id = ?', Number(body.client_id) || 0);
+    if (!client || client.kind !== 'packaging' || !client.active) fields.client_id = 'Válassz csomagolóanyag-beszállítót.';
+    const rows = Array.isArray(body.lines) ? body.lines : [];
+    if (!rows.length) throw badRequest('Adj meg legalább egy csomagolóanyagot.', fields);
+    if (rows.length > 50) throw badRequest('Egy betárolásban legfeljebb 50 sor lehet.', fields);
+    const lines = [];
+    const placed = new Map(); // location id -> packaging id of this BT
+    for (const [i, row] of rows.entries()) {
+      const pkg = await first(db, 'SELECT id, name, active FROM packaging WHERE id = ?', Number(row && row.packaging_id) || 0);
+      if (!pkg || !pkg.active) { fields[`packaging_id_${i}`] = 'Válassz csomagolóanyagot.'; continue; }
+      const qty = Number(row.qty);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 10000000) { fields[`qty_${i}`] = 'Egész szám, legalább 1.'; continue; }
+      const loc = await first(db, 'SELECT id, code, kind, active FROM locations WHERE id = ?', Number(row.location_id) || 0);
+      if (!loc || loc.kind !== 'packaging' || !loc.active) { fields[`location_id_${i}`] = 'Válassz csomagolóanyag-helyet.'; continue; }
+      const other = await first(db, 'SELECT p.name FROM packaging_stock s JOIN packaging p ON p.id = s.packaging_id WHERE s.location_id = ? AND s.packaging_id <> ?', loc.id, pkg.id);
+      if (other) { fields[`location_id_${i}`] = `Ezen a helyen ${other.name} van.`; continue; }
+      if (placed.has(loc.id) && placed.get(loc.id) !== pkg.id) { fields[`location_id_${i}`] = 'Erre a helyre ebben a betárolásban már más csomagolóanyag kerül.'; continue; }
+      placed.set(loc.id, pkg.id);
+      lines.push({ pkg, qty, loc });
+    }
+    if (Object.keys(fields).length) throw badRequest('Ellenőrizd a megjelölt mezőket.', fields);
+    const number = await nextNumber(db, 'BT');
+    const doc = `(SELECT id FROM putaways WHERE number = ?)`;
+    await batch(db, [
+      stmt(db, `INSERT INTO putaways (number, client_id, source_type, source_id, status, done_at, created_by) VALUES (?, ?, 'packaging', 0, 'stored', ?, ?)`,
+        number, client.id, nowIso(), ctx.user.id),
+      ...lines.flatMap((l) => [
+        stmt(db, `INSERT INTO putaway_packaging (putaway_id, packaging_id, location_id, qty) VALUES (${doc}, ?, ?, ?)`, number, l.pkg.id, l.loc.id, l.qty),
+        stmt(db, 'INSERT INTO packaging_stock (location_id, packaging_id, qty) VALUES (?, ?, ?) ON CONFLICT (location_id) DO UPDATE SET qty = qty + excluded.qty', l.loc.id, l.pkg.id, l.qty),
+      ]),
+    ]);
+    const id = (await first(db, 'SELECT id FROM putaways WHERE number = ?', number)).id;
+    await audit(ctx, { module: 'putaway', action: 'packaging', entity: 'putaway', entityId: id,
+      summary: `${number} ${client.name}: ${lines.map((l) => `${l.pkg.name} ${l.qty} db → ${l.loc.code}`).join(', ')}` });
+    return { id, number };
   }, { roles: STAFF });
 
   /* ---------------- the handheld list */

@@ -7,19 +7,19 @@
 //   POST /api/products/:id/barcodes · DELETE /api/barcodes/:id         (shift lead: new code, ÁT5)
 //   GET /api/products/find?client_id=&code= | &q=                      scan or search (handheld)
 //   GET POST /api/locations · POST /api/locations/bulk · PATCH DELETE /api/locations/:id
-//   GET POST /api/packaging · PATCH /api/packaging/:id · PUT /api/packaging/:id/stock
+//   GET POST /api/packaging · PATCH /api/packaging/:id · PUT /api/packaging/:id/locations   its places and the count on each
 //   POST /api/packaging/import       CSV, preview=1 checks, preview=0 saves (new or updated by name)
 //
 // Staff may read; the shift lead and the administrator change master data. The article master
 // (cikktörzs) comes from the client: a portal user reads, adds, edits and imports its own articles
 // (only the article number and the name are required) and adds their codes.
 
-import { all, first, run } from '../lib/db.js';
+import { all, batch, first, run, stmt } from '../lib/db.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
 import { EVERYONE, LEADS, STAFF, clientScope } from '../lib/perm.js';
-import { BARCODE_TYPES, CURRENCIES, FX_RATE_TYPES, LOCATION_KINDS, PACKAGING_IMPORT_COLUMNS, PACKAGING_KINDS, PRODUCT_IMPORT_COLUMNS, STORAGE_MODES } from '../lib/constants.js';
+import { BARCODE_TYPES, CLIENT_KINDS, CURRENCIES, FX_RATE_TYPES, LOCATION_KINDS, PACKAGING_IMPORT_COLUMNS, PACKAGING_KINDS, PRODUCT_IMPORT_COLUMNS, STORAGE_MODES } from '../lib/constants.js';
 import { spreadOf } from '../lib/fx.js';
 import { readUpload, storeFile } from '../lib/files.js';
 import { normalizeHeader, parseCsv } from '../lib/csv.js';
@@ -48,6 +48,8 @@ const bools = (row, keys) => { for (const k of keys) if (k in row) row[k] = !!ro
 const CLIENT = {
   code: { type: 'str', required: true, max: 20 },
   name: { type: 'str', required: true, max: 200 },
+  // a client, or a packaging supplier (its BT brings packaging; it stays off the client pickers)
+  kind: { type: 'enum', values: Object.keys(CLIENT_KINDS), default: 'client' },
   email: { type: 'email', default: '' },
   phone: { type: 'str', max: 40, default: '' },
   track_lot: { type: 'bool', default: false },
@@ -393,11 +395,11 @@ export function register(r) {
     d.code = d.code.toUpperCase();
     if (await first(ctx.env.DB, 'SELECT id FROM clients WHERE code = ?', d.code)) throw conflict('Ez az ügyfélkód már foglalt.', { code: 'Foglalt kód.' });
     await checkCurrency(ctx, d);
-    const res = await run(ctx.env.DB, `INSERT INTO clients (code, name, email, phone, track_lot, track_expiry, track_serial, active, notes,
+    const res = await run(ctx.env.DB, `INSERT INTO clients (code, name, kind, email, phone, track_lot, track_expiry, track_serial, active, notes,
         billing_name, tax_number, eu_vat_number, country, zip, city, address, billing_email, currency, fx_rate_type)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.code, d.name, d.email, d.phone, d.track_lot ? 1 : 0, d.track_expiry ? 1 : 0, d.track_serial ? 1 : 0, d.active ? 1 : 0, d.notes,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.code, d.name, d.kind || 'client', d.email, d.phone, d.track_lot ? 1 : 0, d.track_expiry ? 1 : 0, d.track_serial ? 1 : 0, d.active ? 1 : 0, d.notes,
     d.billing_name, d.tax_number, d.eu_vat_number, (d.country || 'HU').toUpperCase(), d.zip, d.city, d.address, d.billing_email, d.currency || 'HUF', d.fx_rate_type || 'mid');
-    await audit(ctx, { module: 'clients', action: 'create', entity: 'client', entityId: res.meta.last_row_id, summary: `Új ügyfél: ${d.name}` });
+    await audit(ctx, { module: 'clients', action: 'create', entity: 'client', entityId: res.meta.last_row_id, summary: `Új ${d.kind === 'packaging' ? 'csomagolóanyag-beszállító' : 'ügyfél'}: ${d.name}` });
     return clientRow(ctx.env.DB, res.meta.last_row_id);
   }, { roles: LEADS });
   r.patch('/api/clients/:id', async (ctx) => {
@@ -410,6 +412,11 @@ export function register(r) {
       if (await first(ctx.env.DB, 'SELECT id FROM clients WHERE code = ? AND id <> ?', d.code, id)) throw conflict('Ez az ügyfélkód már foglalt.', { code: 'Foglalt kód.' });
     }
     if (d.country !== undefined) d.country = (d.country || 'HU').toUpperCase();
+    // a client with goods, receipts or orders stays a client
+    if (d.kind === 'packaging' && current.kind !== 'packaging' && (await first(ctx.env.DB, `SELECT (SELECT COUNT(*) FROM products WHERE client_id = ?)
+      + (SELECT COUNT(*) FROM receipts WHERE client_id = ?) + (SELECT COUNT(*) FROM orders WHERE client_id = ?) + (SELECT COUNT(*) FROM returns WHERE client_id = ?) AS n`, id, id, id, id)).n) {
+      throw conflict('Ennek az ügyfélnek már vannak cikkei vagy bizonylatai, nem lehet csomagolóanyag-beszállító.', { kind: 'Vannak cikkei vagy bizonylatai.' });
+    }
     // A Hungarian postcode fills in the city, unless the city already matches it.
     if (d.zip !== undefined && (d.country || current.country) === 'HU') {
       const cities = citiesFor(d.zip);
@@ -654,8 +661,11 @@ export function register(r) {
   /* ---------------- packaging */
   r.get('/api/packaging', async (ctx) => ({
     items: (await all(ctx.env.DB, `SELECT p.*, (SELECT GROUP_CONCAT(l.code, ' ') FROM packaging_stock s JOIN locations l ON l.id = s.location_id WHERE s.packaging_id = p.id) AS locations,
-      (SELECT COALESCE(SUM(qty), 0) FROM packaging_stock WHERE packaging_id = p.id) AS qty FROM packaging p ORDER BY p.active DESC, p.kind, p.name`))
-      .map((p) => ({ ...p, active: !!p.active })),
+      (SELECT COALESCE(SUM(qty), 0) FROM packaging_stock WHERE packaging_id = p.id) AS qty,
+      (SELECT json_group_array(json_object('location_id', x.location_id, 'code', x.code, 'qty', x.qty)) FROM (SELECT s.location_id, l.code, s.qty
+        FROM packaging_stock s JOIN locations l ON l.id = s.location_id WHERE s.packaging_id = p.id ORDER BY l.code) x) AS places
+      FROM packaging p ORDER BY p.active DESC, p.kind, p.name`))
+      .map((p) => ({ ...p, active: !!p.active, places: JSON.parse(p.places || '[]') })),
   }));
   r.post('/api/packaging', async (ctx) => {
     const d = validate(await ctx.body(), PACKAGING);
@@ -671,19 +681,38 @@ export function register(r) {
     await update(ctx.env.DB, 'packaging', id, d);
     return first(ctx.env.DB, 'SELECT * FROM packaging WHERE id = ?', id);
   }, { roles: LEADS });
-  // The packaging kept at a location (of kind packaging) and how many there are.
-  r.put('/api/packaging/:id/stock', async (ctx) => {
+  // The places of a packaging (locations of kind packaging) and how many are on each: the whole
+  // list, as the Hely és készlet dialog saves it. A place left out is given up, a new one taken; a
+  // place holds one packaging. Errors are per row (location_id_<i>, qty_<i>).
+  r.put('/api/packaging/:id/locations', async (ctx) => {
     const db = ctx.env.DB;
     const id = idOf(ctx, 'A csomagolóanyag');
     const p = await first(db, 'SELECT * FROM packaging WHERE id = ?', id);
     if (!p) throw notFound('A csomagolóanyag nem található.');
-    const d = validate(await ctx.body(), { location_id: { type: 'id', required: true }, qty: { type: 'int', min: 0, max: 10000000, required: true } });
-    const l = await first(db, 'SELECT * FROM locations WHERE id = ?', d.location_id);
-    if (!l || l.kind !== 'packaging') throw badRequest('Csomagolóanyag-helyet válassz.', { location_id: 'Csomagolóanyag típusú hely kell.' });
-    const other = await first(db, 'SELECT packaging_id FROM packaging_stock WHERE location_id = ? AND packaging_id <> ?', d.location_id, id);
-    if (other) throw conflict('Ezen a helyen más csomagolóanyag van.', { location_id: 'Foglalt hely.' });
-    await run(db, 'INSERT INTO packaging_stock (location_id, packaging_id, qty) VALUES (?, ?, ?) ON CONFLICT (location_id) DO UPDATE SET qty = excluded.qty', d.location_id, id, d.qty);
-    await audit(ctx, { module: 'packaging', action: 'stock', entity: 'packaging', entityId: id, summary: `${p.name}: ${l.code} = ${d.qty} db` });
+    const rows = (await ctx.body()).locations;
+    if (!Array.isArray(rows) || rows.length > 20) throw badRequest('Legfeljebb 20 hely adható meg.');
+    const fields = {};
+    const list = [];
+    for (const [i, row] of rows.entries()) {
+      const loc = Number(row && row.location_id);
+      const qty = row && row.qty !== null && row.qty !== '' ? Number(row.qty) : NaN;
+      if (!Number.isInteger(loc) || loc < 1) { fields[`location_id_${i}`] = 'Válassz helyet.'; continue; }
+      if (!Number.isInteger(qty) || qty < 0 || qty > 10000000) { fields[`qty_${i}`] = 'Egész szám, 0 vagy több.'; continue; }
+      if (list.some((x) => x.loc === loc)) { fields[`location_id_${i}`] = 'Ez a hely már szerepel.'; continue; }
+      const l = await first(db, 'SELECT code, kind FROM locations WHERE id = ?', loc);
+      if (!l || l.kind !== 'packaging') { fields[`location_id_${i}`] = 'Csomagolóanyag-hely kell.'; continue; }
+      const other = await first(db, 'SELECT p.name FROM packaging_stock s JOIN packaging p ON p.id = s.packaging_id WHERE s.location_id = ? AND s.packaging_id <> ?', loc, id);
+      if (other) { fields[`location_id_${i}`] = `Ezen a helyen ${other.name} van.`; continue; }
+      list.push({ loc, qty, code: l.code });
+    }
+    if (Object.keys(fields).length) throw badRequest('Ellenőrizd a megjelölt sorokat.', fields);
+    const keep = list.map((x) => x.loc);
+    await batch(db, [
+      stmt(db, `DELETE FROM packaging_stock WHERE packaging_id = ?${keep.length ? ` AND location_id NOT IN (${keep.map(() => '?').join(', ')})` : ''}`, id, ...keep),
+      ...list.map((x) => stmt(db, 'INSERT INTO packaging_stock (location_id, packaging_id, qty) VALUES (?, ?, ?) ON CONFLICT (location_id) DO UPDATE SET qty = excluded.qty', x.loc, id, x.qty)),
+    ]);
+    await audit(ctx, { module: 'packaging', action: 'stock', entity: 'packaging', entityId: id,
+      summary: `${p.name}: ${list.length ? list.map((x) => `${x.code} ${x.qty} db`).join(', ') : 'nincs helye'}` });
     return { ok: true };
   }, { roles: LEADS });
 }

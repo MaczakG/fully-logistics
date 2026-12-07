@@ -99,7 +99,7 @@ export const ROUTE_PERMS = {
   'GET /api/locations': 'locations.view', 'POST /api/locations': 'locations.create', 'POST /api/locations/bulk': 'locations.create',
   'PATCH /api/locations/:id': 'locations.edit', 'DELETE /api/locations/:id': 'locations.delete',
   'GET /api/packaging': 'packaging.view', 'POST /api/packaging': 'packaging.create', 'PATCH /api/packaging/:id': 'packaging.edit',
-  'PUT /api/packaging/:id/stock': 'packaging.edit', 'POST /api/packaging/import': 'packaging.edit',
+  'PUT /api/packaging/:id/locations': 'packaging.edit', 'POST /api/packaging/import': 'packaging.edit',
   'GET /api/clients/:id/notifications': 'notifications.view', 'PUT /api/clients/:id/notifications': 'notifications.edit',
   'GET /api/clients/:id/notifications/:kind/sample': 'notifications.send', 'POST /api/clients/:id/notifications/:kind/send': 'notifications.send',
 
@@ -118,7 +118,7 @@ export const ROUTE_PERMS = {
   'GET /api/putaways': 'putaway.view', 'GET /api/putaways/:id': 'putaway.view', 'GET /api/putaway': 'putaway.view', 'GET /api/putaway/:id': 'putaway.view',
   'POST /api/putaway/:id/labels': 'putaway.work', 'POST /api/units/:id/broken': 'putaway.work', 'POST /api/putaway/:id/units': 'putaway.work',
   'POST /api/units/scan': 'putaway.work', 'POST /api/units/:id/store': 'putaway.work', 'POST /api/putaway/:id/product': 'putaway.work',
-  'POST /api/putaway/:id/store': 'putaway.work',
+  'POST /api/putaway/:id/store': 'putaway.work', 'POST /api/putaways/packaging': 'putaway.work',
 
   'GET /api/orders': 'orders.view', 'GET /api/orders/:id': 'orders.view', 'POST /api/orders': 'orders.create',
   'POST /api/orders/:id/allocate': 'orders.allocate', 'POST /api/orders/:id/cancel': 'orders.cancel',

@@ -20,12 +20,15 @@ const SOURCES = {
       r.delivery_note AS ref, '' AS article, (SELECT COUNT(*) FROM receipt_lines WHERE receipt_id = r.id) AS qty, 'line' AS qty_unit, u.name AS user_name
     FROM receipts r JOIN clients c ON c.id = r.client_id LEFT JOIN users u ON u.id = r.created_by`,
   BT: `SELECT 'BT', pw.id, pw.number, pw.client_id, c.name, pw.status, pw.status = 'stored', pw.created_at,
-      COALESCE(CASE pw.source_type WHEN 'receipt' THEN (SELECT number FROM receipts WHERE id = pw.source_id) ELSE (SELECT number FROM returns WHERE id = pw.source_id) END, ''),
-      (SELECT GROUP_CONCAT(t, ', ') FROM (SELECT DISTINCT p.sku || ' ' || p.name AS t FROM putaway_items pi JOIN products p ON p.id = pi.product_id
+      COALESCE(CASE pw.source_type WHEN 'receipt' THEN (SELECT number FROM receipts WHERE id = pw.source_id) WHEN 'return' THEN (SELECT number FROM returns WHERE id = pw.source_id) END, ''),
+      COALESCE((SELECT GROUP_CONCAT(t, ', ') FROM (SELECT DISTINCT p.sku || ' ' || p.name AS t FROM putaway_items pi JOIN products p ON p.id = pi.product_id
         WHERE pi.putaway_id = pw.id ORDER BY pi.id)),
-      (SELECT COUNT(DISTINCT product_id || '|' || lot) FROM putaway_items WHERE putaway_id = pw.id), 'line',
-      (SELECT u.name FROM movements m JOIN users u ON u.id = m.user_id JOIN putaway_items pi ON pi.id = m.ref_id
-        WHERE m.ref_type = 'putaway_item' AND pi.putaway_id = pw.id ORDER BY m.id DESC LIMIT 1)
+        (SELECT GROUP_CONCAT(t, ', ') FROM (SELECT DISTINCT p.name AS t FROM putaway_packaging pp JOIN packaging p ON p.id = pp.packaging_id
+        WHERE pp.putaway_id = pw.id ORDER BY pp.id))),
+      (SELECT COUNT(DISTINCT product_id || '|' || lot) FROM putaway_items WHERE putaway_id = pw.id)
+        + (SELECT COUNT(*) FROM putaway_packaging WHERE putaway_id = pw.id), 'line',
+      COALESCE((SELECT u.name FROM movements m JOIN users u ON u.id = m.user_id JOIN putaway_items pi ON pi.id = m.ref_id
+        WHERE m.ref_type = 'putaway_item' AND pi.putaway_id = pw.id ORDER BY m.id DESC LIMIT 1), (SELECT name FROM users WHERE id = pw.created_by))
     FROM putaways pw JOIN clients c ON c.id = pw.client_id`,
   R: `SELECT 'R', o.id, o.number, o.client_id, c.name, o.status, o.status IN ('shipped', 'cancelled'), o.created_at,
       o.external_number, '', (SELECT COALESCE(SUM(qty), 0) FROM order_lines WHERE order_id = o.id), 'piece', o.customer_name

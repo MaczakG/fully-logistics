@@ -59,14 +59,29 @@ test('locations: bulk with preview, dedicated pick face only for a pick face', a
   assert.equal((await admin.del('/api/locations/10')).status, 409, 'it has stock');
 });
 
-test('packaging: kept at a packaging location', async () => {
+test('packaging: kept at packaging locations, moved or given up on its Hely és készlet dialog', async () => {
   const box = ok(await admin.post('/api/packaging', { kind: 'box', name: 'Doboz L', size: '40x30x20', weight_g: 350 }));
-  assert.equal((await admin.put(`/api/packaging/${box.id}/stock`, { location_id: 20, qty: 10 })).status, 400, 'not a packaging location');
-  assert.equal((await admin.put(`/api/packaging/${box.id}/stock`, { location_id: 7, qty: 10 })).status, 409, 'Doboz S is there');
+  const put = (locations, who = admin) => who.put(`/api/packaging/${box.id}/locations`, { locations });
+  let r = await put([{ location_id: 20, qty: 10 }]);
+  assert.equal(r.status, 400);
+  assert.match(r.data.error.fields.location_id_0, /Csomagolóanyag-hely/, 'not a packaging location');
+  r = await put([{ location_id: 7, qty: 10 }]);
+  assert.match(r.data.error.fields.location_id_0, /Doboz S/, 'Doboz S is there');
   ok(await admin.post('/api/locations', { code: 'ANYAG-02', kind: 'packaging' }));
-  const loc = (await srv.query("SELECT id FROM locations WHERE code = 'ANYAG-02'"))[0].id;
-  ok(await admin.put(`/api/packaging/${box.id}/stock`, { location_id: loc, qty: 80 }));
-  assert.equal(ok(await op.get('/api/packaging')).items.find((p) => p.id === box.id).qty, 80);
+  ok(await admin.post('/api/locations', { code: 'ANYAG-03', kind: 'packaging' }));
+  const [l2, l3] = (await srv.query("SELECT id FROM locations WHERE code IN ('ANYAG-02', 'ANYAG-03') ORDER BY code")).map((x) => x.id);
+  const places = async () => ok(await op.get('/api/packaging')).items.find((p) => p.id === box.id);
+  ok(await put([{ location_id: l3, qty: 80 }, { location_id: l2, qty: 5 }]));
+  let p = await places();
+  assert.deepEqual([p.places.map((x) => [x.code, x.qty]), p.qty], [[['ANYAG-02', 5], ['ANYAG-03', 80]], 85]);
+  r = await put([{ location_id: l2, qty: 1 }, { location_id: l2, qty: 2 }, { location_id: l3, qty: -1 }]);
+  assert.deepEqual(Object.keys(r.data.error.fields), ['location_id_1', 'qty_2'], 'twice; not a count');
+  // moved: ANYAG-03 is given up, ANYAG-02 holds all of it
+  ok(await put([{ location_id: l2, qty: 80 }]));
+  p = await places();
+  assert.deepEqual([p.locations, p.qty], ['ANYAG-02', 80]);
+  assert.equal((await srv.query(`SELECT COUNT(*) AS n FROM packaging_stock WHERE location_id = ${l3}`))[0].n, 0);
+  assert.equal((await put([], op)).status, 403);
 });
 
 // GS1 check digit, for test codes.

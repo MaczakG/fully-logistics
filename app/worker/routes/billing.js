@@ -139,8 +139,8 @@ export function register(r) {
     const db = ctx.env.DB;
     const period = periodOf(ctx.query.get('period') || currentPeriod());
     const { from, to } = monthRange(period);
-    const clients = await all(db, `SELECT c.* FROM clients c WHERE c.active = 1
-      OR EXISTS (SELECT 1 FROM billing_entries e WHERE e.client_id = c.id AND e.day BETWEEN ? AND ?) ORDER BY c.name`, from, to);
+    const clients = await all(db, `SELECT c.* FROM clients c WHERE c.kind = 'client' AND (c.active = 1
+      OR EXISTS (SELECT 1 FROM billing_entries e WHERE e.client_id = c.id AND e.day BETWEEN ? AND ?)) ORDER BY c.name`, from, to);
     const items = [];
     for (const c of clients) {
       const m = await monthOf(db, c, period);

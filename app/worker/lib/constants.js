@@ -164,6 +164,8 @@ export const PRODUCT_IMPORT_COLUMNS = [
   ['height_cm', 'Magasság (cm)', ['magassag']],
 ];
 export const ISSUE_TYPES = { shortage: 'Hiány', surplus: 'Többlet', damaged: 'Sérült', wrong_item: 'Rossz cikk', other: 'Egyéb' };
+// A partner: a client whose goods are stored, or a supplier of packaging (its BT brings packaging).
+export const CLIENT_KINDS = { client: 'Ügyfél', packaging: 'Csomagolóanyag-beszállító' };
 export const PACKAGING_KINDS = { box: 'Doboz', envelope: 'Boríték, tasak', filler: 'Töltőanyag' };
 // The packaging import (Csomagolóanyagok > Importálás): [field, template label, other accepted headers].
 export const PACKAGING_IMPORT_COLUMNS = [

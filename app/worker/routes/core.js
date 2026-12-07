@@ -161,6 +161,7 @@ export function register(r) {
       packagingImportColumns: C.PACKAGING_IMPORT_COLUMNS.map((c) => c[1]),
       issueTypes: C.ISSUE_TYPES,
       packagingKinds: C.PACKAGING_KINDS,
+      clientKinds: C.CLIENT_KINDS,
       carriers: C.CARRIERS,
       webshopPlatforms: C.WEBSHOP_PLATFORMS,
       movementReasons: C.MOVEMENT_REASONS,
@@ -180,8 +181,10 @@ export function register(r) {
 
   // ---------------------------------------------------------------- lookups for pickers
   r.get('/api/lookup/clients', async (ctx) => ({
-    items: await all(ctx.env.DB, `SELECT id, code, name, track_lot, track_expiry, track_serial, tax_number, zip, city, address FROM clients
-      WHERE (? = '1' OR active = 1) ORDER BY name`, ctx.query.get('all') || '0'),
+    // the clients by default; kind=packaging the packaging suppliers, kind=all both
+    items: await all(ctx.env.DB, `SELECT id, code, name, kind, track_lot, track_expiry, track_serial, tax_number, zip, city, address FROM clients
+      WHERE (? = '1' OR active = 1) AND (? = 'all' OR kind = ?) ORDER BY name`, ctx.query.get('all') || '0',
+    ctx.query.get('kind') || 'client', ctx.query.get('kind') || 'client'),
   }));
 
   r.get('/api/lookup/locations', async (ctx) => {

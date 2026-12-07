@@ -27,7 +27,7 @@
     const client = ctx.query.get('client_id') || '';
     const state = ctx.query.get('state') || 'closed';
     const from = ctx.query.get('from') || '';
-    const [{ items }, clients] = await Promise.all([api.get('/api/history', { q, type, client_id: client, state, from }), portal ? [] : ui.clientOptions()]);
+    const [{ items }, clients] = await Promise.all([api.get('/api/history', { q, type, client_id: client, state, from }), portal ? [] : ui.clientOptions('all')]);
     const types = portal ? ['AT', 'VR'] : Object.keys(TYPES);
     const columns = [
       { key: 'at', label: 'Dátum', render: (d) => fmt.dateTime(d.at) },

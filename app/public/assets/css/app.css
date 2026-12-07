@@ -307,6 +307,7 @@ img, svg { max-width: 100%; }
 .table.entry-table .rc-size { width: 5.75rem; }
 .table.entry-table .rc-lot, .table.entry-table .rc-serial { width: 8rem; }
 .table.entry-table .rc-expiry { width: 9.5rem; }
+.table.entry-table .pk-loc { width: 15rem; }
 @media (max-width: 640px) { .entry-lines { overflow-x: auto; } .entry-table { min-width: 40rem; } }
 /* photo thumbnails in a single-line table row */
 .thumbs { display: inline-flex; gap: 0.25rem; vertical-align: middle; }

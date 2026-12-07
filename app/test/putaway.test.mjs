@@ -293,3 +293,51 @@ test('Befér-e: the size of a piece against the inside of the place, with what i
   await srv.sql(sql.slice(sql.indexOf('UPDATE location_types')));
   assert.deepEqual(Object.values((await srv.query('SELECT width_cm, depth_cm, height_cm FROM location_types WHERE id = 900'))[0]), [120, 80, 180]);
 });
+
+test('Csomagolóanyag betárolása: a packaging supplier brings packaging onto packaging locations with a BT of its own', async () => {
+  const lead = await srv.userWithRole('shift_lead', 'lead-pk@example.com');
+  const ok = (r) => { assert.equal(r.status, 200, JSON.stringify(r.data)); return r.data; };
+  // the partner type: a supplier stays off the client pickers and billing; a client with goods stays a client
+  const sup = ok(await admin.post('/api/clients', { code: 'FROG', name: 'Frogpack Kft.', kind: 'packaging' }));
+  assert.equal(sup.kind, 'packaging');
+  const names = async (path) => ok(await admin.get(path)).items.map((c) => c.name);
+  assert.ok(!(await names('/api/lookup/clients')).includes('Frogpack Kft.'));
+  assert.deepEqual(await names('/api/lookup/clients?kind=packaging'), ['Frogpack Kft.']);
+  assert.ok((await names('/api/lookup/clients?kind=all')).includes('Frogpack Kft.'));
+  assert.ok(!ok(await admin.get('/api/billing')).items.some((m) => m.client_id === sup.id), 'not billed');
+  const r409 = await admin.patch('/api/clients/101', { kind: 'packaging' });
+  assert.equal(r409.status, 409);
+  assert.ok(r409.data.error.fields.kind);
+
+  ok(await admin.post('/api/locations', { code: 'ANYAG-02', kind: 'packaging' }));
+  const l2 = (await srv.query("SELECT id FROM locations WHERE code = 'ANYAG-02'"))[0].id;
+  const put = (body, who = lead) => who.post('/api/putaways/packaging', body);
+  // the errors, row by row: not a supplier, a shelf, a place another packaging holds, a bad count
+  let r = await put({ client_id: 101, lines: [{ packaging_id: 1, qty: 10, location_id: 7 }] });
+  assert.equal(r.status, 400);
+  assert.ok(r.data.error.fields.client_id, 'a client is not a supplier');
+  r = await put({ client_id: sup.id, lines: [{ packaging_id: 2, qty: 10, location_id: 7 }, { packaging_id: 1, qty: 0, location_id: 7 }, { packaging_id: 1, qty: 5, location_id: 20 }] });
+  assert.deepEqual(r.data.error.fields, { location_id_0: 'Ezen a helyen Doboz S van.', qty_1: 'Egész szám, legalább 1.', location_id_2: 'Válassz csomagolóanyag-helyet.' });
+  assert.equal((await put({ client_id: sup.id, lines: [] })).status, 400);
+  const portal = await srv.userWithRole('client', 'c-pk@example.com', 'jelszo-12345', { client_id: 101 });
+  assert.equal((await put({ client_id: sup.id, lines: [{ packaging_id: 1, qty: 5, location_id: 7 }] }, portal)).status, 403);
+
+  // Doboz S onto its own place (added to the 500 there), Doboz M onto the free ANYAG-02
+  const made = ok(await put({ client_id: sup.id, lines: [{ packaging_id: 1, qty: 200, location_id: 7 }, { packaging_id: 2, qty: 150, location_id: l2 }] }));
+  assert.match(made.number, /^BT-/);
+  const stock = await srv.query('SELECT location_id, packaging_id, qty FROM packaging_stock ORDER BY location_id');
+  assert.deepEqual(stock.map((s) => [s.location_id, s.packaging_id, s.qty]), [[7, 1, 700], [l2, 2, 150]]);
+  // its sheet: stored, the supplier, the lines; not on the open list; in Rendeléstörténet among the closed ones
+  const sheet = ok(await lead.get(`/api/putaways/${made.id}`));
+  assert.deepEqual([sheet.doc.status, sheet.doc.source_type, sheet.doc.client_name, sheet.doc.items, sheet.doc.stored, sheet.doc.created_by_name],
+    ['stored', 'packaging', 'Frogpack Kft.', 2, 2, 'Teszt shift_lead']);
+  assert.deepEqual(sheet.packaging.map((l) => [l.name, l.qty, l.location_code]), [['Doboz S', 200, 'ANYAG-01'], ['Doboz M', 150, 'ANYAG-02']]);
+  assert.deepEqual(sheet.items, []);
+  assert.ok(!ok(await lead.get('/api/putaways')).items.some((b) => b.id === made.id));
+  assert.equal(ok(await lead.get('/api/putaways?state=closed&q=Doboz%20M')).items[0].id, made.id);
+  const hist = ok(await lead.get(`/api/history?type=BT&client_id=${sup.id}&state=all`)).items;
+  assert.deepEqual(hist.map((h) => [h.number, h.article, h.qty]), [[made.number, 'Doboz S, Doboz M', 2]]);
+  assert.ok(hist[0].user_name);
+  const packs = ok(await lead.get('/api/packaging')).items;
+  assert.equal(packs.find((p) => p.id === 2).locations, 'ANYAG-02');
+});
