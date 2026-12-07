@@ -425,6 +425,8 @@
     const copy = (t) => {
       const c = t.cloneNode(true);
       if (t.tagName !== 'A' || t.dataset.action) c.dataset.action = 'tool';
+      // a submit button (form="...") is submitted by the page's own one only, not twice
+      if (c.tagName === 'BUTTON') { c.type = 'button'; c.removeAttribute('form'); }
       return c;
     };
     bar.querySelector('.taskbar__page').replaceChildren(...acts.filter((t) => !t.hasAttribute('data-tool')).map(copy));

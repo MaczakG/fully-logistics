@@ -26,6 +26,7 @@ import { normalizeHeader, parseCsv } from '../lib/csv.js';
 import { normCode, productByCode, searchProducts } from '../lib/wms.js';
 import { nowIso } from '../lib/time.js';
 import { citiesFor } from '../lib/postcodes.js';
+import { packagingClientPrice, packagingPalletPrice, packagingPricing } from '../lib/billing.js';
 import { MAX_IMPORT_ROWS, checkArticles, codeValid, saveArticles } from '../lib/articles.js';
 import { PLATFORMS } from '../integrations/webshops/index.js';
 import { feedbackFields, readSettings } from '../integrations/webshops/common.js';
@@ -659,14 +660,21 @@ export function register(r) {
   }, { roles: LEADS });
 
   /* ---------------- packaging */
-  r.get('/api/packaging', async (ctx) => ({
-    items: (await all(ctx.env.DB, `SELECT p.*, (SELECT GROUP_CONCAT(l.code, ' ') FROM packaging_stock s JOIN locations l ON l.id = s.location_id WHERE s.packaging_id = p.id) AS locations,
-      (SELECT COALESCE(SUM(qty), 0) FROM packaging_stock WHERE packaging_id = p.id) AS qty,
-      (SELECT json_group_array(json_object('location_id', x.location_id, 'code', x.code, 'qty', x.qty)) FROM (SELECT s.location_id, l.code, s.qty
-        FROM packaging_stock s JOIN locations l ON l.id = s.location_id WHERE s.packaging_id = p.id ORDER BY l.code) x) AS places
-      FROM packaging p ORDER BY p.active DESC, p.kind, p.name`))
-      .map((p) => ({ ...p, active: !!p.active, places: JSON.parse(p.places || '[]') })),
-  }));
+  // With each its client price (list price + markup) and its price by the pallet (list price less
+  // the pallet discount); both percentages are set in Számlázás > Beállítások.
+  r.get('/api/packaging', async (ctx) => {
+    const pricing = await packagingPricing(ctx.env);
+    return {
+      pricing,
+      items: (await all(ctx.env.DB, `SELECT p.*, (SELECT GROUP_CONCAT(l.code, ' ') FROM packaging_stock s JOIN locations l ON l.id = s.location_id WHERE s.packaging_id = p.id) AS locations,
+        (SELECT COALESCE(SUM(qty), 0) FROM packaging_stock WHERE packaging_id = p.id) AS qty,
+        (SELECT json_group_array(json_object('location_id', x.location_id, 'code', x.code, 'qty', x.qty)) FROM (SELECT s.location_id, l.code, s.qty
+          FROM packaging_stock s JOIN locations l ON l.id = s.location_id WHERE s.packaging_id = p.id ORDER BY l.code) x) AS places
+        FROM packaging p ORDER BY p.active DESC, p.kind, p.name`))
+        .map((p) => ({ ...p, active: !!p.active, places: JSON.parse(p.places || '[]'),
+          client_price: packagingClientPrice(p.list_price, pricing.markup_pct), pallet_price: packagingPalletPrice(p.list_price, pricing.pallet_discount_pct) })),
+    };
+  });
   r.post('/api/packaging', async (ctx) => {
     const d = validate(await ctx.body(), PACKAGING);
     const res = await run(ctx.env.DB, 'INSERT INTO packaging (kind, name, size, weight_g, list_price, active) VALUES (?, ?, ?, ?, ?, ?)', d.kind, d.name, d.size, d.weight_g, d.list_price || 0, d.active ? 1 : 0);

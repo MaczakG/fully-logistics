@@ -762,14 +762,18 @@
 
   /* ------------------------------------------------------------ Csomagolóanyagok */
   async function packaging(root) {
-    const [{ items }, locs] = await Promise.all([api.get('/api/packaging'), api.get('/api/lookup/locations', { kind: 'packaging' })]);
+    const [{ items, pricing }, locs] = await Promise.all([api.get('/api/packaging'), api.get('/api/lookup/locations', { kind: 'packaging' })]);
     const kinds = FL.state.meta.packagingKinds;
+    const price = (n) => (n ? `${fmt.num(n, Number.isInteger(n) ? 0 : 2)} Ft` : '');
+    const pct = (n) => `${fmt.num(n, Number.isInteger(n) ? 0 : 2)} %`;
     const columns = [
       { key: 'name', label: 'Megnevezés', render: (p) => html`<button class="link-btn" type="button" data-action="edit" data-id="${p.id}">${p.name}</button>` },
       { key: 'kind', label: 'Típus', render: (p) => kinds[p.kind] },
       { key: 'size', label: 'Méret' },
       { key: 'weight_g', label: 'Súly', align: 'r', cls: 'num', render: (p) => gram(p.weight_g) },
-      { key: 'list_price', label: 'Listaár', align: 'r', cls: 'num', render: (p) => (p.list_price ? `${fmt.num(p.list_price, Number.isInteger(p.list_price) ? 0 : 2)} Ft` : '') },
+      { key: 'list_price', label: 'Listaár', align: 'r', cls: 'num', render: (p) => price(p.list_price) },
+      { key: 'pallet_price', label: `Raklapos ár (-${pct(pricing.pallet_discount_pct)})`, align: 'r', cls: 'num', render: (p) => price(p.pallet_price) },
+      { key: 'client_price', label: `Ügyfélár (+${pct(pricing.markup_pct)})`, align: 'r', cls: 'num', render: (p) => price(p.client_price) },
       { key: 'locations', label: 'Raktárhely', render: (p) => html`<span class="mono">${p.locations || ''}</span>` },
       { key: 'qty', label: 'Készlet', align: 'r', cls: 'num', render: (p) => fmt.int(p.qty) },
       { key: 'active', label: 'Állapot', render: (p) => (p.active ? 'Aktív' : 'Inaktív') },
@@ -784,7 +788,7 @@
         ${ui.field({ name: 'kind', label: 'Típus', type: 'select', value: p ? p.kind : 'box', options: Object.entries(kinds) })}
         ${ui.field({ name: 'size', label: 'Méret', optional: true, value: p ? p.size : '', placeholder: '30x20x15' })}
         ${ui.field({ name: 'weight_g', label: 'Súly (g)', type: 'number', int: true, min: 0, value: p ? p.weight_g : 0, hint: 'A csomag súlyába beszámít (CS5).' })}
-        ${ui.field({ name: 'list_price', label: 'Listaár (nettó Ft/db)', type: 'number', min: 0, value: p ? p.list_price : 0, hint: 'Ezen az áron kerül az ügyfél elszámolásába (Csomagolóanyag díjtétel).' })}
+        ${ui.field({ name: 'list_price', label: 'Listaár (nettó Ft/db)', type: 'number', min: 0, value: p ? p.list_price : 0, hint: 'A beszállító listaára. Az ügyfél a felárral együtt fizeti (Csomagolóanyag díjtétel), teli raklapnál a raklapkedvezménnyel vesszük.' })}
         ${ui.field({ name: 'active', label: 'Aktív', type: 'checkbox', value: p ? p.active : true, span: 'all' })}
       </div>`,
       onSubmit: async (form) => {
@@ -853,6 +857,8 @@
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Csomagolóanyagok', actions: html`${exportBtn}${FL.can('packaging.edit') ? html`<button class="btn" type="button" data-action="import">${FL.icon('upload-simple')}Importálás</button>` : ''}
         <button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új csomagolóanyag</button>` })}
+      ${ui.notice(html`Az ügyfél a listaár + ${pct(pricing.markup_pct)} felárat fizeti (Ügyfélár). Teli raklap vásárlásakor a listaárból ${pct(pricing.pallet_discount_pct)} kedvezmény jár (Raklapos ár).
+        Mindkettő a ${FL.role() === 'admin' ? html`<a href="#/szamlazas/beallitasok">Számlázás beállításai</a>` : 'Számlázás beállításai'} között állítható.`, 'info')}
       ${ui.table({ caption: 'Csomagolóanyagok', rows: items, columns, empty: 'Még nincs csomagolóanyag.' })}`);
     ui.bind(root, {
       new: () => dialog(null),

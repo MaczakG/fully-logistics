@@ -10,14 +10,18 @@ import { startServer } from './helpers.mjs';
 const SIG = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAYACgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD06iioLy9tLCIS311BbRltoeaQICfTJ78H8qAJ6bLJHDE8szrHGilndjgKB1JPYVjNqmp38pi0fTmijVsPeahG0SD7pO2Lh3OC3XaMjqae3h63u5xPrM8upMuCsM2BbxthslYhwfvHltxAxz3oAd/bkdxcRQ6Vaz6grsN1xEMQIu5Qx8w/KxAJ4XccqQcUVrUUAZk/9tXF/JDB9ms7JPl89syzS5CnKLwqYywy27kD5cdSx0GytLr7bJ5t5fHP+lXTb5ACWOF7IPmIwoAxRRQBp0UUUAFFFFAH/9k=';
 
 let srv;
+let admin;
 let lead;
 let op;
 before(async () => {
   srv = await startServer();
-  await srv.admin();
+  admin = await srv.admin();
   await srv.seedBasics();
   lead = await srv.userWithRole('shift_lead', 'lead@example.com');
   op = await srv.userWithRole('operator', 'op@example.com');
+  // packaging list prices and a 20 % markup: the client pays list + 20 % (CS5)
+  await srv.sql('UPDATE packaging SET list_price = CASE id WHEN 1 THEN 300 WHEN 2 THEN 455 ELSE 12.5 END');
+  ok(await admin.put('/api/billing-settings', { vat_pct: 27, due_days: 8, packaging_markup_pct: 20 }));
 });
 after(async () => { await srv.stop(); });
 
@@ -168,6 +172,21 @@ test('Rendeléstörténet: the picking rounds and the handovers with their sheet
   assert.ok(docs.filter((d) => d.type === 'R' && d.status === 'shipped').every((d) => d.closed));
 });
 
+test('packaging prices: the markup and the pallet discount are set in the billing settings', async () => {
+  const list = ok(await lead.get('/api/packaging'));
+  assert.deepEqual(list.pricing, { markup_pct: 20, pallet_discount_pct: 10 }, 'the pallet discount defaults to 10 %');
+  const s = list.items.find((p) => p.id === 2);
+  assert.deepEqual([s.list_price, s.client_price, s.pallet_price], [455, 546, 409.5]);
+  for (const bad of [{ packaging_markup_pct: -1 }, { packaging_pallet_discount_pct: 101 }]) {
+    const r = await admin.put('/api/billing-settings', { vat_pct: 27, due_days: 8, ...bad });
+    assert.equal(r.status, 400);
+    assert.ok(r.data.error.fields[Object.keys(bad)[0]]);
+  }
+  assert.equal((await lead.put('/api/billing-settings', { packaging_markup_pct: 50 })).status, 403);
+  ok(await admin.put('/api/billing-settings', { vat_pct: 27, due_days: 8, packaging_markup_pct: 20, packaging_pallet_discount_pct: 12.5 }));
+  assert.equal(ok(await lead.get('/api/packaging')).items.find((p) => p.id === 1).pallet_price, 262.5);
+});
+
 test('courier accounts: required fields to switch on, secrets masked', async () => {
   const list = ok(await lead.get('/api/couriers')).items;
   assert.deepEqual(list.map((c) => c.code), ['gls', 'dpd', 'foxpost', 'mpl', 'dhl']);
@@ -183,7 +202,9 @@ test('Számlázás: packed and shipped orders leave their fees in the ledger (CS
   const shipped = await srv.query("SELECT number FROM orders WHERE status = 'shipped' ORDER BY id");
   assert.deepEqual(rows.filter((r) => r.item === 'order_base').map((r) => r.ref_number).sort(), shipped.map((o) => o.number).sort(), 'one order fee per shipped order');
   assert.ok(rows.filter((r) => r.item === 'order_base').every((r) => r.qty === 1 && r.step === 'CS8'));
-  assert.ok(rows.some((r) => r.item === 'packaging' && r.step === 'CS5'), 'the packaging at list price');
+  const packaging = await srv.query("SELECT e.unit_price, e.step, p.list_price FROM billing_entries e JOIN packaging p ON p.name = e.note WHERE e.item = 'packaging'");
+  assert.ok(packaging.length && packaging.every((r) => r.step === 'CS5'));
+  for (const r of packaging) assert.equal(r.unit_price, Math.round(r.list_price * 120) / 100, `${r.list_price} Ft + 20 %`);
   const pieces = await srv.query(`SELECT o.number, SUM(l.packed_qty) AS n FROM orders o JOIN order_lines l ON l.order_id = o.id WHERE o.status IN ('packed', 'shipped') GROUP BY o.id`);
   for (const o of pieces) {
     const extra = rows.find((r) => r.item === 'extra_piece' && r.ref_number === o.number);

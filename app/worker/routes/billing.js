@@ -267,6 +267,8 @@ export function register(r) {
       due_days: { type: 'int', min: 0, max: 120, default: 8 },
       vat_pct: { type: 'num', min: 0, max: 27, default: 27 },
       fx_spread_pct: { type: 'num', min: 0, max: 20, nullable: true },
+      packaging_markup_pct: { type: 'num', min: 0, max: 1000, default: 0 },
+      packaging_pallet_discount_pct: { type: 'num', min: 0, max: 100, default: 10 },
       api_key: { type: 'str', max: 200, default: '' },
     });
     if (!(d.fx_spread_pct > 0) && await first(ctx.env.DB, "SELECT id FROM clients WHERE fx_rate_type <> 'mid' LIMIT 1")) {

@@ -223,6 +223,13 @@
           ${ui.table({ caption: 'Legutóbbi MNB árfolyamok', rows: rates.items, columns: rateCols, empty: 'Még nincs lekért árfolyam.' })}
           <div class="actions"><button class="btn" type="button" data-action="fx-refresh">${FL.icon('arrow-clockwise')}Árfolyam lekérése most</button></div>
         </section>
+        <section class="panel"><h2>Csomagolóanyag</h2>
+          <p class="small muted">A csomagolóanyag ára a beszállító listaárából (Törzsadatok > Csomagolóanyagok). Az ügyfél a listaár és a felár összegét fizeti; a csomagoláskor már elszámolt darabok megtartják az árukat. A raklapkedvezmény a teli raklapos vásárlás ára, a Csomagolóanyagok listáján látszik.</p>
+          <div class="form-grid">
+            ${ui.field({ name: 'packaging_markup_pct', label: 'Felár a listaárra (%)', type: 'number', min: 0, max: 1000, value: s.packaging_markup_pct ?? 0, hint: '0: az ügyfél listaáron fizet.' })}
+            ${ui.field({ name: 'packaging_pallet_discount_pct', label: 'Raklapkedvezmény (%)', type: 'number', min: 0, max: 100, value: s.packaging_pallet_discount_pct ?? 10, hint: 'Teli raklap vásárlásakor a listaárból (Frogpack: 10 %).' })}
+          </div>
+        </section>
         <section class="panel"><h2>Futár valós költsége (belső)</h2>
           <p class="small muted">Csomagonként, nettó Ft. A futárcímke elkészültekor a csomaghoz rögzül; a havi elszámolásban a rendelés alapdíjjal együtt mutatja a fedezetet. Az ügyfél nem látja.</p>
           <div class="form-grid">${Object.entries(d.carriers).map(([k, name]) => ui.field({ name: `cost_${k}`, label: name, type: 'number', min: 0, optional: true, value: s.courier_costs[k] ?? '' }))}</div>
