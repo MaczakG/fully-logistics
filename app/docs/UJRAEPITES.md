@@ -28,6 +28,7 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
 | E-mail (ÁT9, VR8) | Kimenő levelek listája az adatbázisban; küldés AWS SES-sel, ha be van állítva. Addig az ügyfélportálon és az admin felületen látszanak. |
 | VR7 két gombja | Nyitott kérdés; addig „Selejtezés” és „Visszakérem”, a Beállításokban átnevezhető. |
 | Aláírás | A kézi eszköz képernyőjén, ujjal; képként tárolva. |
+| Szkennelés Enter nélkül | `ui.bindScan`: ha a kód gyorsan érkezik (karakterenként legfeljebb 50 ms, vagy egyszerre az egész), legalább 3 karakter, az utolsó után 150 ms-mal magától elküldi; a szkenner által küldött Enter is működik (nincs dupla küldés). Lassú gépelés vagy törlés után csak az Enter küld. |
 | Címkék (hely, egység, rekesz) | Böngészőből nyomtatható címkelap (címkenyomtatóra méretezve). |
 | Táblázatok | Minden sor egysoros: nincs második sor a cellában, a hosszú szöveg levágva (…), a teljes szöveg a cella súgójában. |
 | Kézi rendelés | A műszakvezető kézzel is rögzíthet rendelést (ha a webshop nem tudja elküldeni); ugyanúgy foglal, mint a webshopos. |

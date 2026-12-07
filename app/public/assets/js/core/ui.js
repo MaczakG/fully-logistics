@@ -774,8 +774,11 @@
   }));
 
   /* ------------------------------------------------------------ barcode scanning
-     scan({ id, label, placeholder }) renders the input; bindScan(root, id, onScan) handles Enter.
-     Hand scanners act as keyboards: they type the code and send Enter. On the phone (PDA) two
+     scan({ id, label, placeholder }) renders the input; bindScan(root, id, onScan) sends the code.
+     Hand scanners act as keyboards: they type the code in a burst (a few ms per character) or put
+     it in at once, with or without an Enter after it. A burst is sent by itself SCAN_IDLE ms after
+     its last character, so no Enter is needed; typing by hand is slower and ends with Enter. On the
+     phone (PDA) two
      buttons sit next to the field: the camera reads the code where the browser can (BarcodeDetector,
      e.g. Chrome on Android), and the keyboard button hides the on-screen keyboard for devices with
      a built-in scanner (remembered on the device). */
@@ -786,12 +789,21 @@
       <input id="${id}" type="text" inputmode="${keyboardOff() ? 'none' : 'text'}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="${placeholder}">
       <button class="scan__btn scan__kbd" type="button" data-scan-keyboard aria-pressed="${String(!keyboardOff())}" aria-label="Képernyő-billentyűzet">${FL.icon('keyboard')}</button>
       ${canCamera() ? html`<button class="scan__btn scan__cam" type="button" data-scan-camera aria-label="Beolvasás kamerával">${FL.icon('camera')}</button>` : ''}</div>`;
+  const SCAN_GAP = 50; // ms between two characters: more than this is typing by hand
+  const SCAN_IDLE = 150; // ms after the last character of a burst before it is sent
+  const SCAN_MIN = 3; // a burst shorter than this waits for Enter
   ui.bindScan = (root, id, onScan) => {
     const input = root.querySelector(`#${id}`);
     if (!input) return null;
+    let prev = 0;
+    let last = 0;
+    let manual = false;
+    let timer = null;
     const submit = async (raw) => {
+      clearTimeout(timer);
       const code = raw.trim();
       input.value = '';
+      prev = 0;
       if (code) await onScan(code);
       // Back to the scan field, unless the handler moved focus on purpose (quantity, tracking ...).
       if (!document.activeElement || document.activeElement === document.body || document.activeElement === input) input.focus();
@@ -800,6 +812,16 @@
       if (e.key !== 'Enter') return;
       e.preventDefault();
       await submit(input.value);
+    });
+    input.addEventListener('input', () => {
+      const now = performance.now();
+      const len = input.value.length;
+      if (prev === 0) manual = false; // a new code starts (one character, or the whole code at once)
+      else if (len <= prev || now - last > SCAN_GAP) manual = true; // deleting, or a pause: by hand
+      prev = len;
+      last = now;
+      clearTimeout(timer);
+      if (!manual && input.value.trim().length >= SCAN_MIN) timer = setTimeout(() => { if (input.isConnected) submit(input.value); }, SCAN_IDLE);
     });
     const box = input.closest('.scan');
     const kbd = box.querySelector('[data-scan-keyboard]');
