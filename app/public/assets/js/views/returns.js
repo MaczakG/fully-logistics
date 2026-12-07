@@ -265,8 +265,6 @@
     const choices = FL.state.me.rules.return_choices;
     // staff can work an open return from the desktop too: lines (VR4-VR5), quarantine (VR7), finish (VR8)
     const editable = () => r.status === 'open' && STAFF.includes(FL.role());
-    let product = null; // the article chosen in the line form
-    let notes = []; // VR4 warnings of the last line
     const cols = () => [
       { key: 'name', label: 'Cikk', render: (l) => `${l.sku} ${l.name}` },
       { key: 'qty', label: 'Db', align: 'num', render: (l) => fmt.int(l.qty) },
@@ -286,17 +284,6 @@
       { key: 'shipped', label: 'Kiszállítva', align: 'num', render: (s) => fmt.int(s.shipped) },
       { key: 'returned', label: 'Visszajött', align: 'num', render: (s) => fmt.int(s.returned) },
     ];
-    const lineForm = () => html`<section class="panel"><h2>Tétel rögzítése (VR4-VR5)</h2>
-      ${notes.map((n) => ui.notice(n, 'warn'))}
-      <form class="toolbar" data-add-line novalidate>
-        <div class="field field--grow"><label for="vr-p">Cikk</label><input class="input" id="vr-p" name="product" type="search" placeholder="Cikkszám, név vagy vonalkód" autocomplete="off"><p class="field__error" hidden></p></div>
-        ${ui.field({ name: 'qty', label: 'Db', type: 'number', int: true, min: 1, required: true })}
-        ${ui.field({ name: 'sellable', label: 'Állapot', type: 'select', required: true, placeholder: 'Válassz', options: [['1', 'Újra értékesíthető'], ['0', 'Nem értékesíthető']] })}
-        <div data-unsellable hidden>${ui.field({ name: 'reason', label: 'Miért?', type: 'select', placeholder: 'Válassz', options: Object.entries(FL.state.meta.returnReasons) })}</div>
-        <div data-unsellable hidden>${FL.hh.photoField({ name: 'photo_ids', label: 'Fotó', required: true })}</div>
-        <div class="actions toolbar__buttons"><button class="btn btn--primary" type="submit">${FL.icon('plus')}Hozzáadás</button></div>
-      </form></section>`;
-
     const draw = (focus) => {
       const edit = editable();
       // a redraw keeps the open tab
@@ -304,7 +291,8 @@
       const tab = open ? open.id.replace(/^tab-/, '') : 'lines';
       root.innerHTML = String(html`
         ${ui.pageHead({ title: `${r.number}${r.client_name ? ` · ${r.client_name}` : ''}`, crumb: { href: BASE, label: 'Visszáruk' },
-          actions: edit && r.lines.length ? html`<button class="btn btn--primary" type="button" data-action="finish">${FL.icon('check-circle')}Lezárás</button>` : '' })}
+          actions: edit ? html`<button class="btn" type="button" data-action="add-line">${FL.icon('plus')}Tétel rögzítése</button>
+            ${r.lines.length ? html`<button class="btn btn--primary" type="button" data-action="finish">${FL.icon('check-circle')}Lezárás</button>` : ''}` : '' })}
         ${r.status === 'investigating' && lead ? html`<section class="panel"><h2>Kivizsgálás (VR3)</h2>${thumbs(r.photos)}
           <form class="toolbar" data-link>${ui.field({ name: 'order_number', label: 'Megvan a rendelés? Rendelésszám vagy webshop szám', required: true })}
             <div class="actions toolbar__buttons"><button class="btn btn--primary" type="submit">${FL.icon('link-simple')}Hozzárendelés</button>
@@ -319,12 +307,10 @@
           ...(r.done_at ? [{ label: 'Feldolgozva', value: fmt.dateTime(r.done_at) }] : []),
           ...(r.putaways && r.putaways.length && !portal ? [{ label: 'Betárolás', value: FL.putawayLinks(r.putaways) }] : []),
         ])}</section>
-        ${edit ? lineForm() : ''}
         ${ui.tabPanels([
           { key: 'lines', label: 'Tételek', count: r.lines.length, body: ui.table({ caption: 'Tételek', rows: r.lines, columns: cols(), empty: 'Még nincs rögzített tétel.' }) },
           ...(r.shipped.length ? [{ key: 'shipped', label: 'A rendelésből', count: r.shipped.length, body: ui.table({ caption: 'Kiszállítva', rows: r.shipped, columns: shippedCols }) }] : []),
         ], 'A visszáru listái', { active: tab })}`);
-      notes = [];
       const link = root.querySelector('[data-link]');
       if (link) {
         link.addEventListener('submit', async (e) => {
@@ -336,52 +322,67 @@
           } catch (err) { ui.showErrors(link, err); }
         });
       }
-      if (edit) wireLineForm();
       if (focus) { const el = root.querySelector(focus); if (el) el.focus(); }
     };
 
-    function wireLineForm() {
-      const form = root.querySelector('[data-add-line]');
-      ui.autocomplete(form.product, {
-        source: async (q) => (await api.get('/api/products/find', { client_id: r.client_id, q })).items,
-        label: (p) => `${p.sku} ${p.name}`,
-        sub: (p) => p.codes || '',
-        onSelect: (p) => { product = p; form.product.value = `${p.sku} ${p.name}`; form.qty.focus(); },
-      });
-      form.product.addEventListener('input', () => { product = null; });
-      form.sellable.addEventListener('change', () => {
-        form.querySelectorAll('[data-unsellable]').forEach((el) => { el.hidden = form.sellable.value !== '0'; });
-      });
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const v = ui.formValues(form);
-        const btn = form.querySelector('[type="submit"]');
-        try {
-          btn.disabled = true;
+    // VR4-VR5 in a dialog that stays open for the next line
+    const lineDialog = () => {
+      let product = null; // the article chosen
+      let form;
+      const unsellable = () => { form.querySelectorAll('[data-unsellable]').forEach((el) => { el.hidden = form.sellable.value !== '0'; }); };
+      return ui.dialog({
+        title: 'Tétel rögzítése',
+        submitLabel: 'Hozzáadás',
+        cancelLabel: 'Bezárás',
+        body: html`<div data-last role="status"></div>
+          <div class="form-grid">
+            ${ui.field({ name: 'product', id: 'vr-p', label: 'Cikk', type: 'search', placeholder: 'Cikkszám, név vagy vonalkód', required: true, span: 'all', hint: 'Vonalkódolvasóval is beolvashatod.' })}
+            ${ui.field({ name: 'qty', label: 'Db', type: 'number', int: true, min: 1, required: true })}
+            ${ui.field({ name: 'sellable', label: 'Állapot', type: 'select', required: true, placeholder: 'Válassz', options: [['1', 'Újra értékesíthető'], ['0', 'Nem értékesíthető']] })}
+            <div class="span-all" data-unsellable hidden>${ui.field({ name: 'reason', label: 'Miért?', type: 'select', placeholder: 'Válassz', options: Object.entries(FL.state.meta.returnReasons) })}</div>
+            <div class="span-all" data-unsellable hidden>${FL.hh.photoField({ name: 'photo_ids', label: 'Fotó', required: true })}</div>
+          </div>`,
+        onOpen: (dlg) => {
+          form = dlg.form;
+          ui.autocomplete(form.product, {
+            source: async (q) => (await api.get('/api/products/find', { client_id: r.client_id, q })).items,
+            label: (p) => `${p.sku} ${p.name}`,
+            sub: (p) => p.codes || '',
+            onSelect: (p) => { product = p; form.product.value = `${p.sku} ${p.name}`; form.qty.focus(); },
+          });
+          form.product.addEventListener('input', () => { product = null; });
+          form.sellable.addEventListener('change', unsellable);
+        },
+        onSubmit: async (f) => {
+          const v = ui.formValues(f);
           if (!product) product = await FL.productFromText(r.client_id, v.product);
           if (!product) throw Object.assign(new Error('Válassz cikket a listából.'), { fields: { product: 'Válassz a listából.' } });
           if (v.sellable === '') throw Object.assign(new Error('Válaszd ki: újra értékesíthető, vagy nem.'), { fields: { sellable: 'Kötelező.' } });
           const sellable = v.sellable === '1';
           const body = { product_id: product.id, qty: v.qty, sellable, reason: sellable ? null : v.reason || null };
           if (!sellable) {
-            const input = form.querySelector('[name="photo_ids"]');
+            const input = f.querySelector('[name="photo_ids"]');
             if (!input.files.length) throw Object.assign(new Error('Nem értékesíthető árunál a fotó kötelező.'), { fields: { photo_ids: 'Fotó kötelező.' } });
             if (!body.reason) throw Object.assign(new Error('Add meg, miért nem értékesíthető.'), { fields: { reason: 'Kötelező.' } });
             body.photo_ids = await FL.hh.uploadPhotos(input, r.client_id);
           }
           r = await api.post(`/api/returns/${r.id}/lines`, body);
-          notes = r.warnings || [];
+          const added = r.lines[r.lines.length - 1];
+          draw();
+          // what happened, the VR4 warnings of the line, and empty for the next one
+          const done = r.quarantine ? `Rögzítve. Vidd a karantén helyre: ${r.quarantine.location}.` : 'Rögzítve: a betárolási listára került.';
+          f.querySelector('[data-last]').innerHTML = String(html`${ui.notice(added ? `${added.sku} ${added.name}, ${fmt.int(added.qty)} db. ${done}` : done, 'ok')}${(r.warnings || []).map((n) => ui.notice(n, 'warn'))}`);
           product = null;
-          ui.toast(r.quarantine ? `Rögzítve. Vidd a karantén helyre: ${r.quarantine.location}.` : 'Rögzítve: a betárolási listára került.', 'ok');
-          draw('#vr-p');
-        } catch (err) {
-          btn.disabled = false;
-          ui.showErrors(form, err);
-        }
+          for (const el of f.querySelectorAll('.dialog__body input, .dialog__body select')) el.value = '';
+          unsellable();
+          f.product.focus();
+          return false;
+        },
       });
-    }
+    };
 
     ui.bind(root, {
+      'add-line': () => lineDialog(),
       decide: async (el) => { if (await FL.returnDecision(Number(el.dataset.id), el.dataset.choice)) FL.reload(); },
       execute: (el) => ui.run(el, async () => { await api.post(`/api/return-lines/${el.dataset.id}/execute`); ui.toast('Végrehajtva: az áru kikerült a karanténból.', 'ok'); FL.reload(); }),
       noorder: () => ui.dialog({
@@ -419,7 +420,9 @@
         } catch (err) { ui.toast(err.message, 'error'); }
       },
     });
-    draw(editable() && !r.lines.length ? '#vr-p' : null);
+    draw();
+    // an open return without lines yet: its first line straight away
+    if (editable() && !r.lines.length) lineDialog();
     return null;
   }
 

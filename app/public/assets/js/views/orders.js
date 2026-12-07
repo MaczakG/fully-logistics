@@ -339,8 +339,8 @@
       if (t === 'number') return ui.field({ ...common, type: 'number' });
       return ui.field({ ...common, type: 'text', span: 'all' });
     });
-    return html`${creds.length ? html`<h3>Hozzáférési adatok</h3><p class="small muted">Titkosítva tároljuk, és nem küldjük vissza a böngészőbe.</p><div class="form-grid">${creds}</div>` : ''}
-      ${sets.length ? html`<h3>Beállítások</h3><div class="form-grid">${sets}</div>` : ''}`;
+    return html`${creds.length ? html`<section class="form-section"><h3>Hozzáférési adatok</h3><p class="small muted">Titkosítva tároljuk, és nem küldjük vissza a böngészőbe.</p><div class="form-grid form-grid--rows">${creds}</div></section>` : ''}
+      ${sets.length ? html`<section class="form-section"><h3>Beállítások</h3><div class="form-grid form-grid--rows">${sets}</div></section>` : ''}`;
   }
 
   function connectionDialog(defs, clients, conn) {

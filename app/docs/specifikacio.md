@@ -53,7 +53,7 @@ flowchart LR
 - Egy cikkhez több sor rögzíthető eltérő egységgel (pl. 3 doboz + 5 darab); ilyenkor a sorok összegét veti össze a szállítólevéllel.
 - Átvételkor **nincs súlymérés** (a sofőrt nem tartjuk fel); a hiányzó súlyt a betárolás elején mérjük.
 - ÁT5 – nincs találat: „Ismeretlen kód” képernyő, cikk keresése, kód hozzárendelése típussal. Csak műszakvezetői jogosultsággal. Utána a rögzítés folytatódik.
-- A cikk nincs a cikktörzsben: a raktáros nem veszi fel (a kézi eszközön csak a **Keresés név vagy cikkszám alapján** gomb van). A cikket az asztali felületen veszik fel: az átvétel oldalán az **Új cikk felvétele** gombbal, a Törzsadatok > Cikkek alatt, vagy az ügyfél a portálon (kötelező: cikkszám és megnevezés; lásd 9.); utána a tétel rögzíthető.
+- A cikk nincs a cikktörzsben: a raktáros nem veszi fel (a kézi eszközön csak a **Keresés név vagy cikkszám alapján** gomb van). A cikket az asztali felületen veszik fel: az átvétel oldalán, a **Tétel rögzítése** ablak **Új cikk felvétele** gombjával, a Törzsadatok > Cikkek alatt, vagy az ügyfél a portálon (kötelező: cikkszám és megnevezés; lásd 9.); utána a tétel rögzíthető.
 - A gombok feliratában nincs folyamatazonosító (pl. „Lezárás”, nem „Lezárás (ÁT8)”); a lépés kódja csak a képernyő tetején, kis betűvel látszik.
 - LOT / lejárat / sorozatszám bekérése, ha az **ügyfélnél** be van kapcsolva.
 - ÁT7: tételenként „Eltérés” gomb: típus (hiány / többlet / sérült / rossz cikk / egyéb), mennyiség, fotó (sérültnél kötelező), leírás. A sérült mennyiséget a raktáros átárolja a rendszer által kiosztott karantén helyre (lásd Karantén).

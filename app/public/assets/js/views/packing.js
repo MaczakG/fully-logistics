@@ -270,8 +270,8 @@
       size: 'wide',
       submitLabel: 'Mentés',
       body: html`${ui.field({ name: 'active', label: 'Bekapcsolva (címkék ezzel a fiókkal)', type: 'checkbox', value: c.active })}
-        ${creds.length ? html`<h3>Hozzáférési adatok</h3><p class="small muted">Titkosítva tároljuk, és nem küldjük vissza a böngészőbe.</p><div class="form-grid">${creds}</div>` : ''}
-        ${sets.length ? html`<h3>Beállítások</h3><div class="form-grid">${sets}</div>` : ''}`,
+        ${creds.length ? html`<h3>Hozzáférési adatok</h3><p class="small muted">Titkosítva tároljuk, és nem küldjük vissza a böngészőbe.</p><div class="form-grid form-grid--rows">${creds}</div>` : ''}
+        ${sets.length ? html`<h3>Beállítások</h3><div class="form-grid form-grid--rows">${sets}</div>` : ''}`,
       onSubmit: async (form) => {
         const v = ui.formValues(form);
         const body = { active: v.active, credentials: {}, settings: {} };

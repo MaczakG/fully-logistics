@@ -383,7 +383,13 @@ progress { vertical-align: middle; accent-color: var(--accent); }
 .form-grid { display: grid; gap: 0.75rem 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); }
 .form-grid .span-2 { grid-column: span 2; }
 .form-grid .span-all { grid-column: 1 / -1; }
-.field { display: grid; gap: 0.25rem; align-content: start; min-width: 0; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; align-content: start; min-width: 0; }
+.field__hint { overflow-wrap: anywhere; }
+/* Fields side by side line up: the labels, the inputs and the hints each start on one line. */
+.form-grid--rows > .field:not(.span-all) { grid-row: span 4; grid-template-rows: subgrid; row-gap: 0.25rem; }
+/* A titled part of a longer form (Hozzáférési adatok, Beállítások) */
+.form-section { display: grid; gap: 0.5rem; }
+.form-section + .form-section { margin-top: 1.25rem; }
 .field > label, .field__label { font-size: 0.75rem; font-weight: 500; color: var(--text-2); }
 .field__error { display: flex; gap: 0.375rem; align-items: center; font-size: 0.8125rem; color: var(--danger); }
 .input, .select, .textarea {
