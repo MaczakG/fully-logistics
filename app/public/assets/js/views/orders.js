@@ -18,18 +18,24 @@
     const status = ctx.query.get('status') || 'open'; // only the open ones; the rest in Rendeléstörténet
     const client = ctx.query.get('client_id') || '';
     const day = ctx.query.get('ship_date') || '';
-    const [{ items }, clients] = await Promise.all([api.get('/api/orders', { q, status, client_id: client, ship_date: day }), ui.clientOptions()]);
+    const [{ items }, clients, drafts] = await Promise.all([api.get('/api/orders', { q, status, client_id: client, ship_date: day }), ui.clientOptions(),
+      FL.isLead() && status === 'open' && !day ? api.get('/api/drafts', { kind: 'order' }) : { items: [] }]);
     const statuses = FL.state.meta.statuses.order;
+    // the drafts (no number yet) on top, narrowed by the same search
+    const hit = (d) => (!client || String(d.client_id) === client) && (!q || [d.data.external_number, d.data.customer_name, d.data.city].some((t) => String(t || '').toLowerCase().includes(q.toLowerCase())));
+    const draftRows = drafts.items.filter(hit).map((d) => ({ draft: d, external_number: d.data.external_number, client_name: d.client_name || '-', customer_name: d.data.customer_name, city: d.data.city,
+      carrier: d.data.carrier, pieces: (d.data.lines || []).reduce((n, l) => n + (Number(l.qty) || 0), 0), created_at: d.updated_at }));
+    const hrefOf = (o) => (o.draft ? `${BASE}?piszkozat=${o.draft.id}` : `${BASE}/${o.id}`);
     const columns = [
-      { key: 'number', label: 'Szám', render: (o) => html`<a href="${BASE}/${o.id}">${o.number}</a>` },
+      { key: 'number', label: 'Szám', render: (o) => html`<a href="${hrefOf(o)}">${o.draft ? ui.draftChip() : o.number}</a>` },
       { key: 'external_number', label: 'Webshop szám' },
       { key: 'client_name', label: 'Ügyfél' },
       { key: 'customer_name', label: 'Vásárló' },
       { key: 'city', label: 'Város' },
       { key: 'carrier', label: 'Futár', render: (o) => carrierName(o.carrier) },
       { key: 'pieces', label: 'Db', align: 'num', render: (o) => fmt.int(o.pieces) },
-      { key: 'status', label: 'Állapot', render: (o) => FL.status('order', o.status) },
-      { key: 'ship_date', label: 'Feladás napja', render: (o) => fmt.date(o.ship_date) },
+      { key: 'status', label: 'Állapot', render: (o) => (o.draft ? 'Sorszám nélkül' : FL.status('order', o.status)) },
+      { key: 'ship_date', label: 'Feladás napja', render: (o) => (o.ship_date ? fmt.date(o.ship_date) : '') },
       { key: 'created_at', label: 'Beérkezett', render: (o) => fmt.dateTime(o.created_at) },
     ];
     root.innerHTML = String(html`
@@ -41,7 +47,7 @@
         ${ui.field({ name: 'ship_date', label: 'Feladás napja', type: 'date', value: day })}
         ${ui.searchButtons(q || status !== 'open' || client || day ? { href: BASE } : {})}
       </form>
-      ${ui.table({ caption: 'Rendelések', rows: items, columns, rowHref: (o) => `${BASE}/${o.id}`, empty: 'Nincs a szűrésnek megfelelő rendelés.' })}`);
+      ${ui.table({ caption: 'Rendelések', rows: [...draftRows, ...items], columns, rowHref: hrefOf, empty: 'Nincs a szűrésnek megfelelő rendelés.' })}`);
     ui.enableRowLinks(root);
     root.querySelector('[data-filters]').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -49,70 +55,121 @@
       FL.go(`${BASE}${FL.qs({ q: f.q.value.trim(), client_id: f.client_id.value, status: f.status.value, ship_date: f.ship_date.value })}`);
     });
     ui.bind(root, { export: () => ui.exportCsv('rendelesek', columns, items) });
+    const draft = await ui.draftOf(ctx);
+    if (draft) FL.actions.newOrder(draft);
     return null;
   }
 
   // A manual order: when the webshop cannot send it (the shift lead types it in). Also on the taskbar.
   FL.actions = FL.actions || {};
-  FL.actions.newOrder = async () => manualOrder(await ui.clientOptions());
-  function manualOrder(clients) {
-    const lines = [{ product: null, qty: '' }];
-    let clientId = '';
-    const lineRows = () => html`${lines.map((l, i) => html`<div class="order-line">
-      ${ui.field({ name: `p_${i}`, label: i ? '' : 'Cikk', type: 'search', value: l.product ? `${l.product.sku} ${l.product.name}` : '', placeholder: 'Cikkszám vagy név' })}
-      ${ui.field({ name: `q_${i}`, label: i ? '' : 'Db', type: 'number', int: true, min: 1, value: l.qty })}
-      <button class="btn btn--ghost btn--icon" type="button" data-drop="${i}" aria-label="Sor törlése" ${lines.length === 1 ? 'disabled' : ''}>${FL.icon('trash')}</button></div>`)}`;
-    ui.dialog({
-      title: 'Kézi rendelés',
+  // A draft (piszkozat) opens in the same dialog: saved without a number, finalized here.
+  FL.actions.newOrder = async (draft = null) => manualOrder(await ui.clientOptions(), draft);
+  const ORDER_FIELDS = ['external_number', 'customer_name', 'company', 'zip', 'city', 'address', 'phone', 'email', 'carrier', 'pickup_point', 'cod_amount', 'note'];
+  async function manualOrder(clients, draft) {
+    const data = (draft && draft.data) || {};
+    const blank = () => ({ product: null, text: '', qty: '' });
+    const lines = Array.isArray(data.lines) && data.lines.length ? data.lines.map((l) => ({ ...blank(), ...l })) : [blank()];
+    let clientId = draft && draft.client_id ? String(draft.client_id) : '';
+    const val = (k) => (data[k] == null ? '' : data[k]);
+    const row = (l, i) => html`<tr>
+      <td class="et-n muted">${i + 1}.</td>
+      <td>${ui.field({ name: `p_${i}`, label: 'Cikk', type: 'search', value: l.text, placeholder: clientId ? 'Cikkszám, név vagy vonalkód' : 'Előbb válassz ügyfelet' })}</td>
+      <td>${ui.field({ name: `q_${i}`, label: 'Db', type: 'number', int: true, min: 1, value: l.qty })}</td>
+      <td><button class="btn btn--ghost btn--icon" type="button" data-drop="${i}" aria-label="Sor törlése" ${lines.length === 1 ? 'disabled' : ''}>${FL.icon('trash')}</button></td>
+    </tr>`;
+    // the draft's content: the fields as typed, the lines with something in them
+    const collect = (form) => {
+      if (dlg.keep) dlg.keep();
+      const out = {};
+      for (const k of ORDER_FIELDS) out[k] = form.elements[k] ? form.elements[k].value : '';
+      return { client_id: form.client_id.value, data: { ...out, lines: lines.filter((l) => l.text.trim() || l.qty) } };
+    };
+    const dlg = ui.dialog({
+      title: draft ? 'Rendelés piszkozat' : 'Kézi rendelés',
       size: 'wide',
-      submitLabel: 'Rendelés rögzítése',
+      submitLabel: 'Véglegesítés',
+      footNote: 'Sorszámot (R-...) a véglegesítéskor kap; addig piszkozatként menthető és törölhető.',
+      actions: ui.draftActions({ kind: 'order', draft, collect }),
       body: html`${ui.notice('A rendelések a webshopból érkeznek automatikusan. Kézzel csak akkor rögzíts, ha a webshop nem tudja elküldeni.', 'info')}
         <div class="form-grid">
-          ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients })}
-          ${ui.field({ name: 'external_number', label: 'Webshop rendelésszám', optional: true })}
-          ${ui.field({ name: 'customer_name', label: 'Vásárló neve', required: true })}
-          ${ui.field({ name: 'company', label: 'Cégnév', optional: true })}
-          ${ui.field({ name: 'zip', label: 'Irányítószám', required: true })}
-          ${ui.field({ name: 'city', label: 'Város', required: true })}
-          ${ui.field({ name: 'address', label: 'Cím', required: true, span: 2 })}
-          ${ui.field({ name: 'phone', label: 'Telefon', optional: true })}
-          ${ui.field({ name: 'email', label: 'E-mail', type: 'email', optional: true })}
-          ${ui.field({ name: 'carrier', label: 'Futár', type: 'select', required: true, placeholder: 'Válassz', options: Object.entries(FL.state.meta.carriers) })}
-          ${ui.field({ name: 'pickup_point', label: 'Átvevőpont azonosító', optional: true })}
-          ${ui.field({ name: 'cod_amount', label: 'Utánvét (Ft)', type: 'number', min: 0, optional: true })}
-          ${ui.field({ name: 'note', label: 'Megjegyzés', type: 'textarea', rows: 2, optional: true, span: 'all' })}
+          ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients, value: clientId })}
+          ${ui.field({ name: 'external_number', label: 'Webshop rendelésszám', optional: true, value: val('external_number') })}
+          ${ui.field({ name: 'customer_name', label: 'Vásárló neve', required: true, value: val('customer_name') })}
+          ${ui.field({ name: 'company', label: 'Cégnév', optional: true, value: val('company') })}
+          ${ui.field({ name: 'zip', label: 'Irányítószám', required: true, value: val('zip') })}
+          ${ui.field({ name: 'city', label: 'Város', required: true, value: val('city') })}
+          ${ui.field({ name: 'address', label: 'Cím', required: true, span: 2, value: val('address') })}
+          ${ui.field({ name: 'phone', label: 'Telefon', optional: true, value: val('phone') })}
+          ${ui.field({ name: 'email', label: 'E-mail', type: 'email', optional: true, value: val('email') })}
+          ${ui.field({ name: 'carrier', label: 'Futár', type: 'select', required: true, placeholder: 'Válassz', options: Object.entries(FL.state.meta.carriers), value: val('carrier') })}
+          ${ui.field({ name: 'pickup_point', label: 'Átvevőpont azonosító', optional: true, value: val('pickup_point') })}
+          ${ui.field({ name: 'cod_amount', label: 'Utánvét (Ft)', type: 'number', min: 0, optional: true, value: val('cod_amount') })}
+          ${ui.field({ name: 'note', label: 'Megjegyzés', type: 'textarea', rows: 2, optional: true, span: 'all', value: val('note') })}
         </div>
-        <h3>Tételek</h3><div data-lines></div>
+        <h3>Tételek</h3><div class="entry-lines" data-lines></div>
         <button class="btn" type="button" data-add>${FL.icon('plus')}Új sor</button>`,
-      onOpen: (dlg) => {
-        const box = dlg.form.querySelector('[data-lines]');
-        const draw = () => {
-          box.innerHTML = String(lineRows());
+      onOpen: (api2) => {
+        const form = api2.form;
+        const box = form.querySelector('[data-lines]');
+        // the values typed so far, before a redraw
+        const keep = () => lines.forEach((l, i) => {
+          if (!form.elements[`p_${i}`]) return;
+          l.text = form.elements[`p_${i}`].value;
+          l.qty = form.elements[`q_${i}`].value;
+        });
+        const draw = (focus) => {
+          box.innerHTML = String(html`<table class="table entry-table"><thead><tr><th class="et-n">#</th><th>Cikk</th><th class="num et-qty">Db</th><th class="et-del"></th></tr></thead>
+            <tbody>${lines.map(row)}</tbody></table>`);
           lines.forEach((l, i) => {
             const input = box.querySelector(`[name="p_${i}"]`);
+            input.disabled = !clientId;
             ui.autocomplete(input, {
               source: async (q) => (clientId ? (await api.get('/api/products/find', { client_id: clientId, q })).items : []),
               label: (p) => `${p.sku} ${p.name}`,
               sub: (p) => p.codes || '',
-              onSelect: (p) => { l.product = p; input.value = `${p.sku} ${p.name}`; },
+              onSelect: (p) => { keep(); l.product = p; l.text = `${p.sku} ${p.name}`; draw(`[name="q_${i}"]`); },
             });
-            box.querySelector(`[name="q_${i}"]`).addEventListener('input', (e) => { l.qty = e.target.value; });
+            input.addEventListener('input', () => { l.product = null; });
           });
-          box.querySelectorAll('[data-drop]').forEach((b) => b.addEventListener('click', () => { lines.splice(Number(b.dataset.drop), 1); draw(); }));
+          box.querySelectorAll('[data-drop]').forEach((b) => b.addEventListener('click', () => { keep(); lines.splice(Number(b.dataset.drop), 1); draw(); }));
+          if (focus) { const el = box.querySelector(focus); if (el) el.focus(); }
         };
-        dlg.form.client_id.addEventListener('change', (e) => { clientId = e.target.value; lines.forEach((l) => { l.product = null; }); draw(); });
-        dlg.form.querySelector('[data-add]').addEventListener('click', () => { lines.push({ product: null, qty: '' }); draw(); });
+        form.client_id.addEventListener('change', (e) => {
+          keep();
+          clientId = e.target.value;
+          lines.forEach((l) => { l.product = null; l.text = ''; });
+          draw();
+        });
+        form.querySelector('[data-add]').addEventListener('click', () => { keep(); lines.push(blank()); draw(`[name="p_${lines.length - 1}"]`); });
+        api2.keep = keep;
         draw();
       },
       onSubmit: async (form) => {
         const v = ui.formValues(form);
-        const body = { ...v, client_id: Number(v.client_id) || null, cod_amount: v.cod_amount || 0, lines: lines.filter((l) => l.product).map((l) => ({ product_id: l.product.id, qty: Number(l.qty) })) };
-        for (const k of Object.keys(body)) if (/^[pq]_\d+$/.test(k)) delete body[k];
+        dlg.keep();
+        if (!clientId) throw new FL.ApiError(400, 'bad_request', 'Válassz ügyfelet.', { client_id: 'Válassz ügyfelet.' });
+        const fields = {};
+        const todo = [];
+        for (const [i, l] of lines.entries()) {
+          if (!l.text.trim() && !l.qty) continue;
+          if (!l.product && l.text.trim()) l.product = await FL.productFromText(Number(clientId), l.text);
+          if (!l.product) { fields[`p_${i}`] = 'Válassz cikket a listából.'; continue; }
+          if (!(Number(l.qty) >= 1)) fields[`q_${i}`] = 'Kötelező.';
+          todo.push(l);
+        }
+        if (Object.keys(fields).length) throw new FL.ApiError(400, 'bad_request', 'Ellenőrizd a megjelölt tételeket.', fields);
+        const body = { client_id: Number(clientId), draft_id: draft ? draft.id : null, lines: todo.map((l) => ({ product_id: l.product.id, qty: Number(l.qty) })) };
+        for (const k of ORDER_FIELDS) body[k] = v[k] ?? '';
+        body.cod_amount = v.cod_amount || 0;
         const o = await api.post('/api/orders', body);
         ui.toast(`${o.number} rögzítve: ${FL.statusLabel('order', o.status)}.`, 'ok');
-        FL.go(`${BASE}/${o.id}`);
+        return o;
       },
     });
+    const res = await dlg.done;
+    if (res && res.draft) ui.afterDraft(BASE);
+    else if (res && res.id) FL.go(`${BASE}/${res.id}`);
+    else if (draft) history.replaceState(null, '', BASE);
   }
 
   /* ---------------------------------------------------------------- detail */

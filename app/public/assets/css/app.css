@@ -286,27 +286,27 @@ img, svg { max-width: 100%; }
 }
 
 /* a line of a manual order: article (search), quantity, delete */
-.order-line { display: grid; grid-template-columns: minmax(0, 1fr) 6rem auto; gap: 0.5rem; align-items: end; margin-bottom: 0.5rem; }
 /* the lines of a new receipt (Új átvétel): article, unit, units, delivery note, pieces per unit, LOT... */
-/* Új átvétel: the delivery note lines as a table, the inputs in the cells */
-.table.rc-table { table-layout: fixed; }
-.table.rc-table th, .table.rc-table td { padding: 0.3125rem 0.375rem; vertical-align: top; }
-.table.rc-table thead th { padding-block: 0.4375rem; white-space: normal; }
-.table.rc-table td { overflow: visible; max-width: none; white-space: normal; }
-.table.rc-table tbody tr:hover td { background: none; }
-.table.rc-table .field > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.table.rc-table .input, .table.rc-table .select { width: 100%; }
-.table.rc-table td.rc-n, .table.rc-table td.rc-fixed { padding-top: 0.875rem; }
-.table.rc-table .ac-list { right: auto; min-width: 26rem; }
-.table.rc-table .rc-n { width: 2.25rem; }
-.table.rc-table .rc-unit { width: 7.5rem; }
-.table.rc-table .rc-qty { width: 5.5rem; }
-.table.rc-table .rc-note { width: 7rem; }
-.table.rc-table .rc-size { width: 5.75rem; }
-.table.rc-table .rc-lot, .table.rc-table .rc-serial { width: 8rem; }
-.table.rc-table .rc-expiry { width: 9.5rem; }
-.table.rc-table .rc-del { width: 3rem; }
-@media (max-width: 640px) { .rc-lines { overflow-x: auto; } .rc-table { min-width: 50rem; } }
+/* Line entry as a table (Új átvétel, Kézi rendelés): a row per line, the inputs in the cells */
+.table.entry-table { table-layout: fixed; }
+.table.entry-table th, .table.entry-table td { padding: 0.3125rem 0.375rem; vertical-align: top; }
+.table.entry-table thead th { padding-block: 0.4375rem; white-space: normal; }
+.table.entry-table td { overflow: visible; max-width: none; white-space: normal; }
+.table.entry-table tbody tr:hover td { background: none; }
+.table.entry-table .field > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.table.entry-table .input, .table.entry-table .select { width: 100%; }
+.table.entry-table td.et-n, .table.entry-table td.et-fixed { padding-top: 0.875rem; }
+.table.entry-table .ac-list { right: auto; min-width: 26rem; }
+.table.entry-table .et-n { width: 2.25rem; }
+.table.entry-table .et-del { width: 3rem; }
+.table.entry-table .et-qty { width: 7rem; }
+.table.entry-table .rc-unit { width: 7.5rem; }
+.table.entry-table .rc-qty { width: 5.5rem; }
+.table.entry-table .rc-note { width: 7rem; }
+.table.entry-table .rc-size { width: 5.75rem; }
+.table.entry-table .rc-lot, .table.entry-table .rc-serial { width: 8rem; }
+.table.entry-table .rc-expiry { width: 9.5rem; }
+@media (max-width: 640px) { .entry-lines { overflow-x: auto; } .entry-table { min-width: 40rem; } }
 /* photo thumbnails in a single-line table row */
 .thumbs { display: inline-flex; gap: 0.25rem; vertical-align: middle; }
 .thumbs img { display: block; width: 1.5rem; max-width: none; height: 1.5rem; object-fit: cover; border: 1px solid var(--line); border-radius: 2px; }
@@ -357,6 +357,8 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 legend { padding: 0; }
 .form-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; align-items: center; }
 .form-actions .muted { margin-right: auto; }
+.form-actions__left { margin-right: auto; }
+.form-actions__left:has(~ .muted) { margin-right: 0; }
 
 /* Autocomplete list under a field */
 .ac-list {

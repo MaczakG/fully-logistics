@@ -26,6 +26,7 @@ import { eventStmt } from '../lib/orders.js';
 import { quarantineLocation } from './receiving.js';
 import { budapestDate, nowIso } from '../lib/time.js';
 import { decisionStmt, returnLineStmt, returnStmt } from '../lib/billing.js';
+import { consumeDraft } from './drafts.js';
 
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -108,10 +109,11 @@ export function register(r) {
   /* ---------------- VR1-VR2 */
   r.post('/api/returns/scan', async (ctx) => {
     const db = ctx.env.DB;
-    const { code } = validate(await ctx.body(), { code: { type: 'str', required: true, max: 120 } });
+    const body = await ctx.body();
+    const { code } = validate(body, { code: { type: 'str', required: true, max: 120 } });
     const c = normCode(code);
     const existing = await first(db, "SELECT id, status FROM returns WHERE code = ? AND status IN ('investigating', 'open') ORDER BY id DESC LIMIT 1", c);
-    if (existing) { await logScan(ctx, { step: 'VR1', code: c, message: 'Folyamatban lévő visszáru' }); return returnDetail(ctx, existing.id); }
+    if (existing) { await logScan(ctx, { step: 'VR1', code: c, message: 'Folyamatban lévő visszáru' }); await consumeDraft(ctx, 'return', body.draft_id); return returnDetail(ctx, existing.id); }
     const o = await orderByParcel(db, c);
     if (!o) {
       await logScan(ctx, { step: 'VR2', code: c, ok: false, message: 'Nincs ilyen csomagszám' });
@@ -122,6 +124,7 @@ export function register(r) {
     await batch(db, [eventStmt(ctx, o.id, `Visszáru érkezett: ${number} (csomagszám: ${c}).`),
       returnStmt(ctx, { id: res.meta.last_row_id, client_id: o.client_id, number })]); // VR1: the return fee
     await logScan(ctx, { step: 'VR2', code: c, message: `${number}: ${o.number}` });
+    await consumeDraft(ctx, 'return', body.draft_id); // a finalized draft: it has its number now
     return returnDetail(ctx, res.meta.last_row_id);
   }, { roles: STAFF });
 
@@ -136,6 +139,7 @@ export function register(r) {
     const res = await run(db, "INSERT INTO returns (number, code, status, created_by) VALUES (?, ?, 'investigating', ?)", number, normCode(code), ctx.user.id);
     const id = res.meta.last_row_id;
     await attach(db, 'return', id, photos);
+    await consumeDraft(ctx, 'return', body.draft_id);
     await openTodo(ctx, { kind: 'return_unmatched', title: `Kivizsgálandó visszáru: ${number} (${normCode(code)})`, refType: 'return', refId: id,
       details: { text: 'A csomagszám egyik rendeléshez sem tartozik. Keresd meg a rendelést (pl. a csomagban lévő lap alapján), és rendeld hozzá; ha nincs meg, zárd le a döntéseddel.' } });
     return returnDetail(ctx, id);

@@ -186,15 +186,20 @@
   // Új visszáru from the desktop (the taskbar, the list): the parcel number (VR1); found → the return's
   // page (VR2), not found → a photo of the parcel, the shift lead investigates (VR3).
   FL.actions = FL.actions || {};
-  FL.actions.newReturn = async () => {
+  // A draft (piszkozat) keeps the parcel number without a VR number; it opens in the same dialog.
+  FL.actions.newReturn = async (draft = null) => {
+    const data = (draft && draft.data) || {};
     let unmatched = '';
+    const draftId = draft ? draft.id : null;
     const dlg = ui.dialog({
-      title: 'Új visszáru',
-      submitLabel: 'Tovább',
-      body: html`<div data-step>${ui.field({ name: 'code', label: 'Csomagszám', required: true, hint: 'Olvasd be a futárcímkét, vagy írd be a csomagszámot.' })}</div>`,
+      title: draft ? 'Visszáru piszkozat' : 'Új visszáru',
+      submitLabel: 'Véglegesítés',
+      footNote: 'Sorszámot (VR-...) a véglegesítéskor kap; addig piszkozatként menthető és törölhető.',
+      actions: ui.draftActions({ kind: 'return', draft, collect: (form) => ({ client_id: '', data: { code: unmatched || form.code.value.trim() } }) }),
+      body: html`<div data-step>${ui.field({ name: 'code', label: 'Csomagszám', required: true, value: data.code || '', hint: 'Olvasd be a futárcímkét, vagy írd be a csomagszámot.' })}</div>`,
       onSubmit: async (form) => {
         if (!unmatched) {
-          const r = await api.post('/api/returns/scan', { code: form.code.value });
+          const r = await api.post('/api/returns/scan', { code: form.code.value, draft_id: draftId });
           if (!r.unmatched) return r;
           unmatched = r.code;
           form.querySelector('[data-step]').innerHTML = String(html`${ui.notice('A csomagszám egyik rendeléshez sem tartozik. Fényképezd le a csomagot: a műszakvezető kivizsgálja.', 'warn')}
@@ -204,31 +209,38 @@
         }
         const input = form.querySelector('[name="photo_ids"]');
         if (!input.files.length) throw Object.assign(new Error('Fényképezd le a csomagot.'), { fields: { photo_ids: 'Fotó kötelező.' } });
-        const created = await api.post('/api/returns/unmatched', { code: unmatched, photo_ids: await FL.hh.uploadPhotos(input, '') });
+        const created = await api.post('/api/returns/unmatched', { code: unmatched, photo_ids: await FL.hh.uploadPhotos(input, ''), draft_id: draftId });
         ui.toast(`${created.number}: a műszakvezető Teendői közé került. Tedd félre a csomagot.`, 'ok');
         return created;
       },
     });
     // the page opens once the dialog is gone, so its article field can take the focus
     const r = await dlg.done;
-    if (r && r.id) FL.go(`${BASE}/${r.id}`);
+    if (r && r.draft) ui.afterDraft(BASE);
+    else if (r && r.id) FL.go(`${BASE}/${r.id}`);
+    else if (draft) history.replaceState(null, '', BASE);
   };
 
   async function list(root, ctx) {
     root.classList.add('list-page');
     const portal = FL.role() === 'client';
     const q = ctx.query.get('q') || '';
-    const { items } = await api.get('/api/returns', { q, status: 'open' }); // the closed ones are in Rendeléstörténet
+    const [{ items }, drafts] = await Promise.all([api.get('/api/returns', { q, status: 'open' }), // the closed ones are in Rendeléstörténet
+      FL.isLead() ? api.get('/api/drafts', { kind: 'return' }) : { items: [] }]);
+    // the drafts (no number yet) on top, narrowed by the same search
+    const draftRows = drafts.items.filter((d) => !q || String(d.data.code || '').toLowerCase().includes(q.toLowerCase()))
+      .map((d) => ({ draft: d, client_name: '', code: d.data.code, pieces: 0, created_at: d.updated_at }));
+    const hrefOf = (x) => (x.draft ? `${BASE}?piszkozat=${x.draft.id}` : `${BASE}/${x.id}`);
     const columns = [
-      { key: 'number', label: 'Szám', render: (x) => html`<a href="${BASE}/${x.id}">${x.number}</a>` },
+      { key: 'number', label: 'Szám', render: (x) => html`<a href="${hrefOf(x)}">${x.draft ? ui.draftChip() : x.number}</a>` },
       ...(portal ? [] : [{ key: 'client_name', label: 'Ügyfél' }]),
       { key: 'order_number', label: 'Rendelés', render: (x) => x.external_number || x.order_number || '' },
       { key: 'customer_name', label: 'Vásárló' },
       { key: 'code', label: 'Csomagszám' },
-      { key: 'pieces', label: 'Db', align: 'num', render: (x) => fmt.int(x.pieces) },
+      { key: 'pieces', label: 'Db', align: 'num', render: (x) => (x.draft ? '' : fmt.int(x.pieces)) },
       { key: 'unsellable', label: 'Nem értékesíthető', align: 'num', render: (x) => (x.unsellable ? fmt.int(x.unsellable) : '') },
       { key: 'undecided', label: 'Döntésre vár', align: 'num', render: (x) => (x.undecided ? fmt.int(x.undecided) : '') },
-      { key: 'status', label: 'Állapot', render: (x) => FL.status('return', x.status) },
+      { key: 'status', label: 'Állapot', render: (x) => (x.draft ? 'Sorszám nélkül' : FL.status('return', x.status)) },
       { key: 'created_at', label: 'Érkezett', render: (x) => fmt.dateTime(x.created_at) },
     ];
     root.innerHTML = String(html`
@@ -237,10 +249,12 @@
         <div class="field field--grow"><label for="vr-q">Keresés</label><input class="input" id="vr-q" name="q" type="search" value="${q}" placeholder="Szám, csomagszám, rendelés, vásárló" autocomplete="off"></div>
         ${ui.searchButtons(q ? { href: BASE } : {})}
       </form>
-      ${ui.table({ caption: 'Visszáruk', rows: items, columns, rowHref: (x) => `${BASE}/${x.id}`, empty: 'Nincs nyitott visszáru.' })}`);
+      ${ui.table({ caption: 'Visszáruk', rows: [...draftRows, ...items], columns, rowHref: hrefOf, empty: 'Nincs nyitott visszáru.' })}`);
     ui.enableRowLinks(root);
     root.querySelector('[data-filters]').addEventListener('submit', (e) => { e.preventDefault(); FL.go(`${BASE}${FL.qs({ q: e.target.q.value.trim() })}`); });
     ui.bind(root, { export: () => ui.exportCsv('visszaruk', columns, items) });
+    const draft = await ui.draftOf(ctx);
+    if (draft) FL.actions.newReturn(draft);
     return null;
   }
 

@@ -261,7 +261,8 @@
 
   /* ------------------------------------------------------------ dialogs
      dialog({ title, body, size: 'wide'|'narrow', submitLabel, submitTone: 'primary'|'danger',
-              cancelLabel, hideSubmit, onSubmit(form, api) -> false keeps it open, onOpen(api) })
+              cancelLabel, hideSubmit, onSubmit(form, api) -> false keeps it open, onOpen(api),
+              actions: [{ key, label, icon, tone: 'danger', left, run(form, api) -> result (false keeps it open) }] })
      body is markup; the dialog content is a <form>, so fields with FL.ui.field work directly.
      api: { el, form, close(), setBusy(bool) }. Returns api; api.done is a Promise resolved on close
      with the onSubmit result (or undefined when cancelled). */
@@ -275,8 +276,10 @@
         <button class="btn btn--ghost btn--icon btn--sm" type="button" data-close aria-label="Bezárás">${FL.icon('x')}</button></div>
       <div class="dialog__body">${opts.body}</div>
       <div class="dialog__foot"><div class="form-actions">
+        ${(opts.actions || []).filter((a) => a.left).map((a) => html`<button class="btn ${a.tone === 'danger' ? 'btn--danger' : ''} form-actions__left" type="button" data-dlg-act="${a.key}">${a.icon ? FL.icon(a.icon) : ''}${a.label}</button>`)}
         ${opts.footNote ? html`<span class="muted small">${opts.footNote}</span>` : ''}
         <button class="btn" type="button" data-close>${opts.cancelLabel || 'Mégse'}</button>
+        ${(opts.actions || []).filter((a) => !a.left).map((a) => html`<button class="btn" type="button" data-dlg-act="${a.key}">${a.icon ? FL.icon(a.icon) : ''}${a.label}</button>`)}
         ${opts.hideSubmit ? '' : html`<button class="btn ${opts.submitTone === 'danger' ? 'btn--danger' : 'btn--primary'}" type="submit">${opts.submitLabel || 'Mentés'}</button>`}
       </div></div>
     </form>`);
@@ -300,11 +303,29 @@
         d.addEventListener('animationend', (e) => { if (e.target === d) d.close(); });
         setTimeout(() => d.close(), 300);
       },
-      setBusy: (busy) => { if (submit) { submit.disabled = busy; submit.toggleAttribute('aria-busy', busy); } },
+      setBusy: (busy) => {
+        for (const b of form.querySelectorAll('[type="submit"], [data-dlg-act]')) b.disabled = busy;
+        if (submit) submit.toggleAttribute('aria-busy', busy);
+      },
     };
     d.addEventListener('cancel', (e) => { e.preventDefault(); api.close(); }); // Escape
     d.addEventListener('close', () => { resolveDone(api.result); d.remove(); });
-    form.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) api.close(); });
+    form.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-close]')) { api.close(); return; }
+      const btn = e.target.closest('[data-dlg-act]');
+      const act = btn && (opts.actions || []).find((a) => a.key === btn.dataset.dlgAct);
+      if (!act) return;
+      ui.clearErrors(form);
+      api.setBusy(true);
+      try {
+        const r = await act.run(form, api);
+        if (r !== false) api.close(r === undefined ? true : r);
+      } catch (err) {
+        ui.showErrors(form, err);
+      } finally {
+        if (d.open) api.setBusy(false);
+      }
+    });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!opts.onSubmit) { api.close(true); return; }
@@ -325,6 +346,36 @@
     const first = form.querySelector('.dialog__body input:not([type="hidden"]), .dialog__body select:not([hidden]), .dialog__body textarea');
     if (first && !opts.noAutofocus) first.focus();
     return api;
+  };
+
+  /* ------------------------------------------------------------ drafts (piszkozatok)
+     A receipt, order or return typed in by hand is saved as a draft first, without a number
+     (worker/routes/drafts.js); it gets its number when it is finalized (the dialog's submit, with
+     draft_id). draftActions({ kind, draft, collect(form) -> { client_id, data } }): the dialog's
+     Mentés piszkozatként and, for a saved draft, Piszkozat törlése; the dialog then resolves with
+     { draft: 'saved' | 'deleted' }. afterDraft(base): back to the list, the drafts on its top. */
+  ui.draftActions = ({ kind, draft, collect }) => [
+    ...(draft ? [{ key: 'draft-del', label: 'Piszkozat törlése', icon: 'trash', tone: 'danger', left: true, run: async () => {
+      if (!(await ui.confirm({ title: 'Piszkozat törlése', text: 'A piszkozat végleg törlődik. Sorszáma még nincs, így nem marad utána semmi.', confirmLabel: 'Törlés', tone: 'danger' }))) return false;
+      await FL.api.del(`/api/drafts/${draft.id}`);
+      ui.toast('A piszkozat törölve.', 'ok');
+      return { draft: 'deleted' };
+    } }] : []),
+    { key: 'draft-save', label: 'Mentés piszkozatként', icon: 'pencil-simple', run: async (form) => {
+      const { client_id: clientId, data } = collect(form);
+      const body = { client_id: Number(clientId) || null, data };
+      const saved = draft ? await FL.api.put(`/api/drafts/${draft.id}`, body) : await FL.api.post('/api/drafts', { kind, ...body });
+      ui.toast('Piszkozat mentve, még sorszám nélkül. A lista tetején találod.', 'ok');
+      return { draft: 'saved', id: saved.id };
+    } },
+  ];
+  ui.afterDraft = (base) => { history.replaceState(null, '', base); FL.reload(); };
+  ui.draftChip = () => html`<span class="chip" data-tone="neutral">Piszkozat</span>`;
+  // the draft named in the list's address (#/atvetelek?piszkozat=12), or null
+  ui.draftOf = async (ctx) => {
+    const id = Number(ctx.query.get('piszkozat'));
+    if (!id) return null;
+    try { return await FL.api.get(`/api/drafts/${id}`); } catch (err) { ui.toast(err.message, 'error'); return null; }
   };
 
   // confirm({ title, text, confirmLabel, tone }) -> Promise<boolean>

@@ -19,6 +19,7 @@ import { LEADS, STAFF } from '../lib/perm.js';
 import { decryptJson, encryptJson, maskCredentials } from '../lib/crypto.js';
 import { fieldsOf, mergeCredentials, optionList, readSettings } from '../lib/fields.js';
 import { allocate, cancelOrder, createOrder } from '../lib/orders.js';
+import { consumeDraft } from './drafts.js';
 import { listPendingOrders, listPlatforms, syncAll, syncConnection, testConnection } from '../integrations/webshops/index.js';
 import { registerJob } from '../cron.js';
 
@@ -110,6 +111,7 @@ export function register(r) {
   r.post('/api/orders', async (ctx) => {
     const body = await ctx.body();
     const o = await createOrder(ctx, { ...body, source: 'manual', lines: Array.isArray(body.lines) ? body.lines.map((l) => ({ product_id: l.product_id, qty: l.qty })) : [] });
+    await consumeDraft(ctx, 'order', body.draft_id); // a finalized draft: it has its number now
     await audit(ctx, { module: 'orders', action: 'create', entity: 'order', entityId: o.id, summary: `${o.number} rendelés rögzítve kézzel` });
     return orderDetail(ctx.env.DB, o.id);
   }, { roles: LEADS });

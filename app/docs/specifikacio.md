@@ -15,6 +15,7 @@ A lépéskódok (ÁT, BT, VR, MR, KS, CS, ÁTT, SZ) a whiteboardon és ebben a d
 - **Teendők menüpont (műszakvezető):** a műszakvezetőnek szóló feladatok listája. Minden teendő döntéssel zárul. Tartalma például: kivizsgálandó visszáru (VR3), hiányos hely (KS4, ÁTT6), „Súly hiányzik” lista, készlethiányos rendelés (MR3), csomagolási eltérés (CS4).
 - **Ügyfélportál:** az ügyfélnek saját Teendők listája van, ahol döntéseket hoz (pl. nem értékesíthető visszáru); minden döntés után a rendszer megerősítést kér („Biztosan …?”).
 - **Naplózás:** minden szkennelés és készletmozgás naplózva: felhasználó, időpont, eszköz, kód, hely (mozgásnál forrás, cél, cikk, mennyiség).
+- **Piszkozat:** a gépen kézzel létrehozott bizonylat (Új átvétel, Kézi rendelés, Új visszáru) először piszkozatként menthető, sorszám nélkül. A piszkozat a lista tetején látszik („Piszkozat”), bármikor módosítható vagy véglegesen törölhető. Sorszámot (AT-, R-, VR-) csak a **véglegesítéskor** kap, a szokásos ellenőrzésekkel; így elrontott bizonylat nem foglal sorszámot, nincs mit archiválni. A kézi eszközön az átvétel (ÁT2) és a visszáru (VR1) beolvasása továbbra is azonnal sorszámot kap, mert ott az áru már megérkezett.
 
 ---
 

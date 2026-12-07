@@ -453,9 +453,15 @@
     const q = ctx.query.get('q') || '';
     const client = ctx.query.get('client_id') || '';
     // only the open ones; the closed ones are in Rendeléstörténet
-    const [{ items }, clients] = await Promise.all([api.get('/api/receipts', { q, status: 'open', client_id: client }), portal ? [] : ui.clientOptions()]);
+    const [{ items }, clients, drafts] = await Promise.all([api.get('/api/receipts', { q, status: 'open', client_id: client }), portal ? [] : ui.clientOptions(),
+      FL.isLead() ? api.get('/api/drafts', { kind: 'receipt' }) : { items: [] }]);
+    // the drafts (no number yet) on top, narrowed by the same search
+    const hit = (d) => (!client || String(d.client_id) === client) && (!q || [d.data.delivery_note, d.data.plate, d.data.carrier_name].some((t) => String(t || '').toLowerCase().includes(q.toLowerCase())));
+    const draftRows = drafts.items.filter(hit).map((d) => ({ draft: d, client_name: d.client_name || '-', delivery_note: d.data.delivery_note, carrier_name: d.data.carrier_name, plate: d.data.plate,
+      lines: (d.data.lines || []).length, created_at: d.updated_at, created_by_name: d.updated_by_name || d.created_by_name }));
+    const hrefOf = (r) => (r.draft ? `${BASE}?piszkozat=${r.draft.id}` : `${BASE}/${r.id}`);
     const columns = [
-      { key: 'number', label: 'Szám', render: (r) => html`<a href="${BASE}/${r.id}">${r.number}</a>` },
+      { key: 'number', label: 'Szám', render: (r) => html`<a href="${hrefOf(r)}">${r.draft ? ui.draftChip() : r.number}</a>` },
       ...(portal ? [] : [{ key: 'client_name', label: 'Ügyfél' }]),
       { key: 'delivery_note', label: 'Szállítólevél / CMR' },
       { key: 'carrier_name', label: 'Fuvarozó' },
@@ -464,7 +470,7 @@
       { key: 'pending', label: 'Függőben', align: 'num', render: (r) => (r.pending ? fmt.int(r.pending) : '') },
       { key: 'issues', label: 'Eltérés', align: 'num', render: (r) => (r.issues ? fmt.int(r.issues) : '') },
       { key: 'protocol_number', label: 'Jegyzőkönyv', render: (r) => (r.protocol_id ? html`<a href="${photoUrl(r.protocol_id)}" target="_blank" rel="noopener">${r.protocol_number}</a>` : '') },
-      { key: 'status', label: 'Állapot', render: (r) => FL.status('receipt', r.status) },
+      { key: 'status', label: 'Állapot', render: (r) => (r.draft ? 'Sorszám nélkül' : FL.status('receipt', r.status)) },
       { key: 'created_at', label: 'Érkezett', render: (r) => fmt.dateTime(r.created_at) },
       ...(portal ? [] : [{ key: 'created_by_name', label: 'Átvevő' }]),
     ];
@@ -475,7 +481,7 @@
         ${portal ? '' : ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
         ${ui.searchButtons(q || client ? { href: BASE } : {})}
       </form>
-      ${ui.table({ caption: 'Átvételek', rows: items, columns, rowHref: (r) => `${BASE}/${r.id}`, empty: 'Nincs nyitott átvétel.' })}`);
+      ${ui.table({ caption: 'Átvételek', rows: [...draftRows, ...items], columns, rowHref: hrefOf, empty: 'Nincs nyitott átvétel.' })}`);
     ui.enableRowLinks(root);
     root.querySelector('[data-filters]').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -483,6 +489,8 @@
       FL.go(`${BASE}${FL.qs({ q: f.q.value.trim(), client_id: f.client_id ? f.client_id.value : '' })}`);
     });
     ui.bind(root, { export: () => ui.exportCsv('atvetelek', columns, items) });
+    const draft = await ui.draftOf(ctx);
+    if (draft) FL.actions.newReceipt(draft);
     return null;
   }
 
@@ -501,46 +509,56 @@
   // same form if the delivery note is at hand; then the receipt page, where ÁT6 shows what to check
   // (a broken unit to point out, a discrepancy to record) and more lines can follow.
   FL.actions = FL.actions || {};
-  FL.actions.newReceipt = async () => {
-    const clients = await ui.clientOptions();
+  // A draft (piszkozat) opens in the same dialog: saved without a number, finalized here.
+  FL.actions.newReceipt = async (draft = null) => {
+    const data = (draft && draft.data) || {};
+    const [clients, draftClient] = await Promise.all([ui.clientOptions(), draft && draft.client_id ? api.get(`/api/clients/${draft.client_id}`).catch(() => null) : null]);
     const units = Object.entries(FL.state.meta.unitTypes);
     const MODE_UNIT = { pallet: 'pallet', box: 'box', piece: 'piece' };
     const blank = () => ({ product: null, text: '', unit_type: '', qty: '', note_qty: '', unit_size: '', lot: '', expiry: '', serial: '' });
-    const lines = [blank()];
-    let client = null; // the chosen client: its LOT / expiry / serial switches
+    const lines = Array.isArray(data.lines) && data.lines.length ? data.lines.map((l) => ({ ...blank(), ...l })) : [blank()];
+    let client = draftClient; // the chosen client: its LOT / expiry / serial switches
     const fullSize = (l) => (l.product ? (l.unit_type === 'pallet' ? l.product.pallet_qty : l.unit_type === 'box' ? l.product.box_qty : null) : null);
     const sizeNeeded = (l) => l.unit_type && l.unit_type !== 'piece' && l.product && !fullSize(l);
     const track = () => [client && client.track_lot && ['lot', 'LOT', 'text'], client && client.track_expiry && ['expiry', 'Lejárat', 'date'],
       client && client.track_serial && ['serial', 'Sorozatszám', 'text']].filter(Boolean);
     // the lines as a table: a row per delivery note line, the inputs in the cells (the labels stay for
     // screen readers); the article search opens its list over the rows below
-    const head = () => html`<tr><th class="rc-n">#</th><th>Cikk</th><th class="rc-unit">Egység</th><th class="num rc-qty">Egységek</th>
-      <th class="num rc-note">Szállítólevél (db)</th><th class="num rc-size">Db / egység</th>${track().map(([k, t]) => html`<th class="rc-${k}">${t}</th>`)}<th class="rc-del"></th></tr>`;
+    const head = () => html`<tr><th class="et-n">#</th><th>Cikk</th><th class="rc-unit">Egység</th><th class="num rc-qty">Egységek</th>
+      <th class="num rc-note">Szállítólevél (db)</th><th class="num rc-size">Db / egység</th>${track().map(([k, t]) => html`<th class="rc-${k}">${t}</th>`)}<th class="et-del"></th></tr>`;
     const row = (l, i) => html`<tr data-i="${i}">
-      <td class="rc-n muted">${i + 1}.</td>
+      <td class="et-n muted">${i + 1}.</td>
       <td>${ui.field({ name: `p_${i}`, label: 'Cikk', type: 'search', value: l.text, placeholder: client ? 'Cikkszám, név vagy vonalkód' : 'Előbb válassz ügyfelet' })}</td>
       <td>${ui.field({ name: `u_${i}`, label: 'Egység', type: 'select', value: l.unit_type, placeholder: 'Válassz', options: units })}</td>
       <td>${ui.field({ name: `q_${i}`, label: 'Egységek', type: 'number', int: true, min: 1, value: l.qty })}</td>
       <td>${ui.field({ name: `n_${i}`, label: 'Szállítólevél (db)', type: 'number', int: true, min: 0, value: l.note_qty })}</td>
       ${sizeNeeded(l) ? html`<td>${ui.field({ name: `s_${i}`, label: 'Db / egység', type: 'number', int: true, min: 1, value: l.unit_size, placeholder: 'kötelező' })}</td>`
-    : html`<td class="num rc-fixed muted">${fullSize(l) ? fmt.int(fullSize(l)) : '-'}</td>`}
+    : html`<td class="num et-fixed muted">${fullSize(l) ? fmt.int(fullSize(l)) : '-'}</td>`}
       ${track().map(([k, t, type]) => html`<td>${ui.field({ name: `${k}_${i}`, label: t, type, value: l[k] })}</td>`)}
       <td><button class="btn btn--ghost btn--icon" type="button" data-drop="${i}" aria-label="Sor törlése" ${lines.length === 1 ? 'disabled' : ''}>${FL.icon('trash')}</button></td>
     </tr>`;
+    // the draft's content: the header as typed, the lines with something in them
+    const collect = (form) => {
+      if (dlg.keep) dlg.keep();
+      const used = lines.filter((l) => l.text.trim() || l.qty || l.note_qty);
+      return { client_id: form.client_id.value, data: { delivery_note: form.delivery_note.value.trim(), carrier_name: form.carrier_name.value.trim(), plate: form.plate.value.trim(), lines: used } };
+    };
     const dlg = ui.dialog({
-      title: 'Új átvétel',
+      title: draft ? 'Átvétel piszkozat' : 'Új átvétel',
       size: 'xwide',
-      submitLabel: 'Átvétel indítása',
+      submitLabel: 'Véglegesítés',
+      footNote: 'Sorszámot (AT-...) a véglegesítéskor kap; addig piszkozatként menthető és törölhető.',
+      actions: ui.draftActions({ kind: 'receipt', draft, collect }),
       body: html`${ui.notice('Egy átvétel = egy ügyfél. Szállítólevél vagy CMR nélkül az áru nem vehető át (ÁT3).', 'info')}
         <div class="form-grid">
-          ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients })}
-          ${ui.field({ name: 'delivery_note', label: 'Szállítólevél / CMR szám', required: true })}
-          ${ui.field({ name: 'carrier_name', label: 'Fuvarozó', optional: true })}
-          ${ui.field({ name: 'plate', label: 'Rendszám', optional: true })}
+          ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients, value: draft ? draft.client_id : '' })}
+          ${ui.field({ name: 'delivery_note', label: 'Szállítólevél / CMR szám', required: true, value: data.delivery_note || '' })}
+          ${ui.field({ name: 'carrier_name', label: 'Fuvarozó', optional: true, value: data.carrier_name || '' })}
+          ${ui.field({ name: 'plate', label: 'Rendszám', optional: true, value: data.plate || '' })}
         </div>
         <h3>Tételek</h3>
         <p class="small muted">A szállítólevél tételei (ÁT4): cikk, egység (raklap, doboz, darab), hány egység jött, és a szállítólevél szerinti darabszám. Üresen is indítható, a tételek az átvétel oldalán is rögzíthetők. Ami nincs a cikktörzsben, azt az átvétel oldalán, fotóval rögzítsd.</p>
-        <div class="rc-lines" data-lines></div>
+        <div class="entry-lines" data-lines></div>
         <button class="btn" type="button" data-add>${FL.icon('plus')}Új sor</button>`,
       onOpen: (api2) => {
         const form = api2.form;
@@ -552,7 +570,7 @@
           for (const [k] of track()) l[k] = val(`${k}_${i}`);
         });
         const draw = (focus) => {
-          box.innerHTML = String(html`<table class="table rc-table"><thead>${head()}</thead><tbody>${lines.map(row)}</tbody></table>`);
+          box.innerHTML = String(html`<table class="table entry-table"><thead>${head()}</thead><tbody>${lines.map(row)}</tbody></table>`);
           lines.forEach((l, i) => {
             const input = box.querySelector(`[name="p_${i}"]`);
             input.disabled = !client;
@@ -589,6 +607,7 @@
         // the lines filled in, checked before the receipt is made
         const fields = {};
         const todo = [];
+        if (!client) throw new FL.ApiError(400, 'bad_request', 'Válassz ügyfelet.', { client_id: 'Válassz ügyfelet.' });
         for (const [i, l] of lines.entries()) {
           if (!l.text.trim() && !l.qty && !l.note_qty) continue;
           if (!l.product && l.text.trim()) l.product = await FL.productFromText(client.id, l.text);
@@ -604,7 +623,7 @@
           const extra = [Object.keys(fields).some((k) => k.startsWith('s_')) && 'a cikktörzsben nincs megadva, hány darab van egy teli egységben', track().length && `ennél az ügyfélnél kötelező: ${track().map(([, t]) => t).join(', ')}`].filter(Boolean);
           throw new FL.ApiError(400, 'bad_request', `Ellenőrizd a megjelölt tételeket${extra.length ? ` (${extra.join('; ')})` : ''}.`, fields);
         }
-        let rc = await api.post('/api/receipts', { client_id: Number(v.client_id) || null, delivery_note: v.delivery_note, carrier_name: v.carrier_name || '', plate: v.plate || '' });
+        let rc = await api.post('/api/receipts', { client_id: Number(v.client_id) || null, delivery_note: v.delivery_note, carrier_name: v.carrier_name || '', plate: v.plate || '', draft_id: draft ? draft.id : null });
         let saved = 0;
         try {
           for (const l of todo) {
@@ -626,7 +645,9 @@
     });
     // the page opens once the dialog is gone, so its article field can take the focus
     const rc = await dlg.done;
-    if (rc && rc.id) FL.go(`${BASE}/${rc.id}`);
+    if (rc && rc.draft) ui.afterDraft(BASE);
+    else if (rc && rc.id) FL.go(`${BASE}/${rc.id}`);
+    else if (draft) history.replaceState(null, '', BASE);
   };
 
   async function detail(root, id) {

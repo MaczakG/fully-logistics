@@ -34,6 +34,7 @@ import { addBarcode } from './masterdata.js';
 import { budapestDate, nowIso } from '../lib/time.js';
 import { inboundStmt } from '../lib/billing.js';
 import { articleChecks, closeProblems, unitSize } from '../lib/receiptcheck.js';
+import { consumeDraft } from './drafts.js';
 
 const idOf = (v, what) => {
   const n = Number(v);
@@ -142,7 +143,8 @@ export function register(r) {
   /* ---------------- ÁT1-ÁT2: start */
   r.post('/api/receipts', async (ctx) => {
     const db = ctx.env.DB;
-    const d = validate(await ctx.body(), {
+    const body = await ctx.body();
+    const d = validate(body, {
       client_id: { type: 'id', required: true },
       delivery_note: { type: 'str', required: true, max: 80 },
       carrier_name: { type: 'str', max: 120, default: '' },
@@ -153,6 +155,7 @@ export function register(r) {
     const number = await nextNumber(db, 'AT');
     const res = await run(db, "INSERT INTO receipts (number, client_id, delivery_note, carrier_name, plate, status, created_by) VALUES (?, ?, ?, ?, ?, 'receiving', ?)",
       number, d.client_id, d.delivery_note, d.carrier_name, d.plate.toUpperCase(), ctx.user.id);
+    await consumeDraft(ctx, 'receipt', body.draft_id); // a finalized draft: it has its number now
     await audit(ctx, { module: 'receiving', action: 'create', entity: 'receipt', entityId: res.meta.last_row_id, summary: `${number} átvétel indult: ${c.name}, ${d.delivery_note}` });
     return detail(ctx, res.meta.last_row_id);
   });
