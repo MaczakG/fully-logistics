@@ -673,6 +673,9 @@
 
     const draw = (focus) => {
       const edit = editable();
+      // a redraw (new line, new issue) keeps the open tab
+      const open = root.querySelector('[data-tabs] [role="tab"][aria-selected="true"]');
+      const tab = open ? open.id.replace(/^tab-/, '') : 'lines';
       root.innerHTML = String(html`
         ${ui.pageHead({ title: `${rc.number} · ${rc.client_name}`, crumb: { href: BASE, label: 'Átvételek' },
           actions: edit ? html`<button class="btn btn--primary" type="button" data-action="close">${FL.icon('check-circle')}Lezárás</button>` : '' })}
@@ -689,8 +692,10 @@
           ...(rc.warehouse_signature_id ? [{ label: 'Aláírások', value: html`${doc(rc.warehouse_signature_id, 'Raktáros')}${rc.driver_signature_id ? html`, ${doc(rc.driver_signature_id, 'Sofőr')}` : ', a sofőr megtagadta'}` }] : []),
         ])}</section>
         ${edit ? lineForm() : ''}
-        <section class="panel"><h2>Tételek</h2>${ui.table({ caption: 'Tételek', rows: rc.lines, columns: lineCols(), empty: 'Nincs rögzített tétel.' })}</section>
-        <section class="panel"><h2>Eltérések</h2>${ui.table({ caption: 'Eltérések', rows: rc.issues, columns: issueCols(), empty: 'Eltérés nem volt.' })}</section>`);
+        ${ui.tabPanels([
+          { key: 'lines', label: 'Tételek', count: rc.lines.length, body: ui.table({ caption: 'Tételek', rows: rc.lines, columns: lineCols(), empty: 'Nincs rögzített tétel.' }) },
+          { key: 'issues', label: 'Eltérések', count: rc.issues.length, body: ui.table({ caption: 'Eltérések', rows: rc.issues, columns: issueCols(), empty: 'Eltérés nem volt.' }) },
+        ], 'Az átvétel listái', { active: tab })}`);
       if (edit) wireLineForm();
       if (focus) { const el = root.querySelector(focus); if (el) el.focus(); }
     };

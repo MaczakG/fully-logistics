@@ -189,14 +189,14 @@
     return null;
   }
 
-  // The requests about an order, on its page.
-  FL.requestsPanel = (items) => (items.length ? html`<section class="panel"><h2>Kérések</h2>${ui.table({ caption: 'Kérések', rows: items, rowHref: (q) => `${BASE}/${q.id}`, columns: [
+  // The requests about an order, a tab on its page.
+  FL.requestsTable = (items) => ui.table({ caption: 'Kérések', rows: items, rowHref: (q) => `${BASE}/${q.id}`, columns: [
     { key: 'number', label: 'Szám', render: (q) => html`<a href="${BASE}/${q.id}">${q.number}</a>` },
     { key: 'kind', label: 'Kérés', render: (q) => kindLabel(q.kind) },
     { key: 'text', label: 'Leírás', cls: 'cap-m', render: (q) => change(q) || q.text },
     { key: 'status', label: 'Állapot', render: (q) => FL.status('request', q.status) },
     { key: 'answer', label: 'Válasz', cls: 'cap-m' },
-  ] })}</section>` : '');
+  ] });
 
   FL.view('requests', {
     render(root, ctx) {

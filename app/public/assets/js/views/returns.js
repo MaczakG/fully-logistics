@@ -299,6 +299,9 @@
 
     const draw = (focus) => {
       const edit = editable();
+      // a redraw keeps the open tab
+      const open = root.querySelector('[data-tabs] [role="tab"][aria-selected="true"]');
+      const tab = open ? open.id.replace(/^tab-/, '') : 'lines';
       root.innerHTML = String(html`
         ${ui.pageHead({ title: `${r.number}${r.client_name ? ` · ${r.client_name}` : ''}`, crumb: { href: BASE, label: 'Visszáruk' },
           actions: edit && r.lines.length ? html`<button class="btn btn--primary" type="button" data-action="finish">${FL.icon('check-circle')}Lezárás</button>` : '' })}
@@ -317,8 +320,10 @@
           ...(r.putaways && r.putaways.length && !portal ? [{ label: 'Betárolás', value: FL.putawayLinks(r.putaways) }] : []),
         ])}</section>
         ${edit ? lineForm() : ''}
-        <section class="panel"><h2>Tételek</h2>${ui.table({ caption: 'Tételek', rows: r.lines, columns: cols(), empty: 'Még nincs rögzített tétel.' })}</section>
-        ${r.shipped.length ? html`<section class="panel"><h2>A rendelésből</h2>${ui.table({ caption: 'Kiszállítva', rows: r.shipped, columns: shippedCols })}</section>` : ''}`);
+        ${ui.tabPanels([
+          { key: 'lines', label: 'Tételek', count: r.lines.length, body: ui.table({ caption: 'Tételek', rows: r.lines, columns: cols(), empty: 'Még nincs rögzített tétel.' }) },
+          ...(r.shipped.length ? [{ key: 'shipped', label: 'A rendelésből', count: r.shipped.length, body: ui.table({ caption: 'Kiszállítva', rows: r.shipped, columns: shippedCols }) }] : []),
+        ], 'A visszáru listái', { active: tab })}`);
       notes = [];
       const link = root.querySelector('[data-link]');
       if (link) {

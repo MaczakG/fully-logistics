@@ -279,10 +279,12 @@
         ...(o.shipped_at ? [{ label: 'Feladva', value: fmt.dateTime(o.shipped_at) }] : []),
         ...(o.note ? [{ label: 'Megjegyzés', value: o.note }] : []),
       ])}</section>
-      <section class="panel"><h2>Tételek</h2>${ui.table({ caption: 'Tételek', rows: o.lines, columns: lineCols })}</section>
-      ${o.packages.length ? html`<section class="panel"><h2>Csomagok</h2>${ui.table({ caption: 'Csomagok', rows: o.packages, columns: pkgCols })}</section>` : ''}
-      ${FL.requestsPanel(reqs.items)}
-      <section class="panel"><h2>Előzmények</h2>${ui.table({ caption: 'Előzmények', rows: o.events, columns: eventCols })}</section>`);
+      ${ui.tabPanels([
+        { key: 'lines', label: 'Tételek', count: o.lines.length, body: ui.table({ caption: 'Tételek', rows: o.lines, columns: lineCols }) },
+        ...(o.packages.length ? [{ key: 'packages', label: 'Csomagok', count: o.packages.length, body: ui.table({ caption: 'Csomagok', rows: o.packages, columns: pkgCols }) }] : []),
+        ...(reqs.items.length ? [{ key: 'requests', label: 'Kérések', count: reqs.items.length, body: FL.requestsTable(reqs.items) }] : []),
+        { key: 'events', label: 'Előzmények', count: o.events.length, body: ui.table({ caption: 'Előzmények', rows: o.events, columns: eventCols }) },
+      ], 'A rendelés listái')}`);
     ui.bind(root, {
       // the client's instruction about this order (a new address, cash on delivery, a call back ...)
       request: () => FL.actions.newRequest({ order_id: o.id, order_number: o.number, client_id: o.client_id }),
