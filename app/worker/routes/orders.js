@@ -1,8 +1,9 @@
 // Rendelések (docs/specifikacio.md 4., MR1-MR4) and the webshop connections they come from.
 //
-//   GET  /api/orders?status=&client_id=&q=&ship_date=     list
+//   GET  /api/orders?status=&client_id=&q=&ship_date=&from=&to=&carrier=     list
 //   GET  /api/orders/:id                                  lines with their reservations, events, parcels
 //   POST /api/orders                                      by hand (shift lead), when the webshop cannot send it
+//   The client portal sees and adds its own orders only (status, parcels, tracking numbers).
 //   POST /api/orders/:id/allocate                         try the reservation again (MR2-MR4)
 //   POST /api/orders/:id/cancel   { reason }              before picking: the reservation is released
 //
@@ -15,7 +16,8 @@ import { all, first, parseJson, run } from '../lib/db.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
-import { LEADS, STAFF } from '../lib/perm.js';
+import { EVERYONE, LEADS, clientScope } from '../lib/perm.js';
+import { budapestDayBounds } from '../lib/time.js';
 import { decryptJson, encryptJson, maskCredentials } from '../lib/crypto.js';
 import { fieldsOf, mergeCredentials, optionList, readSettings } from '../lib/fields.js';
 import { allocate, cancelOrder, createOrder } from '../lib/orders.js';
@@ -86,35 +88,59 @@ async function connectionOf(db, id) {
 
 export function register(r) {
   /* ---------------- orders */
+  // the client portal: its own orders only
   r.get('/api/orders', async (ctx) => {
     const where = ['1 = 1'];
     const args = [];
+    const scope = clientScope(ctx);
+    if (scope) { where.push('o.client_id = ?'); args.push(scope); }
     const status = ctx.query.get('status');
     if (status === 'open') where.push("o.status NOT IN ('shipped', 'cancelled')");
     else if (status && status !== 'all') { where.push('o.status = ?'); args.push(status); }
     const client = Number(ctx.query.get('client_id'));
-    if (client > 0) { where.push('o.client_id = ?'); args.push(client); }
+    if (client > 0 && !scope) { where.push('o.client_id = ?'); args.push(client); }
     const day = ctx.query.get('ship_date');
     if (day) { where.push('o.ship_date = ?'); args.push(day); }
+    // arrived between two days (Budapest time)
+    const from = ctx.query.get('from');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(from || '')) { where.push('o.created_at >= ?'); args.push(budapestDayBounds(from)[0]); }
+    const to = ctx.query.get('to');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(to || '')) { where.push('o.created_at < ?'); args.push(budapestDayBounds(to)[1]); }
+    const carrier = ctx.query.get('carrier');
+    if (carrier) { where.push('o.carrier = ?'); args.push(carrier); }
     const q = (ctx.query.get('q') || '').trim();
-    if (q) { where.push('(o.number LIKE ? OR o.external_number LIKE ? OR o.customer_name LIKE ? OR o.city LIKE ?)'); args.push(...Array(4).fill(`%${q}%`)); }
+    if (q) {
+      where.push('(o.number LIKE ? OR o.external_number LIKE ? OR o.customer_name LIKE ? OR o.city LIKE ? OR o.id IN (SELECT order_id FROM packages WHERE tracking_number LIKE ?))');
+      args.push(...Array(5).fill(`%${q}%`));
+    }
     return {
       items: await all(ctx.env.DB, `SELECT o.id, o.number, o.external_number, o.source, o.customer_name, o.city, o.carrier, o.status, o.ship_date, o.created_at,
-          c.code AS client_code, c.name AS client_name, (SELECT COALESCE(SUM(qty), 0) FROM order_lines WHERE order_id = o.id) AS pieces,
-          (SELECT COUNT(*) FROM order_lines WHERE order_id = o.id) AS lines
+          o.shipped_at, o.cod_amount, c.code AS client_code, c.name AS client_name, (SELECT COALESCE(SUM(qty), 0) FROM order_lines WHERE order_id = o.id) AS pieces,
+          (SELECT COUNT(*) FROM order_lines WHERE order_id = o.id) AS lines,
+          (SELECT GROUP_CONCAT(tracking_number, ', ') FROM packages WHERE order_id = o.id AND tracking_number <> '') AS tracking
         FROM orders o JOIN clients c ON c.id = o.client_id WHERE ${where.join(' AND ')} ORDER BY o.ship_date DESC, o.created_at DESC LIMIT 2000`, ...args),
     };
-  }, { roles: STAFF });
+  }, { roles: EVERYONE });
 
-  r.get('/api/orders/:id', (ctx) => orderDetail(ctx.env.DB, idOf(ctx.params.id, 'A rendelés')), { roles: STAFF });
+  r.get('/api/orders/:id', async (ctx) => {
+    const o = await orderDetail(ctx.env.DB, idOf(ctx.params.id, 'A rendelés'));
+    const scope = clientScope(ctx);
+    if (scope && o.client_id !== scope) throw notFound('A rendelés nem található.');
+    // the storage places are the warehouse's
+    if (scope) return { ...o, lines: o.lines.map((l) => ({ ...l, reservations: l.reservations.map(({ location, ...r }) => r) })) };
+    return o;
+  }, { roles: EVERYONE });
 
+  // a manual order: the shift lead for any client, the client on the portal for its own
   r.post('/api/orders', async (ctx) => {
     const body = await ctx.body();
+    const scope = clientScope(ctx);
+    if (scope) body.client_id = scope;
     const o = await createOrder(ctx, { ...body, source: 'manual', lines: Array.isArray(body.lines) ? body.lines.map((l) => ({ product_id: l.product_id, qty: l.qty })) : [] });
     await consumeDraft(ctx, 'order', body.draft_id); // a finalized draft: it has its number now
-    await audit(ctx, { module: 'orders', action: 'create', entity: 'order', entityId: o.id, summary: `${o.number} rendelés rögzítve kézzel` });
+    await audit(ctx, { module: 'orders', action: 'create', entity: 'order', entityId: o.id, summary: `${o.number} rendelés rögzítve kézzel${scope ? ' (ügyfélportál)' : ''}` });
     return orderDetail(ctx.env.DB, o.id);
-  }, { roles: LEADS });
+  }, { roles: [...LEADS, 'client'] });
 
   r.post('/api/orders/:id/allocate', async (ctx) => {
     const id = idOf(ctx.params.id, 'A rendelés');

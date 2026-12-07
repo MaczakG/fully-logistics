@@ -119,7 +119,10 @@ export function register(r) {
     const db = ctx.env.DB;
     const n = async (sql, ...a) => (await first(db, sql, ...a)).n;
     if (ctx.user.role_key === 'client') {
-      return { counts: { todos: await n("SELECT COUNT(*) AS n FROM todos WHERE audience = 'client' AND client_id = ? AND status = 'open'", ctx.user.client_id) } };
+      return { counts: {
+        todos: await n("SELECT COUNT(*) AS n FROM todos WHERE audience = 'client' AND client_id = ? AND status = 'open'", ctx.user.client_id),
+        requests: await n("SELECT COUNT(*) AS n FROM requests WHERE client_id = ? AND status = 'open'", ctx.user.client_id),
+      } };
     }
     return {
       counts: {
@@ -131,6 +134,7 @@ export function register(r) {
         returns: await n("SELECT COUNT(*) AS n FROM returns WHERE status = 'open'"),
         transfers: await n("SELECT COUNT(*) AS n FROM transfer_tasks WHERE status IN ('open', 'in_progress')"),
         todos: await n("SELECT COUNT(*) AS n FROM todos WHERE audience = 'shift_lead' AND status = 'open'"),
+        requests: await n("SELECT COUNT(*) AS n FROM requests WHERE status = 'open'"),
       },
     };
   }, { roles: EVERYONE });
@@ -158,6 +162,7 @@ export function register(r) {
     reportFormats: C.REPORT_FORMATS,
     todoKinds: C.TODO_KINDS,
     returnReasons: C.RETURN_REASONS,
+    requestKinds: C.REQUEST_KINDS,
   }), { roles: EVERYONE });
 
   // ---------------------------------------------------------------- lookups for pickers

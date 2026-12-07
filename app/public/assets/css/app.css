@@ -234,6 +234,7 @@ img, svg { max-width: 100%; }
 .panel > h2:has(+ .table-wrap .table) { padding-bottom: 0; border-bottom: 0; } /* the table's head is the line */
 .panel__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 0.75rem; }
 .panel__head h2 { padding: 0; border: 0; }
+.panel__head:has(+ .table-wrap .table) { padding-bottom: 0; border-bottom: 0; } /* the table's head is the line */
 .grid-2 { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); align-items: start; }
 .grid-3 { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); align-items: start; }
 
@@ -394,6 +395,11 @@ legend { padding: 0; }
 .table-wrap { position: relative; overflow-x: auto; background: #fff; }
 .table { width: 100%; font-size: 0.8125rem; font-variant-numeric: tabular-nums; border-collapse: separate; border-spacing: 0; } /* separate: sticky heads keep their background */
 .table th, .table td { padding: 0.4375rem 0.625rem; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--line-soft); }
+/* Every table shows its columns with vertical lines too (the owner's rule), the outer edges included. */
+.table th, .table td { border-right: 1px solid var(--line-soft); }
+.table th:first-child, .table td:first-child { border-left: 1px solid var(--line-soft); }
+.table thead th { border-right-color: var(--line); }
+.table thead th:first-child { border-left-color: var(--line); }
 /* Every row is one line (the owner's rule): no wrapping, a long value is cut with an ellipsis, the
    whole text is in the cell's tooltip (core/app.js sets it). */
 .table th, .table td { white-space: nowrap; }

@@ -106,13 +106,14 @@ const dataUrlBytes = (s) => {
 
 export function register(r) {
   /* ---------------- photos */
+  // the client portal too (a photo of a damaged item with its complaint): always its own
   r.post('/api/photos', async (ctx) => {
     const { file, form } = await readUpload(ctx);
     if (file.type !== 'image/jpeg') throw badRequest('JPEG fotót várunk.');
-    const clientId = Number(form.get('client_id')) || null;
+    const clientId = clientScope(ctx) || Number(form.get('client_id')) || null;
     const id = await storeFile(ctx, { clientId, kind: 'photo', filename: file.name || 'foto.jpg', contentType: 'image/jpeg', body: await file.arrayBuffer() });
     return { id };
-  });
+  }, { roles: EVERYONE });
 
   /* ---------------- list, detail */
   r.get('/api/receipts', async (ctx) => {

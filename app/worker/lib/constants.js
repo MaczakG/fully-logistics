@@ -64,6 +64,12 @@ export const STATUSES = {
     open: { label: 'Nyitott', tone: 'warn' },
     closed: { label: 'Lezárva', tone: 'ok' },
   },
+  request: {
+    open: { label: 'Feldolgozás alatt', tone: 'warn' },
+    done: { label: 'Teljesítve', tone: 'ok' },
+    rejected: { label: 'Elutasítva', tone: 'danger' },
+    cancelled: { label: 'Visszavonva', tone: 'neutral' },
+  },
   email: {
     queued: { label: 'Küldésre vár', tone: 'info' },
     sent: { label: 'Elküldve', tone: 'ok' },
@@ -179,5 +185,18 @@ export const TODO_KINDS = {
   order_cancelled: 'Kiszedés után törölt rendelés',
   return_decision: 'Döntés nem értékesíthető visszáruról',
   return_action: 'Visszáru döntés végrehajtása',
+  client_request: 'Ügyfélkérés',
+};
+// Kérések from the client portal (routes/requests.js). order: 'required' (an order not sent yet),
+// 'shipped' (a parcel on its way or delivered), 'optional'.
+export const REQUEST_KINDS = {
+  address: { label: 'Címmódosítás', order: 'required' },
+  cod: { label: 'Utánvét módosítása', order: 'required' },
+  cancel: { label: 'Rendelés törlése', order: 'required' },
+  return_to_sender: { label: 'Csomag visszahívása', order: 'shipped' },
+  redeliver: { label: 'Újrakézbesítés', order: 'shipped' },
+  damaged: { label: 'Reklamáció: sérült áru', order: 'optional' },
+  missing: { label: 'Reklamáció: hiányzó vagy rossz áru', order: 'optional' },
+  other: { label: 'Egyéb utasítás', order: 'optional' },
 };
 export const RETURN_REASONS = { damaged: 'Sérült', incomplete: 'Hiányos', opened: 'Bontott' };

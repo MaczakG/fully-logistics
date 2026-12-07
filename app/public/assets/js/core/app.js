@@ -21,15 +21,17 @@
   const LEADS = ['admin', 'shift_lead'];
   const MODULES = [
     { key: 'handheld', route: 'kezi', label: 'Kézi eszköz', roles: STAFF },
+    { key: 'overview', route: 'attekintes', label: 'Áttekintés', roles: ['client'] },
     { key: 'todos', route: 'teendok', label: 'Teendők', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'receipts', route: 'atvetelek', label: 'Átvételek', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'putaway', route: 'betarolas', label: 'Betárolás', roles: LEADS },
-    { key: 'orders', route: 'rendelesek', label: 'Rendelések', roles: LEADS },
+    { key: 'orders', route: 'rendelesek', label: 'Rendelések', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'picking', route: 'kiszedes', label: 'Kiszedés', roles: LEADS },
     { key: 'handovers', route: 'atadasok', label: 'Átadások', roles: LEADS },
     { key: 'returns', route: 'visszaruk', label: 'Visszáruk', roles: ['admin', 'shift_lead', 'client'] },
+    { key: 'requests', route: 'keresek', label: 'Kérések', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'transfers', route: 'attar', label: 'Áttárolás', roles: LEADS },
-    { key: 'stock', route: 'keszlet', label: 'Készlet', roles: STAFF },
+    { key: 'stock', route: 'keszlet', label: 'Készlet', roles: [...STAFF, 'client'] },
     { key: 'history', route: 'rendelestortenet', label: 'Rendeléstörténet', roles: ['admin', 'shift_lead', 'client'] },
     { key: 'billing', route: 'szamlazas', label: 'Számlázás', roles: LEADS },
     { key: 'costs', route: 'koltsegek', label: 'Költségek', roles: ['client'] },
@@ -39,8 +41,14 @@
   // The main menus and their entries; an entry opens a page (path) of a module (key). An entry may
   // narrow the module's roles.
   const MENU = [
+    // the client portal opens here
+    { title: 'Áttekintés', items: [
+      { key: 'overview', path: 'attekintes', label: 'Áttekintés' },
+    ] },
     { title: 'Teendők', items: [
       { key: 'todos', path: 'teendok', label: 'Teendők' },
+      // the client's instructions and complaints (utasítások és reklamációk)
+      { key: 'requests', path: 'keresek', label: 'Kérések' },
     ] },
     { title: 'Folyamatok', items: [
       { key: 'receipts', path: 'atvetelek', label: 'Átvételek' },
@@ -53,6 +61,8 @@
     ] },
     { title: 'Készlet', items: [
       { key: 'stock', path: 'keszlet', label: 'Készlet' },
+      // the client plans its reorders from what went out lately
+      { key: 'stock', path: 'keszlet/utanrendeles', label: 'Utánrendelés', roles: ['client'] },
       { key: 'history', path: 'rendelestortenet', label: 'Rendeléstörténet' },
       { key: 'stock', path: 'keszlet/szkennelesek', label: 'Szkennelésnapló', roles: LEADS },
     ] },
@@ -268,7 +278,7 @@
 
   // The figures next to the menu entries: what waits on the warehouse (GET /api/home), fetched on
   // navigation at most every 15 seconds and every two minutes meanwhile.
-  const COUNTS = { teendok: 'todos', atvetelek: 'receipts', betarolas: 'putaway', kiszedes: 'picking', atadasok: 'handover', visszaruk: 'returns', attar: 'transfers' };
+  const COUNTS = { teendok: 'todos', keresek: 'requests', atvetelek: 'receipts', betarolas: 'putaway', kiszedes: 'picking', atadasok: 'handover', visszaruk: 'returns', attar: 'transfers' };
   let countsAt = 0;
   let countsTimer;
   async function refreshCounts(force) {
@@ -324,14 +334,15 @@
   // The taskbar at the bottom of the desktop holds every function button of the page (all but its
   // search): on the left the page's own new document (Új megrendelés on Rendelések, Új átvétel on
   // Átvételek, Új visszáru on Visszáruk; the shift lead and the administrator, the operator works on
-  // the handheld screens) and the buttons of the page's head; on the right its Lezártak and
-  // Exportálás. So a page offers only what belongs to it (syncTools). On the phone the buttons stay
-  // in the page head.
+  // the handheld screens; the client portal its own Új megrendelés) and the buttons of the page's
+  // head; on the right its Lezártak and Exportálás. So a page offers only what belongs to it
+  // (syncTools). On the phone the buttons stay in the page head.
   const taskbar = () => (FL.handheld() ? '' : html`<nav class="taskbar" aria-label="Műveletek" hidden>
     <div class="taskbar__quick">
-      ${FL.isLead() ? html`<button class="btn" type="button" data-action="quick" data-kind="newOrder" data-route="rendelesek" hidden>${FL.icon('package')}Új megrendelés</button>
-      <button class="btn" type="button" data-action="quick" data-kind="newReceipt" data-route="atvetelek" hidden>${FL.icon('truck')}Új átvétel</button>
+      ${FL.isLead() || FL.role() === 'client' ? html`<button class="btn" type="button" data-action="quick" data-kind="newOrder" data-route="rendelesek" hidden>${FL.icon('package')}Új megrendelés</button>` : ''}
+      ${FL.isLead() ? html`<button class="btn" type="button" data-action="quick" data-kind="newReceipt" data-route="atvetelek" hidden>${FL.icon('truck')}Új átvétel</button>
       <button class="btn" type="button" data-action="quick" data-kind="newReturn" data-route="visszaruk" hidden>${FL.icon('arrow-u-up-left')}Új visszáru</button>` : ''}
+      ${FL.isLead() || FL.role() === 'client' ? html`<button class="btn" type="button" data-action="quick" data-kind="newRequest" data-route="keresek" hidden>${FL.icon('paper-plane-tilt')}Új kérés</button>` : ''}
       <span class="taskbar__page"></span>
     </div>
     <div class="taskbar__tools"></div>

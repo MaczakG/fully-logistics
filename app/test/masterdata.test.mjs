@@ -97,7 +97,8 @@ test('article master from the client: own articles only, article number and name
   assert.equal((await portal.get('/api/products/1101')).status, 404);
   assert.equal((await portal.patch('/api/products/1101', { name: 'x' })).status, 404);
   assert.equal((await portal.del(`/api/barcodes/1`)).status, 403, 'removing a code stays with the shift lead');
-  assert.equal((await portal.get('/api/products/find?client_id=101&q=tap')).status, 403, 'the handheld search is for staff');
+  // the article search (a new order on the portal): its own articles only, whatever client it names
+  assert.deepEqual((await portal.get('/api/products/find?client_id=102&q=KG-2')).data.items, []);
 });
 
 test('article import: preview, then new and updated articles with their codes', async () => {

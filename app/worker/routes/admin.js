@@ -29,11 +29,11 @@ export function register(r) {
     const rows = await all(ctx.env.DB, `SELECT t.*, c.name AS client_name, u.name AS decided_by_name,
         CASE t.ref_type WHEN 'receipt_line' THEN '#/atvetelek/' || (SELECT receipt_id FROM receipt_lines WHERE id = t.ref_id)
           WHEN 'order' THEN '#/rendelesek/' || t.ref_id WHEN 'return' THEN '#/visszaruk/' || t.ref_id
-          WHEN 'return_line' THEN '#/visszaruk/' || (SELECT return_id FROM return_lines WHERE id = t.ref_id) END AS link FROM todos t
+          WHEN 'return_line' THEN '#/visszaruk/' || (SELECT return_id FROM return_lines WHERE id = t.ref_id)
+          WHEN 'request' THEN '#/keresek/' || t.ref_id END AS link FROM todos t
       LEFT JOIN clients c ON c.id = t.client_id LEFT JOIN users u ON u.id = t.decided_by
       WHERE ${where.join(' AND ')} ORDER BY t.status, t.created_at DESC LIMIT 500`, ...args);
-    // the client portal reaches orders through its returns only
-    return { items: rows.map((t) => ({ ...t, details: JSON.parse(t.details || '{}'), link: client && t.ref_type === 'order' ? '' : t.link || '' })) };
+    return { items: rows.map((t) => ({ ...t, details: JSON.parse(t.details || '{}'), link: t.link || '' })) };
   }, { roles: EVERYONE });
 
   r.post('/api/todos/:id/close', async (ctx) => {
@@ -47,6 +47,7 @@ export function register(r) {
     if (t.kind === 'return_decision') throw conflict('A két gomb egyikével dönts.');
     if (t.kind === 'return_unmatched') throw conflict('A visszáru oldalán rendeld hozzá a rendelést, vagy zárd le rendelés nélkül.');
     if (t.kind === 'return_action') throw conflict('A visszáru oldalán jelöld végrehajtottnak.');
+    if (t.kind === 'client_request') throw conflict('A kérés oldalán válaszolj az ügyfélnek: teljesítve vagy elutasítva.');
     const { decision } = validate(await ctx.body(), { decision: { type: 'text', required: true, max: 2000 } });
     await run(db, "UPDATE todos SET status = 'closed', decision = ?, decided_by = ?, decided_at = ? WHERE id = ?", decision, ctx.user.id, nowIso(), t.id);
     await audit(ctx, { module: 'todos', action: 'close', entity: 'todo', entityId: t.id, summary: `Teendő lezárva: ${t.title}`, details: { decision } });

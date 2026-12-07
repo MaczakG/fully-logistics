@@ -410,13 +410,10 @@
           ])}
         </div>
       </section>
-      <section class="panel"><h2>Vonalkódok</h2>
+      <section class="panel">
+        <div class="panel__head"><h2>Vonalkódok</h2><button class="btn btn--sm" type="button" data-action="add-code">${FL.icon('plus')}Felvétel</button></div>
         ${ui.table({ caption: 'Vonalkódok', rows: p.barcodes, columns: codeCols, empty: 'Nincs kódja: EAN nélküli cikk, dedikált kispolcra kerül, a raktáros név vagy cikkszám alapján keresi.' })}
-        <form class="toolbar" data-add-code>
-          <div class="field"><label for="bc-new">Új kód</label><input class="input mono" id="bc-new" name="code" autocomplete="off" required></div>
-          <div class="field"><label for="bc-type">Típus</label><select class="select" id="bc-type" name="type">${ui.options(meta.barcodeTypes.map((t) => [t, t]), 'EAN-13')}</select></div>
-          <div class="actions toolbar__buttons"><button class="btn" type="submit">${FL.icon('plus')}Kód hozzáadása</button></div>
-        </form></section>`);
+      </section>`);
     const file = root.querySelector('[data-photo-file]');
     file.addEventListener('change', async () => {
       if (!file.files[0]) return;
@@ -426,16 +423,21 @@
         FL.reload();
       } catch (err) { ui.toast(err.message, 'error'); }
     });
-    root.querySelector('[data-add-code]').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const f = e.target;
-      await ui.run(f.querySelector('[type="submit"]'), async () => {
-        await api.post(`/api/products/${p.id}/barcodes`, { code: f.code.value.trim(), type: f.type.value });
-        ui.toast('Kód hozzáadva.', 'ok');
-        FL.reload();
-      });
-    });
     ui.bind(root, {
+      // a new EAN (or other code) in its own dialog, from the button right of the panel's heading
+      'add-code': () => ui.dialog({
+        title: `Új vonalkód: ${p.sku}`,
+        size: 'narrow',
+        submitLabel: 'Felvétel',
+        body: html`${ui.field({ name: 'code', label: 'Kód', required: true, attrs: 'autocomplete="off" spellcheck="false"', hint: 'Szkenneld be, vagy írd be a dobozon lévő számot.' })}
+          ${ui.field({ name: 'type', label: 'Kódtípus', type: 'select', value: 'EAN-13', options: meta.barcodeTypes.map((t) => [t, t]) })}`,
+        onOpen: ({ form }) => form.code.focus(),
+        onSubmit: async (form) => {
+          await api.post(`/api/products/${p.id}/barcodes`, { code: form.code.value.trim(), type: form.type.value });
+          ui.toast('Vonalkód felvéve.', 'ok');
+          FL.reload();
+        },
+      }),
       edit: () => productDialog(p.id),
       alerts: () => alertsDialog(p),
       photo: () => file.click(),

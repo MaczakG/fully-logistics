@@ -8,12 +8,14 @@
 //   POST   /api/drafts      { kind, client_id, data }   data: the form as typed (fields, lines)
 //   PUT    /api/drafts/:id  { client_id, data }
 //   DELETE /api/drafts/:id                              deleted for good: it has no number to keep
+//
+// The client portal keeps drafts of its own orders only (kind order, its own client).
 
 import { all, first, run } from '../lib/db.js';
 import { badRequest, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
-import { LEADS } from '../lib/perm.js';
+import { LEADS, clientScope } from '../lib/perm.js';
 import { nowIso } from '../lib/time.js';
 
 export const DRAFT_KINDS = { receipt: 'átvétel', order: 'megrendelés', return: 'visszáru' };
@@ -29,14 +31,19 @@ const out = (row) => {
   return { ...row, data };
 };
 
-async function load(db, id) {
+const ROLES = [...LEADS, 'client'];
+
+async function load(ctx, id) {
   const n = Number(id);
-  const row = Number.isInteger(n) && n > 0 ? await first(db, `${SELECT} WHERE d.id = ?`, n) : null;
+  const scope = clientScope(ctx);
+  const row = Number.isInteger(n) && n > 0
+    ? await first(ctx.env.DB, `${SELECT} WHERE d.id = ?${scope ? " AND d.client_id = ? AND d.kind = 'order'" : ''}`, n, ...(scope ? [scope] : []))
+    : null;
   if (!row) throw notFound('A piszkozat nem található (lehet, hogy közben véglegesítették vagy törölték).');
   return out(row);
 }
 
-function readBody(body, { create }) {
+function readBody(ctx, body, { create }) {
   const d = validate(body, {
     ...(create ? { kind: { type: 'enum', values: Object.keys(DRAFT_KINDS), required: true } } : {}),
     client_id: { type: 'id', nullable: true },
@@ -45,6 +52,11 @@ function readBody(body, { create }) {
   if (!d.data || typeof d.data !== 'object' || Array.isArray(d.data)) throw badRequest('A piszkozat tartalma hiányzik.');
   const json = JSON.stringify(d.data);
   if (json.length > MAX_DATA) throw badRequest('A piszkozat túl nagy: ments kevesebb tételt egyszerre.');
+  const scope = clientScope(ctx);
+  if (scope) {
+    if (create && d.kind !== 'order') throw badRequest('Ismeretlen bizonylat.');
+    d.client_id = scope;
+  }
   return { ...d, json };
 }
 
@@ -61,45 +73,52 @@ const label = (d) => `${DRAFT_KINDS[d.kind]} piszkozat${d.client_name ? ` (${d.c
 export async function consumeDraft(ctx, kind, draftId) {
   const id = Number(draftId);
   if (!Number.isInteger(id) || id < 1) return;
-  await run(ctx.env.DB, 'DELETE FROM drafts WHERE id = ? AND kind = ?', id, kind);
+  const scope = clientScope(ctx);
+  await run(ctx.env.DB, `DELETE FROM drafts WHERE id = ? AND kind = ?${scope ? ' AND client_id = ?' : ''}`, id, kind, ...(scope ? [scope] : []));
 }
 
 export function register(r) {
   r.get('/api/drafts', async (ctx) => {
-    const kind = ctx.query.get('kind');
+    const scope = clientScope(ctx);
+    const kind = scope ? 'order' : ctx.query.get('kind');
     if (kind && !DRAFT_KINDS[kind]) throw badRequest('Ismeretlen bizonylat.');
-    const rows = await all(ctx.env.DB, `${SELECT} ${kind ? 'WHERE d.kind = ?' : ''} ORDER BY d.updated_at DESC, d.id DESC LIMIT 500`, ...(kind ? [kind] : []));
+    if (scope && ctx.query.get('kind') && ctx.query.get('kind') !== 'order') return { items: [] };
+    const where = [];
+    const args = [];
+    if (kind) { where.push('d.kind = ?'); args.push(kind); }
+    if (scope) { where.push('d.client_id = ?'); args.push(scope); }
+    const rows = await all(ctx.env.DB, `${SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY d.updated_at DESC, d.id DESC LIMIT 500`, ...args);
     return { items: rows.map(out) };
-  }, { roles: LEADS });
+  }, { roles: ROLES });
 
-  r.get('/api/drafts/:id', (ctx) => load(ctx.env.DB, ctx.params.id), { roles: LEADS });
+  r.get('/api/drafts/:id', (ctx) => load(ctx, ctx.params.id), { roles: ROLES });
 
   r.post('/api/drafts', async (ctx) => {
     const db = ctx.env.DB;
-    const d = readBody(await ctx.body(), { create: true });
+    const d = readBody(ctx, await ctx.body(), { create: true });
     await checkClient(db, d.client_id);
     const res = await run(db, 'INSERT INTO drafts (kind, client_id, data, created_by, updated_by) VALUES (?, ?, ?, ?, ?)',
       d.kind, d.client_id || null, d.json, ctx.user.id, ctx.user.id);
-    const draft = await load(db, res.meta.last_row_id);
+    const draft = await load(ctx, res.meta.last_row_id);
     await audit(ctx, { module: 'drafts', action: 'create', entity: 'draft', entityId: draft.id, summary: `Új ${label(draft)} mentve` });
     return draft;
-  }, { roles: LEADS });
+  }, { roles: ROLES });
 
   r.put('/api/drafts/:id', async (ctx) => {
     const db = ctx.env.DB;
-    const draft = await load(db, ctx.params.id);
-    const d = readBody(await ctx.body(), { create: false });
+    const draft = await load(ctx, ctx.params.id);
+    const d = readBody(ctx, await ctx.body(), { create: false });
     await checkClient(db, d.client_id);
     await run(db, 'UPDATE drafts SET client_id = ?, data = ?, updated_by = ?, updated_at = ? WHERE id = ?',
       d.client_id || null, d.json, ctx.user.id, nowIso(), draft.id);
-    return load(db, draft.id);
-  }, { roles: LEADS });
+    return load(ctx, draft.id);
+  }, { roles: ROLES });
 
   r.delete('/api/drafts/:id', async (ctx) => {
     const db = ctx.env.DB;
-    const draft = await load(db, ctx.params.id);
+    const draft = await load(ctx, ctx.params.id);
     await run(db, 'DELETE FROM drafts WHERE id = ?', draft.id);
     await audit(ctx, { module: 'drafts', action: 'delete', entity: 'draft', entityId: draft.id, summary: `${label(draft)} törölve` });
     return { ok: true };
-  }, { roles: LEADS });
+  }, { roles: ROLES });
 }

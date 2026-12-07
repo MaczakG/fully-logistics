@@ -380,8 +380,9 @@ export function register(r) {
     return { items: rows.map((p) => ({ ...p, active: !!p.active })) };
   }, { roles: EVERYONE });
   // Scan or search for the handheld: by code (client + code) or by name / article number.
+  // the client portal searches its own articles (a manual order)
   r.get('/api/products/find', async (ctx) => {
-    const clientId = Number(ctx.query.get('client_id'));
+    const clientId = clientScope(ctx) || Number(ctx.query.get('client_id'));
     if (!clientId) throw badRequest('Előbb válassz ügyfelet.');
     const code = ctx.query.get('code');
     if (code) {
@@ -389,7 +390,7 @@ export function register(r) {
       return { items: p ? [{ id: p.id, sku: p.sku, name: p.name, photo_id: p.photo_id, storage_mode: p.storage_mode, weight_g: p.weight_g, pallet_qty: p.pallet_qty, box_qty: p.box_qty, codes: p.scanned_code }] : [] };
     }
     return { items: await searchProducts(ctx.env.DB, clientId, ctx.query.get('q') || '') };
-  });
+  }, { roles: EVERYONE });
   r.get('/api/products/:id', (ctx) => ownProduct(ctx, idOf(ctx, 'A cikk')), { roles: EVERYONE });
   r.post('/api/products', async (ctx) => {
     const db = ctx.env.DB;
