@@ -29,6 +29,11 @@ test('the client sees its own orders only, with the parcel numbers', async () =>
   assert.deepEqual(ok(await portal.get('/api/orders?status=all&client_id=102')).items.map((o) => o.id), [700], 'the client filter cannot widen it');
   assert.deepEqual(ok(await portal.get('/api/orders?status=all&q=GLS1234')).items.map((o) => o.id), [700], 'found by its parcel number');
   assert.deepEqual(ok(await portal.get('/api/orders?status=all&carrier=foxpost')).items, []);
+  // the order suggestions of Új kérés: a few, with the client
+  const staffAll = ok(await admin.get('/api/orders?status=all')).items;
+  assert.ok(staffAll.length > 1);
+  assert.equal(ok(await admin.get('/api/orders?status=all&limit=1')).items.length, 1, 'limit');
+  assert.deepEqual(ok(await portal.get('/api/orders?status=all&q=R-2026&limit=20')).items.map((o) => [o.number, o.client_id]), [['R-2026-000700', 101]]);
   assert.deepEqual(ok(await portal.get('/api/orders?status=all&from=2099-01-01')).items, [], 'arrived in a period');
   assert.deepEqual(ok(await portal.get('/api/orders?status=all&to=2099-12-31')).items.map((o) => o.id), [700]);
   assert.equal(ok(await portal.get('/api/orders/700')).packages[0].tracking_number, 'GLS123456789');

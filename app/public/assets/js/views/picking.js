@@ -192,7 +192,6 @@
         { key: 'created_at', label: 'Indult', render: (r) => fmt.dateTime(r.created_at) },
         { key: 'done_at', label: 'Lezárva', render: (r) => (r.done_at ? fmt.dateTime(r.done_at) : '') },
       ];
-      const picking = d.queue.filter((o) => o.status === 'picking').length;
       root.innerHTML = String(html`
         ${ui.pageHead({ title: 'Kiszedés', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=K">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
         <form class="toolbar" data-filters role="search">
@@ -201,7 +200,6 @@
             ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
             ${ui.searchButtons(q || client ? { href: '#/kiszedes' } : {})}` : ''}
         </form>
-        ${ui.notice(`${fmt.int(d.waiting)} kiszedhető rendelés vár, ${fmt.int(picking)} kiszedés alatt. A köröket a raktárosok a kézi eszközön indítják; egy kör legfeljebb ${d.round} rendelés, a Sor szerinti sorrendben.`, 'info')}
         ${view === 'komissiok'
     ? ui.table({ caption: 'Komissiók', rows: queue, columns: orderCols, rowHref: (o) => `#/rendelesek/${o.id}`, empty: 'Nincs kiszedésre váró rendelés.' })
     : ui.table({ caption: 'Kiszedési körök', rows: d.rounds, columns: roundCols, rowHref: (r) => `#/rendelestortenet/k/${r.id}`, empty: 'Nincs folyamatban kiszedési kör.' })}`);

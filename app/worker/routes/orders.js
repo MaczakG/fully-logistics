@@ -113,12 +113,14 @@ export function register(r) {
       where.push('(o.number LIKE ? OR o.external_number LIKE ? OR o.customer_name LIKE ? OR o.city LIKE ? OR o.id IN (SELECT order_id FROM packages WHERE tracking_number LIKE ?))');
       args.push(...Array(5).fill(`%${q}%`));
     }
+    // a suggestion list asks for a few only (limit=20)
+    const limit = Math.min(Math.max(Math.trunc(Number(ctx.query.get('limit'))) || 2000, 1), 2000);
     return {
-      items: await all(ctx.env.DB, `SELECT o.id, o.number, o.external_number, o.source, o.customer_name, o.city, o.carrier, o.status, o.ship_date, o.created_at,
+      items: await all(ctx.env.DB, `SELECT o.id, o.number, o.external_number, o.source, o.client_id, o.customer_name, o.city, o.carrier, o.status, o.ship_date, o.created_at,
           o.shipped_at, o.cod_amount, c.code AS client_code, c.name AS client_name, (SELECT COALESCE(SUM(qty), 0) FROM order_lines WHERE order_id = o.id) AS pieces,
           (SELECT COUNT(*) FROM order_lines WHERE order_id = o.id) AS lines,
           (SELECT GROUP_CONCAT(tracking_number, ', ') FROM packages WHERE order_id = o.id AND tracking_number <> '') AS tracking
-        FROM orders o JOIN clients c ON c.id = o.client_id WHERE ${where.join(' AND ')} ORDER BY o.ship_date DESC, o.created_at DESC LIMIT 2000`, ...args),
+        FROM orders o JOIN clients c ON c.id = o.client_id WHERE ${where.join(' AND ')} ORDER BY o.ship_date DESC, o.created_at DESC LIMIT ${limit}`, ...args),
     };
   }, { roles: EVERYONE });
 

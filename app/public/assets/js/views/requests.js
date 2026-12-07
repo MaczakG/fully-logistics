@@ -47,7 +47,7 @@
         <div class="form-grid">
           ${clients ? ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients, value: pre.client_id || '' }) : ''}
           ${ui.field({ name: 'kind', label: 'Mit kérsz?', type: 'select', required: true, placeholder: 'Válassz', options: Object.entries(kinds()).map(([k, d]) => [k, d.label]), value: pre.kind || '' })}
-          ${ui.field({ name: 'order', label: 'Rendelés', optional: true, value: pre.order_number || '', hint: 'Rendelésszám (R-...) vagy webshop rendelésszám.' })}
+          ${ui.field({ name: 'order', label: 'Rendelés', optional: true, value: pre.order_number || '', attrs: 'autocomplete="off"', hint: 'Rendelésszám (R-...) vagy webshop rendelésszám: a 4. karaktertől listából választhatsz.' })}
         </div>
         <div data-extra></div>
         ${ui.field({ name: 'text', label: 'Leírás', type: 'textarea', rows: 3, optional: true })}
@@ -65,6 +65,26 @@
         };
         form.kind.addEventListener('change', sync);
         sync();
+        // the order: from the 4th character a list of the matching orders (number or webshop
+        // number), those the request can be about (not sent yet, or sent); picking one fills in
+        // its number, and for the warehouse its client too
+        ui.autocomplete(form.order, {
+          minLength: 4,
+          source: async (q) => {
+            const need = (kinds()[form.kind.value] || {}).order;
+            const client = form.client_id ? form.client_id.value : '';
+            return (await api.get('/api/orders', { q, client_id: client, status: need === 'required' ? 'open' : need === 'shipped' ? 'shipped' : 'all', limit: 20 })).items;
+          },
+          label: (o) => `${o.number}${o.external_number ? ` · ${o.external_number}` : ''}`,
+          sub: (o) => html`${o.customer_name}${o.city ? `, ${o.city}` : ''} · ${FL.status('order', o.status)} · ${fmt.date(o.created_at)}${form.client_id && !form.client_id.value ? ` · ${o.client_name}` : ''}`,
+          onSelect: (o) => {
+            form.order.value = o.number;
+            if (form.client_id && form.client_id.value !== String(o.client_id)) {
+              form.client_id.value = String(o.client_id);
+              form.client_id.dispatchEvent(new Event('change'));
+            }
+          },
+        });
       },
       onSubmit: async (form) => {
         const v = ui.formValues(form);
