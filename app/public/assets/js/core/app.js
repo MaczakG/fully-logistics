@@ -159,6 +159,7 @@
   }
 
   function showLogin(message) {
+    liveStop();
     authScreen('Bejelentkezés', 'A raktárkezelő rendszer csak munkatársaknak érhető el.', html`
       <form class="form" id="login-form" novalidate>
         ${message ? html`<p>${message}</p>` : ''}
@@ -229,6 +230,7 @@
   // 30 days): a form of its own instead of the app. Right after the login the password just typed
   // is the current one, so it is not asked again.
   function showPasswordChange({ expired, current } = {}) {
+    liveStop();
     FL.state.me = null;
     authScreen('Új jelszó', expired
       ? 'A jelszavad 30 napnál régebbi. A belépéshez állíts be újat.'
@@ -415,7 +417,7 @@
   function syncTools() {
     const bar = document.querySelector('.taskbar');
     if (!bar) return;
-    const acts = [...document.querySelectorAll('#content .page-head .page-actions > *')];
+    const acts = [...document.querySelectorAll('#content > section .page-head .page-actions > *')];
     const route = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0];
     acts.forEach((el, i) => { el.dataset.tb = String(i); });
     const key = route + acts.map((t) => t.outerHTML).join('');
@@ -495,6 +497,7 @@
         FL.go('#/');
       },
       logout: async () => {
+        liveStop();
         await FL.api.post('/api/auth/logout').catch(() => {});
         FL.state.me = null;
         loginShown = true;
@@ -530,6 +533,8 @@
     tickCutoff();
     refreshCounts();
     watchScrollRegions(root.querySelector('#content'));
+    watchEdits(root.querySelector('#content'));
+    liveStart();
   }
 
   /* A row of any list opens what it is about (the owner's rule): its page (tr[data-href]), else its
@@ -663,8 +668,11 @@
 
   /* ------------------------------------------------------------ router */
   let current = null;
+  let renders = 0;
   async function render() {
     if (!FL.state.me) return;
+    renders += 1;
+    touched.clear();
     checkRelease();
     const content = document.getElementById('content');
     if (!content) return;
@@ -723,6 +731,169 @@
       section.innerHTML = String(ui.notice(err && err.message ? err.message : 'Hiba történt az oldal betöltésekor.', 'danger'));
     }
   }
+
+  /* ------------------------------------------------------------ live data
+     Every page shows the database as it is now. The server tells the open pages when the
+     database changed (GET /api/live, server/live.mjs, only the fact of a change, never data);
+     the page then fetches again what it shows: the menu counts, and the open view, drawn in the
+     background and swapped in place with the scroll position, the open tabs and the focus kept.
+     The view waits while someone works in it: a dialog open, a field changed (not yet saved),
+     text selected, an action running, or the browser tab hidden; it refreshes once that ends.
+     A tab's own change is already on its screen, so only the counts refresh for it. The
+     handheld's steps are left alone (the operator is in the middle of a flow); its home screen
+     refreshes. A view can opt out with [data-live="off"]. */
+  const FIELDS = 'input, select, textarea';
+  const valueOf = (el) => (el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : el.type === 'file' ? String(el.files.length) : el.value);
+  // the fields the user touched since the page was drawn, with their value before
+  const touched = new Map();
+  function watchEdits(content) {
+    if (!content) return;
+    const note = (e) => {
+      const el = e.target;
+      if (!el || !el.matches || !el.matches(FIELDS) || touched.has(el)) return;
+      // a change without a touch first (a label clicked): the value before is not known
+      touched.set(el, e.type === 'input' || e.type === 'change' ? undefined : valueOf(el));
+    };
+    for (const type of ['focusin', 'pointerdown', 'keydown', 'input', 'change']) content.addEventListener(type, note, true);
+  }
+  function edited() {
+    for (const [el, before] of touched) {
+      if (!el.isConnected) { touched.delete(el); continue; }
+      // a field that saves itself (ui.bindInline) is clean once saved
+      const ref = el.dataset.field !== undefined && el.dataset.saved !== undefined ? el.dataset.saved : before;
+      if (valueOf(el) !== ref) return true;
+    }
+    return false;
+  }
+  function liveIdle() {
+    const content = document.getElementById('content');
+    if (!content || document.hidden || document.querySelector('dialog[open], [aria-busy="true"]')) return false;
+    const sel = window.getSelection && window.getSelection();
+    if (sel && !sel.isCollapsed && content.contains(sel.anchorNode)) return false;
+    return !edited();
+  }
+
+  const live = { es: null, retry: null, timer: null, countsTimer: null, stale: false, busy: false, at: 0 };
+  function liveStart() {
+    if (live.es || !FL.state.me || !window.EventSource) return;
+    clearTimeout(live.retry);
+    const es = new EventSource(`/api/live?tab=${encodeURIComponent(FL.tab)}`);
+    live.es = es;
+    es.addEventListener('change', (e) => {
+      let own = false;
+      try { ({ own } = JSON.parse(e.data)); } catch { /* treat as someone else's */ }
+      clearTimeout(live.countsTimer);
+      live.countsTimer = setTimeout(() => { if (!document.hidden) refreshCounts(true); }, 600);
+      if (!own) liveSoon();
+    });
+    es.addEventListener('error', () => {
+      if (es.readyState !== EventSource.CLOSED) return; // the browser reconnects by itself
+      // refused (logged out, an older server): try again later while logged in
+      if (live.es === es) live.es = null;
+      live.retry = setTimeout(liveStart, 30000);
+    });
+  }
+  function liveStop() {
+    clearTimeout(live.retry);
+    clearTimeout(live.timer);
+    clearTimeout(live.countsTimer);
+    if (live.es) live.es.close();
+    live.es = null;
+    live.stale = false;
+  }
+  // at most one redraw every 2 seconds; changes meanwhile are one redraw
+  function liveSoon() {
+    live.stale = true;
+    clearTimeout(live.timer);
+    live.timer = setTimeout(liveRefresh, Math.max(400, 2000 - (Date.now() - live.at)));
+  }
+  async function liveRefresh() {
+    clearTimeout(live.timer);
+    if (!live.stale || live.busy || !FL.state.me) return;
+    if (!liveIdle()) { live.timer = setTimeout(liveRefresh, 1500); return; }
+    live.stale = false;
+    live.busy = true;
+    live.at = Date.now();
+    try { await softRender(); } catch (err) { console.error(err); } finally { live.busy = false; }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !FL.state.me) return;
+    if (live.stale) liveRefresh();
+    refreshCounts();
+  });
+
+  // The open view drawn again in the background (an invisible stage of the same width, so the
+  // views that measure, like ui.masonry, work), then swapped in place.
+  async function softRender() {
+    const content = document.getElementById('content');
+    const old = content && content.querySelector(':scope > section');
+    if (!old) return;
+    const { route, params, query, path } = parseHash();
+    const item = byRoute[route];
+    const view = item && FL.views[item.key];
+    if (!view || (route === 'kezi' && params.length) || old.querySelector('[data-live="off"]')) return;
+    if (!FL.allowed(item.roles)) return;
+    const token = renders;
+    const hash = location.hash;
+    const stage = document.createElement('div');
+    stage.className = 'live-stage';
+    stage.setAttribute('aria-hidden', 'true');
+    stage.inert = true;
+    stage.style.width = `${old.getBoundingClientRect().width}px`;
+    const section = document.createElement('section');
+    stage.append(section);
+    content.append(stage);
+    let out;
+    try {
+      out = await view.render(section, { params, query, path, route: item });
+    } catch (err) {
+      stage.remove();
+      if (err instanceof FL.ApiError && err.status === 401) return;
+      throw err;
+    }
+    const drop = () => { stage.remove(); if (out && out.destroy) { try { out.destroy(); } catch { /* ignore */ } } };
+    // navigated meanwhile: the new page is drawn by the router
+    if (token !== renders || location.hash !== hash || !old.isConnected) { drop(); return; }
+    // someone started working meanwhile: try again when they are done
+    if (!liveIdle()) { drop(); liveSoon(); return; }
+
+    // where the user was: scroll positions, open tabs and details, the focused field
+    const scrollers = (root) => [...root.querySelectorAll('.table-wrap, .matrix-wrap, [data-scroll], .dialog__body')];
+    const scrolls = scrollers(old).map((el) => [el.scrollLeft, el.scrollTop]);
+    const page = [window.scrollX, window.scrollY, content.scrollTop];
+    const tabs = [...old.querySelectorAll('[data-tabs] [role="tab"][aria-selected="true"]')].map((t) => t.id);
+    const details = [...old.querySelectorAll('details')].map((d) => d.open);
+    const a = document.activeElement;
+    const focus = a && old.contains(a) && a !== old
+      ? { id: a.id, name: a.getAttribute('name'), action: a.dataset.action, start: a.selectionStart, end: a.selectionEnd } : null;
+
+    if (current && current.destroy) { try { current.destroy(); } catch { /* ignore */ } }
+    current = out || null;
+    old.replaceWith(section);
+    stage.remove();
+    touched.clear();
+    updateBack(section);
+
+    for (const id of tabs) {
+      const t = id && section.querySelector(`#${CSS.escape(id)}`);
+      if (t && t.getAttribute('aria-selected') !== 'true') ui.showTab(t);
+    }
+    const nd = section.querySelectorAll('details');
+    if (nd.length === details.length) nd.forEach((d, i) => { d.open = details[i]; });
+    const ns = scrollers(section);
+    if (ns.length === scrolls.length) ns.forEach((el, i) => { [el.scrollLeft, el.scrollTop] = scrolls[i]; });
+    content.scrollTop = page[2];
+    window.scrollTo(page[0], page[1]);
+    if (focus) {
+      const sel = focus.id ? `#${CSS.escape(focus.id)}` : focus.name ? `[name="${CSS.escape(focus.name)}"]` : focus.action ? `[data-action="${CSS.escape(focus.action)}"]` : null;
+      const el = sel && section.querySelector(sel);
+      if (el) {
+        el.focus({ preventScroll: true });
+        if (focus.start != null && el.setSelectionRange) { try { el.setSelectionRange(focus.start, focus.end); } catch { /* not a text field */ } }
+      } else content.focus({ preventScroll: true });
+    }
+  }
+  FL.app.liveRefresh = () => { live.stale = true; return liveRefresh(); };
 
   /* ------------------------------------------------------------ boot */
   async function start() {

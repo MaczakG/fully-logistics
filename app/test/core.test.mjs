@@ -100,3 +100,47 @@ test('roles: the operator works, the client sees only its own to-dos', async () 
   assert.equal((await lead.post(`/api/todos/${todo.id}/close`, { decision: 'Lemértük' })).status, 200);
   assert.equal((await lead.get('/api/todos')).data.items.length, 0);
 });
+
+test('live data: open pages hear that the database changed (never the data); reads and failed writes are quiet', { skip: (process.env.FL_RUNTIME || 'node') !== 'node' && 'Node runtime only' }, async () => {
+  assert.equal((await fetch(`${srv.base}/api/live`)).status, 401);
+  const c = await srv.admin();
+  const res = await fetch(`${srv.base}/api/live?tab=tabA`, { headers: { cookie: c.cookie } });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /^text\/event-stream/);
+  assert.match(res.headers.get('cache-control'), /no-transform/);
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  const next = async (event) => {
+    for (;;) {
+      const i = buf.indexOf('\n\n');
+      if (i >= 0) {
+        const block = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        const m = block.match(/^event: (\w+)\ndata: (.*)$/m);
+        if (m && m[1] === event) return JSON.parse(m[2]);
+        continue;
+      }
+      const { value, done } = await reader.read();
+      if (done) throw new Error('the stream ended');
+      buf += dec.decode(value, { stream: true });
+    }
+  };
+  await next('hello');
+  // another tab's write
+  assert.equal((await c.post('/api/clients', { code: 'live1', name: 'Live Egy Kft.' }, { headers: { 'x-fl-tab': 'tabB' } })).status, 200);
+  const first = await next('change');
+  assert.deepEqual(Object.keys(first).sort(), ['own', 'v']);
+  assert.equal(first.own, false);
+  // the tab's own write
+  assert.equal((await c.post('/api/clients', { code: 'live2', name: 'Live Kettő Kft.' }, { headers: { 'x-fl-tab': 'tabA' } })).status, 200);
+  const own = await next('change');
+  assert.equal(own.own, true);
+  assert.equal(own.v, first.v + 1);
+  // a read and a refused write change nothing: the next event is the next real change
+  await c.get('/api/clients');
+  assert.equal((await c.post('/api/clients', { name: '' }, { headers: { 'x-fl-tab': 'tabB' } })).status, 400);
+  assert.equal((await c.post('/api/clients', { code: 'live3', name: 'Live Három Kft.' }, { headers: { 'x-fl-tab': 'tabB' } })).status, 200);
+  assert.equal((await next('change')).v, own.v + 1);
+  await reader.cancel();
+});

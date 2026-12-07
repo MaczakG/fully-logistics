@@ -244,6 +244,7 @@
     for (const a of box.querySelectorAll(':scope > .tabs-bar [data-tab-action]')) a.hidden = a.dataset.tabAction !== key;
     if (tab.dataset.href) history.replaceState(null, '', tab.dataset.href);
   };
+  ui.showTab = showTab;
   document.addEventListener('click', (e) => {
     const tab = e.target.closest(TAB);
     if (tab) showTab(tab);

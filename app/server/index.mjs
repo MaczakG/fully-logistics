@@ -15,6 +15,7 @@ import { executionContext, sendResponse, toRequest } from './http.mjs';
 import { backupBucket, filesBucket, loadConfig } from './config.mjs';
 import { migrate } from './migrate.mjs';
 import { backupDatabase } from './backup.mjs';
+import { createLive, tabOf } from './live.mjs';
 
 // The two schedules of wrangler.jsonc, in UTC like Cloudflare's cron triggers.
 const CRONS = [
@@ -22,6 +23,8 @@ const CRONS = [
   { cron: '5 * * * *', due: (d) => d.getUTCMinutes() === 5 },
 ];
 const BACKUP_MINUTE = 15;
+// Writes that do not change what the pages show: logging in and out, the user's own profile.
+const QUIET = /^\/api\/(auth|me)(\/|$)/;
 
 export async function startApp(config = loadConfig()) {
   await mkdir(dirname(config.dbPath), { recursive: true });
@@ -30,15 +33,24 @@ export async function startApp(config = loadConfig()) {
   const DB = new D1Database(config.dbPath);
   const env = { ...config.vars, DB, FILES: filesBucket(config), ASSETS: createAssets(config.assetsDir) };
   const pending = new Set();
+  // Live data (server/live.mjs): the session is checked like any API call, with GET /api/me.
+  const live = createLive({
+    authorize: async (request) => (await worker.fetch(new Request(new URL('/api/me', request.url), { headers: request.headers }), env, executionContext(pending))).status === 200,
+  });
 
   const server = createServer(async (req, res) => {
     let request;
     try {
       request = toRequest(req, { trustProxy: config.trustProxy });
       const url = new URL(request.url);
+      if (url.pathname === '/api/live' && req.method === 'GET') { await live.open(req, res, request); return; }
+      // A write that changed the database tells the open pages (live data).
+      const write = url.pathname.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !QUIET.test(url.pathname);
+      const before = write ? DB.totalChanges() : 0;
       const response = url.pathname.startsWith('/api/')
         ? await worker.fetch(request, env, executionContext(pending))
         : await env.ASSETS.fetch(request);
+      if (write && response.status < 400 && DB.totalChanges() !== before) live.changed(tabOf(request.headers.get('x-fl-tab')));
       await sendResponse(res, response, { head: req.method === 'HEAD' });
     } catch (err) {
       console.error('request failed', req.method, req.url, err && err.stack ? err.stack : err);
@@ -65,8 +77,10 @@ export async function startApp(config = loadConfig()) {
       if (!c.due(now)) continue;
       runJob(c.cron, async () => {
         const local = new Set();
+        const before = DB.totalChanges();
         worker.scheduled({ cron: c.cron, scheduledTime: now.getTime(), type: 'scheduled' }, env, executionContext(local));
         while (local.size) await Promise.all([...local]);
+        if (DB.totalChanges() !== before) live.changed();
       });
     }
     if (config.backup && now.getUTCMinutes() === BACKUP_MINUTE) runJob('backup', () => backupDatabase(config.dbPath, backupBucket(config)));
@@ -87,9 +101,11 @@ export async function startApp(config = loadConfig()) {
   return {
     server,
     env,
+    live,
     port: server.address().port,
     async close() {
       clearTimeout(timer);
+      live.close();
       await new Promise((r) => server.close(r));
       server.closeAllConnections?.();
       await Promise.allSettled([...pending, ...running.values()]);

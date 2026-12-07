@@ -21,6 +21,9 @@
     return `Web (${os})`;
   };
   FL.setDevice = (name) => { try { localStorage.setItem('fl-device', name); } catch { /* not kept */ } };
+  // This browser tab, sent with every call: the live stream (core/app.js) tells a tab whether a
+  // change was its own.
+  FL.tab = Math.random().toString(36).slice(2, 12);
 
   class ApiError extends Error {
     constructor(status, code, message, fields) {
@@ -33,7 +36,7 @@
   FL.ApiError = ApiError;
 
   async function request(method, path, { body, query, form } = {}) {
-    const headers = { accept: 'application/json', 'x-requested-with': 'fl-app', 'x-device': FL.device() };
+    const headers = { accept: 'application/json', 'x-requested-with': 'fl-app', 'x-device': FL.device(), 'x-fl-tab': FL.tab };
     let payload;
     if (form) payload = form;
     else if (body !== undefined) {
