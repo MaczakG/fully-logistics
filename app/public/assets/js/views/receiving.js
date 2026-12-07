@@ -497,22 +497,130 @@
     return items.length === 1 ? items[0] : null;
   };
 
-  // Új átvétel from the desktop (the taskbar, the list): the same start as ÁT2, then the receipt page.
+  // Új átvétel from the desktop (the taskbar): the same start as ÁT2, with the lines (ÁT4) in the
+  // same form if the delivery note is at hand; then the receipt page, where ÁT6 shows what to check
+  // (a broken unit to point out, a discrepancy to record) and more lines can follow.
   FL.actions = FL.actions || {};
   FL.actions.newReceipt = async () => {
     const clients = await ui.clientOptions();
+    const units = Object.entries(FL.state.meta.unitTypes);
+    const MODE_UNIT = { pallet: 'pallet', box: 'box', piece: 'piece' };
+    const blank = () => ({ product: null, text: '', unit_type: '', qty: '', note_qty: '', unit_size: '', lot: '', expiry: '', serial: '' });
+    const lines = [blank()];
+    let client = null; // the chosen client: its LOT / expiry / serial switches
+    const fullSize = (l) => (l.product ? (l.unit_type === 'pallet' ? l.product.pallet_qty : l.unit_type === 'box' ? l.product.box_qty : null) : null);
+    const sizeNeeded = (l) => l.unit_type && l.unit_type !== 'piece' && l.product && !fullSize(l);
+    const track = () => [client && client.track_lot && ['lot', 'LOT', 'text'], client && client.track_expiry && ['expiry', 'Lejárat', 'date'],
+      client && client.track_serial && ['serial', 'Sorozatszám', 'text']].filter(Boolean);
+    // the lines as a table: a row per delivery note line, the inputs in the cells (the labels stay for
+    // screen readers); the article search opens its list over the rows below
+    const head = () => html`<tr><th class="rc-n">#</th><th>Cikk</th><th class="rc-unit">Egység</th><th class="num rc-qty">Egységek</th>
+      <th class="num rc-note">Szállítólevél (db)</th><th class="num rc-size">Db / egység</th>${track().map(([k, t]) => html`<th class="rc-${k}">${t}</th>`)}<th class="rc-del"></th></tr>`;
+    const row = (l, i) => html`<tr data-i="${i}">
+      <td class="rc-n muted">${i + 1}.</td>
+      <td>${ui.field({ name: `p_${i}`, label: 'Cikk', type: 'search', value: l.text, placeholder: client ? 'Cikkszám, név vagy vonalkód' : 'Előbb válassz ügyfelet' })}</td>
+      <td>${ui.field({ name: `u_${i}`, label: 'Egység', type: 'select', value: l.unit_type, placeholder: 'Válassz', options: units })}</td>
+      <td>${ui.field({ name: `q_${i}`, label: 'Egységek', type: 'number', int: true, min: 1, value: l.qty })}</td>
+      <td>${ui.field({ name: `n_${i}`, label: 'Szállítólevél (db)', type: 'number', int: true, min: 0, value: l.note_qty })}</td>
+      ${sizeNeeded(l) ? html`<td>${ui.field({ name: `s_${i}`, label: 'Db / egység', type: 'number', int: true, min: 1, value: l.unit_size, placeholder: 'kötelező' })}</td>`
+    : html`<td class="num rc-fixed muted">${fullSize(l) ? fmt.int(fullSize(l)) : '-'}</td>`}
+      ${track().map(([k, t, type]) => html`<td>${ui.field({ name: `${k}_${i}`, label: t, type, value: l[k] })}</td>`)}
+      <td><button class="btn btn--ghost btn--icon" type="button" data-drop="${i}" aria-label="Sor törlése" ${lines.length === 1 ? 'disabled' : ''}>${FL.icon('trash')}</button></td>
+    </tr>`;
     const dlg = ui.dialog({
       title: 'Új átvétel',
+      size: 'xwide',
       submitLabel: 'Átvétel indítása',
       body: html`${ui.notice('Egy átvétel = egy ügyfél. Szállítólevél vagy CMR nélkül az áru nem vehető át (ÁT3).', 'info')}
-        ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients })}
-        ${ui.field({ name: 'delivery_note', label: 'Szállítólevél / CMR szám', required: true })}
-        ${ui.field({ name: 'carrier_name', label: 'Fuvarozó', optional: true })}
-        ${ui.field({ name: 'plate', label: 'Rendszám', optional: true })}`,
+        <div class="form-grid">
+          ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients })}
+          ${ui.field({ name: 'delivery_note', label: 'Szállítólevél / CMR szám', required: true })}
+          ${ui.field({ name: 'carrier_name', label: 'Fuvarozó', optional: true })}
+          ${ui.field({ name: 'plate', label: 'Rendszám', optional: true })}
+        </div>
+        <h3>Tételek</h3>
+        <p class="small muted">A szállítólevél tételei (ÁT4): cikk, egység (raklap, doboz, darab), hány egység jött, és a szállítólevél szerinti darabszám. Üresen is indítható, a tételek az átvétel oldalán is rögzíthetők. Ami nincs a cikktörzsben, azt az átvétel oldalán, fotóval rögzítsd.</p>
+        <div class="rc-lines" data-lines></div>
+        <button class="btn" type="button" data-add>${FL.icon('plus')}Új sor</button>`,
+      onOpen: (api2) => {
+        const form = api2.form;
+        const box = form.querySelector('[data-lines]');
+        // the values typed so far, before a redraw
+        const keep = () => lines.forEach((l, i) => {
+          const val = (n) => (form.elements[n] ? form.elements[n].value : '');
+          l.text = val(`p_${i}`); l.unit_type = val(`u_${i}`); l.qty = val(`q_${i}`); l.note_qty = val(`n_${i}`); l.unit_size = val(`s_${i}`) || l.unit_size;
+          for (const [k] of track()) l[k] = val(`${k}_${i}`);
+        });
+        const draw = (focus) => {
+          box.innerHTML = String(html`<table class="table rc-table"><thead>${head()}</thead><tbody>${lines.map(row)}</tbody></table>`);
+          lines.forEach((l, i) => {
+            const input = box.querySelector(`[name="p_${i}"]`);
+            input.disabled = !client;
+            ui.autocomplete(input, {
+              source: async (q) => (client ? (await api.get('/api/products/find', { client_id: client.id, q })).items : []),
+              label: (p) => `${p.sku} ${p.name}`,
+              sub: (p) => [p.codes, p.pallet_qty && `raklap ${fmt.int(p.pallet_qty)} db`, p.box_qty && `doboz ${fmt.int(p.box_qty)} db`].filter(Boolean).join(' · '),
+              onSelect: (p) => {
+                keep();
+                l.product = p; l.text = `${p.sku} ${p.name}`;
+                if (!l.unit_type) l.unit_type = MODE_UNIT[p.storage_mode] || '';
+                draw(`[name="${l.unit_type ? 'q' : 'u'}_${i}"]`);
+              },
+            });
+            input.addEventListener('input', () => { if (l.product) { l.product = null; } });
+            box.querySelector(`[name="u_${i}"]`).addEventListener('change', () => { keep(); draw(`[name="q_${i}"]`); });
+          });
+          box.querySelectorAll('[data-drop]').forEach((b) => b.addEventListener('click', () => { keep(); lines.splice(Number(b.dataset.drop), 1); draw(); }));
+          if (focus) { const el = box.querySelector(focus); if (el) el.focus(); }
+        };
+        form.client_id.addEventListener('change', async (e) => {
+          keep();
+          client = e.target.value ? await api.get(`/api/clients/${e.target.value}`) : null;
+          lines.forEach((l) => { l.product = null; l.text = ''; l.unit_size = ''; });
+          draw();
+        });
+        form.querySelector('[data-add]').addEventListener('click', () => { keep(); lines.push(blank()); draw(`[name="p_${lines.length - 1}"]`); });
+        api2.keep = keep;
+        draw();
+      },
       onSubmit: async (form) => {
         const v = ui.formValues(form);
-        const rc = await api.post('/api/receipts', { ...v, client_id: Number(v.client_id) || null });
-        ui.toast(`${rc.number} elindult: rögzítsd a tételeket.`, 'ok');
+        if (dlg.keep) dlg.keep();
+        // the lines filled in, checked before the receipt is made
+        const fields = {};
+        const todo = [];
+        for (const [i, l] of lines.entries()) {
+          if (!l.text.trim() && !l.qty && !l.note_qty) continue;
+          if (!l.product && l.text.trim()) l.product = await FL.productFromText(client.id, l.text);
+          if (!l.product) { fields[`p_${i}`] = 'Válassz cikket a listából.'; continue; }
+          if (!l.unit_type) fields[`u_${i}`] = 'Kötelező.';
+          if (!(Number(l.qty) >= 1)) fields[`q_${i}`] = 'Kötelező.';
+          if (l.note_qty === '') fields[`n_${i}`] = 'Kötelező.';
+          if (sizeNeeded(l) && !(Number(l.unit_size) >= 1)) fields[`s_${i}`] = 'Kötelező.';
+          for (const [k] of track()) if (!l[k]) fields[`${k}_${i}`] = 'Kötelező.';
+          todo.push(l);
+        }
+        if (Object.keys(fields).length) {
+          const extra = [Object.keys(fields).some((k) => k.startsWith('s_')) && 'a cikktörzsben nincs megadva, hány darab van egy teli egységben', track().length && `ennél az ügyfélnél kötelező: ${track().map(([, t]) => t).join(', ')}`].filter(Boolean);
+          throw new FL.ApiError(400, 'bad_request', `Ellenőrizd a megjelölt tételeket${extra.length ? ` (${extra.join('; ')})` : ''}.`, fields);
+        }
+        let rc = await api.post('/api/receipts', { client_id: Number(v.client_id) || null, delivery_note: v.delivery_note, carrier_name: v.carrier_name || '', plate: v.plate || '' });
+        let saved = 0;
+        try {
+          for (const l of todo) {
+            rc = await api.post(`/api/receipts/${rc.id}/lines`, {
+              product_id: l.product.id, unit_type: l.unit_type, qty: Number(l.qty), note_qty: Number(l.note_qty),
+              unit_size: sizeNeeded(l) ? Number(l.unit_size) : null, lot: l.lot || '', expiry: l.expiry || null, serial: l.serial || '',
+            });
+            saved++;
+          }
+        } catch (err) {
+          // the receipt is there: the rest of the lines go on its page
+          ui.toast(`${rc.number} elindult, ${saved} tétel rögzítve. A(z) ${saved + 1}. sor nem ment át: ${err.message}`, 'error');
+          return rc;
+        }
+        const checks = (rc.checks || []).filter((c) => c.state === 'broken' || (c.state === 'mismatch' && !c.has_issue)).length;
+        ui.toast(saved ? `${rc.number} elindult, ${saved} tétel rögzítve.${checks ? ` ${checks} cikknél ellenőrizd az eltérést (ÁT6).` : ''}` : `${rc.number} elindult: rögzítsd a tételeket.`, checks ? 'info' : 'ok');
         return rc;
       },
     });

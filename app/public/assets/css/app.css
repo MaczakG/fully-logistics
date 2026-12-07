@@ -70,12 +70,12 @@ img, svg { max-width: 100%; }
 .content > section { display: grid; gap: var(--gap); align-content: start; }
 .content > section > * { min-width: 0; }
 .content > section > :first-child:not(.page-head) { margin-top: var(--pad); }
-/* the taskbar under the page (desktop): new order, receipt, return (shift lead) on the left, the
-   page's Lezártak and Exportálás on the right (they stay in the page head, hidden there) */
+/* the taskbar under the page (desktop): every function button of the page; its new document and
+   head buttons on the left, Lezártak and Exportálás on the right (the head's stay there, hidden) */
 .taskbar { display: flex; flex: none; flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem var(--pad); background: #fff; border-top: 1px solid var(--line); }
-.taskbar__quick, .taskbar__tools { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.taskbar__quick, .taskbar__page, .taskbar__tools { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .taskbar__tools { margin-left: auto; }
-.app--taskbar .page-head [data-tool] { display: none; }
+.app--taskbar .page-head .page-actions { display: none; }
 
 .sidebar {
   position: sticky; top: 0; z-index: 30; display: flex; flex: none; flex-direction: column;
@@ -287,6 +287,26 @@ img, svg { max-width: 100%; }
 
 /* a line of a manual order: article (search), quantity, delete */
 .order-line { display: grid; grid-template-columns: minmax(0, 1fr) 6rem auto; gap: 0.5rem; align-items: end; margin-bottom: 0.5rem; }
+/* the lines of a new receipt (Új átvétel): article, unit, units, delivery note, pieces per unit, LOT... */
+/* Új átvétel: the delivery note lines as a table, the inputs in the cells */
+.table.rc-table { table-layout: fixed; }
+.table.rc-table th, .table.rc-table td { padding: 0.3125rem 0.375rem; vertical-align: top; }
+.table.rc-table thead th { padding-block: 0.4375rem; white-space: normal; }
+.table.rc-table td { overflow: visible; max-width: none; white-space: normal; }
+.table.rc-table tbody tr:hover td { background: none; }
+.table.rc-table .field > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.table.rc-table .input, .table.rc-table .select { width: 100%; }
+.table.rc-table td.rc-n, .table.rc-table td.rc-fixed { padding-top: 0.875rem; }
+.table.rc-table .ac-list { right: auto; min-width: 26rem; }
+.table.rc-table .rc-n { width: 2.25rem; }
+.table.rc-table .rc-unit { width: 7.5rem; }
+.table.rc-table .rc-qty { width: 5.5rem; }
+.table.rc-table .rc-note { width: 7rem; }
+.table.rc-table .rc-size { width: 5.75rem; }
+.table.rc-table .rc-lot, .table.rc-table .rc-serial { width: 8rem; }
+.table.rc-table .rc-expiry { width: 9.5rem; }
+.table.rc-table .rc-del { width: 3rem; }
+@media (max-width: 640px) { .rc-lines { overflow-x: auto; } .rc-table { min-width: 50rem; } }
 /* photo thumbnails in a single-line table row */
 .thumbs { display: inline-flex; gap: 0.25rem; vertical-align: middle; }
 .thumbs img { display: block; width: 1.5rem; max-width: none; height: 1.5rem; object-fit: cover; border: 1px solid var(--line); border-radius: 2px; }
@@ -400,6 +420,7 @@ dialog.dialog {
   color: var(--text); background: #fff; border: 0; border-left: 1px solid var(--line); box-shadow: -6px 0 24px rgba(20, 30, 40, 0.12);
 }
 dialog.dialog--wide { width: min(64rem, 100vw); }
+dialog.dialog--xwide { width: min(80rem, 100vw); }
 dialog.dialog--narrow { width: min(28rem, 100vw); }
 dialog.dialog::backdrop { background: rgba(20, 26, 32, 0.32); }
 .dialog__inner { display: flex; flex-direction: column; height: 100%; }
@@ -524,7 +545,7 @@ dialog.dialog.is-closing::backdrop { animation: backdrop-out 0.18s ease-in forwa
   .page-actions { width: 100%; }
   .page-actions > .btn { flex: 1 1 auto; }
 
-  dialog.dialog, dialog.dialog--wide, dialog.dialog--narrow { width: 100vw; border-left: 0; }
+  dialog.dialog, dialog.dialog--wide, dialog.dialog--xwide, dialog.dialog--narrow { width: 100vw; border-left: 0; }
   .dialog__foot .form-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
   .dialog__foot .form-actions .muted { display: none; }
   .dialog__foot .form-actions .btn { white-space: normal; }

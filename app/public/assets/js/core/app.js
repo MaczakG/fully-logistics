@@ -321,37 +321,44 @@
   };
   const navLink = (i) => html`<li><a class="nav__link" href="#/${i.path}" data-path="${i.path}"><span class="nav__label">${i.label}</span><span class="nav__count" ${COUNTS[i.path] ? raw(`data-count="${COUNTS[i.path]}"`) : ''}></span></a></li>`;
   let docBound = false;
-  // The taskbar at the bottom of the desktop. Left: a new order, receipt or return from any page
-  // (the shift lead and the administrator; the operator works on the handheld screens). Right: the
-  // page's Lezártak and Exportálás (syncTools).
-  const taskbar = () => (FL.handheld() ? '' : html`<nav class="taskbar" aria-label="Gyors műveletek" hidden>
-    ${FL.isLead() ? html`<div class="taskbar__quick">
-      <button class="btn" type="button" data-action="quick" data-kind="newOrder">${FL.icon('package')}Új megrendelés</button>
-      <button class="btn" type="button" data-action="quick" data-kind="newReceipt">${FL.icon('truck')}Új átvétel</button>
-      <button class="btn" type="button" data-action="quick" data-kind="newReturn">${FL.icon('arrow-u-up-left')}Új visszáru</button>
-    </div>` : ''}
+  // The taskbar at the bottom of the desktop holds every function button of the page (all but its
+  // search): on the left the page's own new document (Új megrendelés on Rendelések, Új átvétel on
+  // Átvételek, Új visszáru on Visszáruk; the shift lead and the administrator, the operator works on
+  // the handheld screens) and the buttons of the page's head; on the right its Lezártak and
+  // Exportálás. So a page offers only what belongs to it (syncTools). On the phone the buttons stay
+  // in the page head.
+  const taskbar = () => (FL.handheld() ? '' : html`<nav class="taskbar" aria-label="Műveletek" hidden>
+    <div class="taskbar__quick">
+      ${FL.isLead() ? html`<button class="btn" type="button" data-action="quick" data-kind="newOrder" data-route="rendelesek" hidden>${FL.icon('package')}Új megrendelés</button>
+      <button class="btn" type="button" data-action="quick" data-kind="newReceipt" data-route="atvetelek" hidden>${FL.icon('truck')}Új átvétel</button>
+      <button class="btn" type="button" data-action="quick" data-kind="newReturn" data-route="visszaruk" hidden>${FL.icon('arrow-u-up-left')}Új visszáru</button>` : ''}
+      <span class="taskbar__page"></span>
+    </div>
     <div class="taskbar__tools"></div>
   </nav>`);
 
-  // The page's [data-tool] buttons (Lezártak, Exportálás) show on the right of the taskbar. They
-  // stay in the page, hidden by the css, so the page's own handlers run: the taskbar's copy of a
-  // button clicks the page's one; a link is just copied.
+  // The page head's buttons and links, copied to the taskbar. They stay in the page, hidden by the
+  // css, so the page's own handlers run: the copy of a button clicks the page's one (data-tb); a
+  // plain link is just copied. Lezártak and Exportálás ([data-tool]) go to the right.
   let toolsKey = null;
   function syncTools() {
     const bar = document.querySelector('.taskbar');
     if (!bar) return;
-    const tools = [...document.querySelectorAll('#content .page-head [data-tool]')];
-    const key = tools.map((t) => t.outerHTML).join('');
+    const acts = [...document.querySelectorAll('#content .page-head .page-actions > *')];
+    const route = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0];
+    acts.forEach((el, i) => { el.dataset.tb = String(i); });
+    const key = route + acts.map((t) => t.outerHTML).join('');
     if (key === toolsKey) return;
     toolsKey = key;
-    bar.querySelector('.taskbar__tools').replaceChildren(...tools.map((t) => {
-      const copy = t.cloneNode(true);
-      copy.removeAttribute('aria-busy');
-      copy.disabled = false;
-      if (copy.tagName !== 'A') copy.dataset.action = 'tool';
-      return copy;
-    }));
-    bar.hidden = !bar.querySelector('.taskbar__quick') && !tools.length;
+    for (const b of bar.querySelectorAll('.taskbar__quick [data-route]')) b.hidden = b.dataset.route !== route;
+    const copy = (t) => {
+      const c = t.cloneNode(true);
+      if (t.tagName !== 'A' || t.dataset.action) c.dataset.action = 'tool';
+      return c;
+    };
+    bar.querySelector('.taskbar__page').replaceChildren(...acts.filter((t) => !t.hasAttribute('data-tool')).map(copy));
+    bar.querySelector('.taskbar__tools').replaceChildren(...acts.filter((t) => t.hasAttribute('data-tool')).map(copy));
+    bar.hidden = !bar.querySelector('.taskbar__quick [data-route]:not([hidden])') && !acts.length;
   }
 
   function renderShell() {
@@ -430,7 +437,7 @@
       'nav-close': () => setNav(false),
       quick: (el) => ui.run(el, () => FL.actions[el.dataset.kind]()),
       tool: (el) => {
-        const page = document.querySelector(`#content .page-head [data-tool="${el.dataset.tool}"]`);
+        const page = document.querySelector(`#content .page-head [data-tb="${el.dataset.tb}"]`);
         if (page) page.click();
       },
     };
