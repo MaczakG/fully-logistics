@@ -12,7 +12,8 @@
 //   POST /api/picking/:id/items/:item/product  { code }         KS2: the article's EAN, or the unit label of a pallet / box
 //   POST /api/picking/:id/items/:item/pick     { qty, tote }    KS2-KS4: the quantity into the order's tote; less than asked
 //                                                       is a shortage: another location if there is one, the location to Teendők
-//   POST /api/picking/:id/finish        { code }        KS5: the totes at the packing station (its code scanned)
+//   POST /api/picking/:id/finish                        KS5: every item in the tote: the picker closes the tote, the
+//                                                       order goes to packing
 //   GET  /api/totes                                     Rekeszek: every tote with the order in it now, picked / missing
 //   GET  /api/totes/:id                                 a tote: its order's lines (ordered, picked, missing, where from),
 //                                                       the goods on it
@@ -343,16 +344,12 @@ export function register(r) {
     mine(ctx, t);
     const detail = await taskDetail(ctx, t.id);
     if (detail.next) throw conflict('Még van kiszedendő tétel.');
-    const { code } = validate(await ctx.body(), { code: { type: 'str', required: true, max: 60 } });
-    const loc = await locationByCode(db, code);
-    if (!loc || loc.kind !== 'packing') throw await scanError(ctx, { step: 'KS5', code, message: 'Ez nem csomagolóhely. Szkenneld be a csomagolóhely kódját.' });
     const live = detail.orders.filter((o) => o.status === 'picking');
     await batch(db, [
       stmt(db, "UPDATE pick_tasks SET status = 'done', done_at = ? WHERE id = ?", nowIso(), t.id),
       ...live.map((o) => stmt(db, "UPDATE orders SET status = 'picked', updated_at = ? WHERE id = ? AND status = 'picking'", nowIso(), o.order_id)),
-      ...live.map((o) => eventStmt(ctx, o.order_id, `Kiszedve, rekesz: ${o.tote} → ${loc.code}.`)),
+      ...live.map((o) => eventStmt(ctx, o.order_id, `Kiszedve, a rekesz (${o.tote}) lezárva.`)),
     ]);
-    await logScan(ctx, { step: 'KS5', code, locationId: loc.id, message: t.number });
     return taskDetail(ctx, t.id);
   }, { roles: STAFF });
 }

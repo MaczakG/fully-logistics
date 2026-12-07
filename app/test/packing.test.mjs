@@ -46,7 +46,7 @@ async function pickedOrder(client, carrier, lines, tote) {
     if (!loc.identified) ok(await op.post(`${base}/product`, { code: EAN[it.sku] }));
     t = ok(await op.post(`${base}/pick`, { qty: it.qty, tote }));
   }
-  ok(await op.post(`/api/picking/${t.id}/finish`, { code: 'CSOMAGOLO-1' }));
+  ok(await op.post(`/api/picking/${t.id}/finish`, {}));
   return o;
 }
 
@@ -133,7 +133,7 @@ test('CS4: a missing piece: to-do, the rest is picked again, packing goes on', a
   ok(await op.post(`/api/picking/${t.id}/items/${it.id}/location`, { code: it.location }));
   ok(await op.post(`/api/picking/${t.id}/items/${it.id}/product`, { code: EAN['KG-2002'] }));
   ok(await op.post(`/api/picking/${t.id}/items/${it.id}/pick`, { qty: 1, tote: 'T-003' }));
-  ok(await op.post(`/api/picking/${t.id}/finish`, { code: 'CSOMAGOLO-1' }));
+  ok(await op.post(`/api/picking/${t.id}/finish`, {}));
   const d = ok(await op.post('/api/packing/open', { code: 'T-003' }));
   assert.deepEqual(d.lines.map((l) => [l.packed_qty, l.qty]), [[2, 3]], 'what was packed stays');
   assert.equal(ok(await op.post(`/api/packing/${o.id}/scan`, { code: EAN['KG-2002'] })).complete, true);

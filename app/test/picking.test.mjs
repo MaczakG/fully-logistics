@@ -143,8 +143,7 @@ test('KS5: the tote to the packing station; then the next order; without EAN the
   ok(await op.post(`${base}/product`, { code: EAN[it.sku] }));
   task = ok(await op.post(`${base}/pick`, { qty: it.qty, tote: 'T-003' }));
   assert.equal(task.done, true);
-  assert.equal((await op.post(`/api/picking/${task.id}/finish`, { code: 'T-001' })).status, 400, 'not a packing station');
-  task = ok(await op.post(`/api/picking/${task.id}/finish`, { code: 'CSOMAGOLO-1' }));
+  task = ok(await op.post(`/api/picking/${task.id}/finish`, {}), 'KS5: the tote closed, no packing station');
   assert.equal(task.status, 'done');
   assert.equal((await srv.query(`SELECT status FROM orders WHERE id = ${ids.o3}`))[0].status, 'picked');
   assert.deepEqual(await srv.query(`SELECT qty, picked_qty FROM order_lines WHERE order_id = ${ids.o3}`), [{ qty: 8, picked_qty: 8 }]);

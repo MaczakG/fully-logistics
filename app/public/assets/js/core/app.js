@@ -161,11 +161,11 @@
   function showLogin(message) {
     authScreen('Bejelentkezés', 'A raktárkezelő rendszer csak munkatársaknak érhető el.', html`
       <form class="form" id="login-form" novalidate>
+        ${message ? html`<p>${message}</p>` : ''}
         ${ui.field({ name: 'email', label: 'E-mail cím', type: 'email', required: true, autocomplete: 'username' })}
         ${ui.field({ name: 'password', label: 'Jelszó', type: 'password', required: true, autocomplete: 'current-password' })}
         <button class="btn btn--primary btn--lg" type="submit">Belépés ${FL.icon('arrow-right')}</button>
       </form>`);
-    if (message) ui.toast(message);
     const form = document.getElementById('login-form');
     form.querySelector('input[name="email"]').focus();
     form.addEventListener('submit', async (e) => {

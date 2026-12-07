@@ -132,29 +132,29 @@
       });
     };
 
+    // KS5: everything is in the tote; closing it sends the order to packing
     const drawFinish = () => {
       root.innerHTML = String(FL.hh.step({
-        code: 'KS5', title: 'Rekesz a csomagolóhoz', sub: 'Minden tétel a rekeszben van. Vidd a rekeszt a csomagolóhelyre, és szkenneld be a csomagolóhely kódját.',
+        code: 'KS5', title: 'Rekesz lezárása', sub: 'Minden tétel a rekeszben van. Zárd le a rekeszt: a rendelés a csomagolásra kerül.',
         body: html`<div class="hh-card">${t.orders.map((o) => html`<div class="hh-row"><span>${o.number}${o.status === 'cancelled' ? ' (törölve)' : ''}</span><b>${o.tote || '-'}</b></div>`)}</div>
-          ${FL.hh.scan({ id: 'ks-pack', label: 'Csomagolóhely', placeholder: 'Csomagolóhely szkennelése' })}${FL.hh.msgBox()}
+          <div class="hh-actions"><button class="btn btn--primary btn--lg" type="button" data-action="close-tote">${FL.icon('check')}Rekesz lezárása</button></div>
           ${leave()}`,
       }));
-      FL.hh.bindScan(root, 'ks-pack', async (code) => {
-        t = await api.post(`/api/picking/${t.id}/finish`, { code });
-        draw();
-      });
     };
 
     const drawDone = () => {
       const short = t.items.filter((i) => i.status === 'short');
       root.innerHTML = String(FL.hh.step({
-        code: t.number, title: 'Kiszedés kész', sub: `${t.orders.map((o) => `${o.number} (${o.customer_name})`).join(', ')}: a rekesz a csomagolóhoz került.`,
+        code: t.number, title: 'Kiszedés kész', sub: `${t.orders.map((o) => `${o.number} (${o.customer_name})`).join(', ')}: a rekesz lezárva, a rendelés csomagolásra vár.`,
         body: html`${short.length ? ui.notice(`${short.length} helyen hiány volt; a helyeket a műszakvezető ellenőrzi.`, 'warn') : ''}
           <div class="hh-actions"><a class="btn" href="#/kezi">Kezdőképernyő</a><a class="btn btn--primary" href="${HH}">${FL.icon('list-checks')}Következő rendelés</a></div>`,
       }));
     };
 
-    ui.bind(root, { restart: () => { phase = 'location'; qty = null; draw(); } });
+    ui.bind(root, {
+      restart: () => { phase = 'location'; qty = null; draw(); },
+      'close-tote': (el) => ui.run(el, async () => { t = await api.post(`/api/picking/${t.id}/finish`, {}); draw(); }),
+    });
     draw();
     return null;
   }

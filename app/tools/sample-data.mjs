@@ -281,7 +281,7 @@ while (round.next) {
   if (!loc.identified) await op.post(`${base}/product`, { code: it.unit || product[it.sku].ean });
   round = await op.post(`${base}/pick`, { qty: it.qty, tote: totes[it.order_id] });
 }
-await op.post(`/api/picking/${round.id}/finish`, { code: 'CSOMAGOLO-1' });
+await op.post(`/api/picking/${round.id}/finish`, {});
 
 /* ------------------------------------------------------------------ packing and handover */
 step('Csomagolás és átadás');

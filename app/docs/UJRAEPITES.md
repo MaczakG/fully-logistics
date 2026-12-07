@@ -120,7 +120,7 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   mennyiség beírása, a rendelés rekeszének szkennelése; rossz szkennelésnél hibaüzenet, nem lehet
   továbblépni. Ha kevesebb van a helyen: hiány, a maradék másik helyről (ha van), a hely a
   műszakvezető Teendői közé kerül, és amíg ellenőrzi, onnan a rendszer nem foglal. A végén a
-  rekesz a csomagolóhelyre kerül (a csomagolóhely szkennelésével), és jöhet a következő rendelés.
+  rekeszt a raktáros lezárja (Rekesz lezárása gomb, csomagolóhely-szkennelés nélkül), a rendelés a csomagolásra kerül, és jöhet a következő rendelés.
   Kilépés gomb: a kiszedés nyitva marad. A rendelés kiválasztásakor a webshop a beállított
   állapotot kapja (ha van). Asztali nézet: Folyamatok > Kiszedés (Komissiók: a
   kiszedés alatt álló és a kiszedhető rendelések sorrendben; Folyamatban lévő kiszedések) és
