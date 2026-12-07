@@ -4,7 +4,8 @@
    without EAN the location identifies it, the photo shows it), type the quantity, scan the order's
    tote (KS2); less than asked is a shortage: the rest comes from another location (KS3-KS4); at the
    end the totes go to the packing station, scanned (KS5).
-   Asztali nézet (#/kiszedes): the rounds with their progress. */
+   Asztali nézet (#/kiszedes): the komissiók (orders being picked and waiting, in picking order) and
+   the rounds with their progress. */
 (() => {
   'use strict';
   const FL = window.FL;
@@ -147,13 +148,41 @@
     },
   });
 
-  /* ---------------------------------------------------------------- desktop: the rounds */
+  /* ---------------------------------------------------------------- desktop: komissiók, rounds */
+  // Komissiók: the orders being picked (their round, operator, tote, how much is in it) and those
+  // waiting, in the order the next rounds take them (the first ROUND go in the next round).
+  // Kiszedési körök: the rounds in progress. A Nézet choice switches between the two.
+  const carrierName = (c) => (c ? FL.state.meta.carriers[c] || c : '');
   FL.view('picking', {
-    async render(root) {
+    async render(root, ctx) {
       root.classList.add('list-page');
-      const d = await api.get('/api/picking');
+      const view = ctx.query.get('nezet') === 'korok' ? 'korok' : 'komissiok';
+      const q = ctx.query.get('q') || '';
+      const client = ctx.query.get('client_id') || '';
+      const [d, clients] = await Promise.all([api.get('/api/picking'), view === 'komissiok' ? ui.clientOptions() : []]);
       d.rounds = d.rounds.filter((r) => r.status !== 'done'); // the done ones are in Rendeléstörténet
-      const columns = [
+      let place = 0;
+      const queue = d.queue.map((o) => ({ ...o, place: o.status === 'pickable' ? ++place : null }))
+        .filter((o) => (!client || String(o.client_id) === client)
+          && (!q || [o.number, o.external_number, o.customer_name, o.client_name, o.task_number, o.tote].some((t) => String(t || '').toLowerCase().includes(q.toLowerCase()))));
+      const orderCols = [
+        { key: 'place', label: 'Sor', align: 'num', render: (o) => (o.place ? `${o.place}.` : '') },
+        { key: 'number', label: 'Rendelés', render: (o) => html`<a href="#/rendelesek/${o.id}">${o.number}</a>` },
+        { key: 'client_name', label: 'Ügyfél' },
+        { key: 'customer_name', label: 'Vásárló' },
+        { key: 'carrier', label: 'Futár', render: (o) => carrierName(o.carrier) },
+        { key: 'ship_date', label: 'Feladás', render: (o) => fmt.date(o.ship_date) },
+        { key: 'lines', label: 'Tétel', align: 'num', render: (o) => fmt.int(o.lines) },
+        { key: 'pieces', label: 'Db', align: 'num', render: (o) => fmt.int(o.pieces) },
+        { key: 'status', label: 'Állapot', render: (o) => FL.status('order', o.status) },
+        { key: 'task_number', label: 'Kör', render: (o) => (o.task_id ? html`<a class="mono" href="#/rendelestortenet/k/${o.task_id}">${o.task_number}</a>`
+          : o.place && o.place <= d.round ? html`<span class="chip" data-tone="info">Következő kör</span>` : '') },
+        { key: 'picker', label: 'Raktáros' },
+        ...(queue.some((o) => o.tote) ? [{ key: 'tote', label: 'Rekesz', render: (o) => (o.tote ? html`<span class="mono">${o.tote}</span>` : '') }] : []),
+        { key: 'picked', label: 'Kiszedve', align: 'num', render: (o) => (o.task_id ? `${fmt.int(o.picked)} / ${fmt.int(o.pieces)}` : '') },
+        ...(queue.some((o) => o.short) ? [{ key: 'short', label: 'Hiány', align: 'num', render: (o) => (o.short ? fmt.int(o.short) : '') }] : []),
+      ];
+      const roundCols = [
         { key: 'number', label: 'Kör', render: (r) => html`<a class="mono" href="#/rendelestortenet/k/${r.id}">${r.number}</a>` },
         { key: 'status', label: 'Állapot', render: (r) => FL.status('pick_task', r.status) },
         { key: 'user_name', label: 'Raktáros' },
@@ -163,11 +192,26 @@
         { key: 'created_at', label: 'Indult', render: (r) => fmt.dateTime(r.created_at) },
         { key: 'done_at', label: 'Lezárva', render: (r) => (r.done_at ? fmt.dateTime(r.done_at) : '') },
       ];
+      const picking = d.queue.filter((o) => o.status === 'picking').length;
       root.innerHTML = String(html`
         ${ui.pageHead({ title: 'Kiszedés', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=K">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
-        ${ui.notice(`${fmt.int(d.waiting)} kiszedhető rendelés vár. A köröket a raktárosok a kézi eszközön indítják.`, 'info')}
-        ${ui.table({ caption: 'Kiszedési körök', rows: d.rounds, columns, rowHref: (r) => `#/rendelestortenet/k/${r.id}`, empty: 'Nincs folyamatban kiszedési kör.' })}`);
-      ui.bind(root, { export: () => ui.exportCsv('kiszedes', columns, d.rounds) });
+        <form class="toolbar" data-filters role="search">
+          ${ui.field({ name: 'nezet', label: 'Nézet', type: 'select', value: view, options: [['komissiok', `Komissiók (${d.queue.length})`], ['korok', `Kiszedési körök (${d.rounds.length})`]] })}
+          ${view === 'komissiok' ? html`<div class="field field--grow"><label for="ks-q">Keresés</label><input class="input" id="ks-q" name="q" type="search" value="${q}" placeholder="Rendelés, webshop szám, vásárló, kör, rekesz" autocomplete="off"></div>
+            ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
+            ${ui.searchButtons(q || client ? { href: '#/kiszedes' } : {})}` : ''}
+        </form>
+        ${ui.notice(`${fmt.int(d.waiting)} kiszedhető rendelés vár, ${fmt.int(picking)} kiszedés alatt. A köröket a raktárosok a kézi eszközön indítják; egy kör legfeljebb ${d.round} rendelés, a Sor szerinti sorrendben.`, 'info')}
+        ${view === 'komissiok'
+    ? ui.table({ caption: 'Komissiók', rows: queue, columns: orderCols, rowHref: (o) => `#/rendelesek/${o.id}`, empty: 'Nincs kiszedésre váró rendelés.' })
+    : ui.table({ caption: 'Kiszedési körök', rows: d.rounds, columns: roundCols, rowHref: (r) => `#/rendelestortenet/k/${r.id}`, empty: 'Nincs folyamatban kiszedési kör.' })}`);
+      const form = root.querySelector('[data-filters]');
+      form.nezet.addEventListener('change', () => FL.go(`#/kiszedes${FL.qs({ nezet: form.nezet.value === 'korok' ? 'korok' : '' })}`));
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        FL.go(`#/kiszedes${FL.qs({ q: form.q ? form.q.value.trim() : '', client_id: form.client_id ? form.client_id.value : '' })}`);
+      });
+      ui.bind(root, { export: () => (view === 'komissiok' ? ui.exportCsv('komissiok', orderCols, queue) : ui.exportCsv('kiszedes', roundCols, d.rounds)) });
       return null;
     },
   });

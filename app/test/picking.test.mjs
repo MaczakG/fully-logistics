@@ -31,7 +31,14 @@ let task;
 
 test('KS1: a round of the waiting orders, items in walking order', async () => {
   assert.equal(ok(await op.get('/api/picking')).waiting, 3);
+  const queue = ok(await lead.get('/api/picking')).queue;
+  assert.deepEqual(queue.map((o) => [o.id, o.status, o.lines, o.pieces, o.task_id]), [
+    [ids.o1, 'pickable', 1, 3, null], [ids.o2, 'pickable', 2, 7, null], [ids.o3, 'pickable', 1, 8, null],
+  ], 'komissiók: the queue in the order KS1 takes it');
+  assert.deepEqual(ok(await op.get('/api/picking')).queue, [], 'for the shift lead');
   task = ok(await op.post('/api/picking'));
+  const picking = ok(await lead.get('/api/picking')).queue;
+  assert.ok(picking.length === 3 && picking.every((o) => o.status === 'picking' && o.task_number === task.number && o.picker && o.picked === 0), 'being picked: the round and the operator');
   assert.match(task.number, /^K-\d{4}-\d{5}$/);
   assert.equal(task.orders.length, 3);
   assert.deepEqual(task.items.map((i) => [i.location, i.sku, i.qty, i.order_id]), [

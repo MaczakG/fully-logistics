@@ -1,6 +1,8 @@
 // Kiszedés (docs/specifikacio.md 4., KS1-KS5).
 //
-//   GET  /api/picking                                   my round in progress, how many orders wait, the rounds (desktop)
+//   GET  /api/picking                                   my round in progress, how many orders wait; for the shift lead
+//                                                       the rounds and the komissiók (desktop): the orders waiting to be
+//                                                       picked, in the order the rounds take them, and those being picked
 //   POST /api/picking                                   KS1: a new round of the operator: up to ROUND orders, the earliest
 //                                                       ship date first (14:00 cut-off), items in walking order
 //   GET  /api/picking/:id                               the round: orders with their totes, items, the next item
@@ -76,7 +78,21 @@ export function register(r) {
         (SELECT COUNT(*) FROM pick_items WHERE task_id = t.id AND status <> 'open') AS items_done,
         (SELECT COUNT(*) FROM pick_items WHERE task_id = t.id AND status = 'short') AS short
       FROM pick_tasks t LEFT JOIN users u ON u.id = t.user_id ORDER BY t.status = 'done', t.id DESC LIMIT 300`) : [];
-    return { active, waiting, rounds };
+    // komissiók: being picked first (by round), then the queue as KS1 takes it (ship date, arrival)
+    const queue = LEADS.includes(ctx.user.role_key) ? await all(db, `SELECT o.id, o.number, o.external_number, o.status, o.customer_name, o.city, o.carrier,
+        o.ship_date, o.created_at, c.name AS client_name, c.id AS client_id,
+        (SELECT COUNT(*) FROM order_lines WHERE order_id = o.id) AS lines,
+        (SELECT COALESCE(SUM(qty), 0) FROM order_lines WHERE order_id = o.id) AS pieces,
+        t.id AS task_id, t.number AS task_number, u.name AS picker, tl.code AS tote,
+        (SELECT COALESCE(SUM(picked_qty), 0) FROM pick_items WHERE task_id = t.id AND order_id = o.id) AS picked,
+        (SELECT COUNT(*) FROM pick_items WHERE task_id = t.id AND order_id = o.id AND status = 'short') AS short
+      FROM orders o JOIN clients c ON c.id = o.client_id
+      LEFT JOIN pick_task_orders pto ON o.status = 'picking' AND pto.order_id = o.id
+        AND pto.task_id = (SELECT MAX(task_id) FROM pick_task_orders WHERE order_id = o.id)
+      LEFT JOIN pick_tasks t ON t.id = pto.task_id LEFT JOIN users u ON u.id = t.user_id LEFT JOIN locations tl ON tl.id = pto.tote_id
+      WHERE o.status IN ('pickable', 'picking')
+      ORDER BY o.status = 'pickable', t.id, o.ship_date, o.created_at, o.id LIMIT 1000`) : [];
+    return { active, waiting, rounds, queue, round: ROUND };
   }, { roles: STAFF });
 
   /* ---------------- KS1 */
