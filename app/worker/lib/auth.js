@@ -138,12 +138,12 @@ export async function loadSession(env, req) {
     name: row.name,
     phone: row.phone,
     role_id: row.role_id,
-    // the built-in role it is (or is built on): the face and the role lists of the routes
+    // the role's level (lib/perm.js LEVELS): the face and the role lists of the routes
     role_key: row.role_base || row.role_code,
     role_code: row.role_code,
     role_name: row.role_name,
     rights: rightsOf({ key: row.role_code, base: row.role_base, permissions: row.role_permissions }),
-    is_admin: row.role_code === 'admin',
+    is_admin: (row.role_base || row.role_code) === 'admin',
     client_id: row.client_id,
     free_transfer: !!row.free_transfer,
     must_change_password: !!row.must_change_password,

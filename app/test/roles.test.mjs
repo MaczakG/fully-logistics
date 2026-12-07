@@ -1,5 +1,5 @@
-// Jogosultság mátrix: every route has its right, roles of one's own on a built-in base, narrowing a
-// built-in role, the administrator fixed, the view rule, and who may manage roles.
+// Jogosultság mátrix: every route has its right; no role is built in (the four the system started
+// with are ordinary roles with their rights written out); levels, the view rule, who may manage roles.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Router } from '../worker/lib/router.js';
@@ -19,27 +19,32 @@ after(async () => { await srv.stop(); });
 test('every route has a right in ROUTE_PERMS', () => {
   const app = registerAll(new Router());
   assert.deepEqual(indexRoutes(app.routes), []);
-  // what the built-in roles reach comes from the routes' role lists
+  // what each level reaches comes from the routes' role lists
   assert.ok(reachOf('admin').has('roles.edit'));
   assert.ok(!reachOf('shift_lead').has('roles.view'));
   assert.ok(reachOf('operator').has('picking.work'));
   assert.ok(!reachOf('operator').has('billing.view'));
   assert.ok(reachOf('client').has('costs.view'));
-  // built-in: all it reaches unless switched off; one of one's own: only what is switched on
-  assert.equal(rightsOf({ key: 'shift_lead', base: 'shift_lead', permissions: '{}' }).size, reachOf('shift_lead').size);
-  assert.ok(!rightsOf({ key: 'shift_lead', base: 'shift_lead', permissions: '{"orders.cancel":false}' }).has('orders.cancel'));
+  // only what is switched on, the old keys too
+  assert.equal(rightsOf({ key: 'shift_lead', base: 'shift_lead', permissions: '{}' }).size, 0);
+  assert.ok(!rightsOf({ key: 'shift_lead', base: 'shift_lead', permissions: '{"orders.view":true,"orders.cancel":false}' }).has('orders.cancel'));
   assert.deepEqual([...rightsOf({ key: 'rx', base: 'operator', permissions: '{"picking.view":true,"picking.work":true}' })].sort(), ['picking.view', 'picking.work']);
   // without the area's view none of its actions
   assert.deepEqual([...rightsOf({ key: 'rx', base: 'operator', permissions: '{"picking.work":true}' })], []);
-  // the administrator: everything, whatever is saved
+  // the full level: everything, whatever is saved, whatever the key
   assert.equal(rightsOf({ key: 'admin', base: 'admin', permissions: '{"users.view":false}' }).size, reachOf('admin').size);
+  assert.equal(rightsOf({ key: 'rx', base: 'admin', permissions: '{}' }).size, reachOf('admin').size);
 });
 
-test('GET /api/roles: the catalogue, the built-in roles and what they reach', async () => {
+test('GET /api/roles: the four roles as they were, the catalogue, the levels', async () => {
   const r = await admin.get('/api/roles');
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.deepEqual(r.data.items.slice(0, 4).map((x) => [x.key, x.builtin]), [['admin', true], ['shift_lead', true], ['operator', true], ['client', true]]);
-  assert.equal(r.data.items[0].locked, true);
+  // migration 0018 wrote out what each could do
+  assert.deepEqual(r.data.items.slice(0, 4).map((x) => [x.key, x.name, x.base, x.locked]), [
+    ['admin', 'Adminisztrátor', 'admin', true], ['shift_lead', 'Műszakvezető', 'shift_lead', false],
+    ['operator', 'Raktáros', 'operator', false], ['client', 'Ügyfél', 'client', false]]);
+  for (const x of r.data.items.slice(0, 4)) assert.deepEqual(x.rights.sort(), r.data.reach[x.base].sort(), x.key);
+  assert.equal(r.data.levels.operator, 'Kézi eszköz');
   assert.ok(r.data.catalogue.find((a) => a.key === 'orders').actions.some((a) => a.key === 'orders.cancel'));
   assert.ok(r.data.reach.operator.includes('picking.work'));
   // the shift lead may not manage roles
@@ -96,7 +101,7 @@ test('a role of one\'s own: only what is switched on, from the next request', as
   assert.equal((await admin.get('/api/meta')).data.roles[made.data.key], undefined);
 });
 
-test('copy from a role; a built-in role narrowed; the administrator fixed', async () => {
+test('copy from a role; the old roles narrowed, renamed, deleted when unused; levels', async () => {
   const copy = await admin.post('/api/roles', { name: 'Műszakvezető helyettes', base: 'shift_lead', copy_from: 'shift_lead' });
   assert.equal(copy.status, 200, JSON.stringify(copy.data));
   const lead = (await admin.get('/api/roles')).data.items.find((x) => x.key === 'shift_lead');
@@ -115,18 +120,33 @@ test('copy from a role; a built-in role narrowed; the administrator fixed', asyn
   await admin.patch(`/api/roles/${lead.id}`, { permissions: { 'orders.cancel': true } });
   assert.equal((await sl.post('/api/orders/999999/cancel', { reason: 'teszt' })).status, 404);
 
-  // built-in names and the administrator's rights are fixed; built-in roles stay
-  assert.equal((await admin.patch(`/api/roles/${lead.id}`, { name: 'Főnök' })).status, 400);
+  // the old roles are ordinary: renamed (the user sees the new name), deleted only when unused
+  assert.equal((await admin.patch(`/api/roles/${lead.id}`, { name: 'Raktárvezető' })).data.name, 'Raktárvezető');
+  assert.equal((await sl.get('/api/me')).data.user.role.name, 'Raktárvezető');
+  assert.equal((await admin.patch(`/api/roles/${lead.id}`, { name: 'Műszakvezető' })).status, 200);
+  assert.equal((await admin.del(`/api/roles/${lead.id}`)).status, 409);
+  const client = (await admin.get('/api/roles')).data.items.find((x) => x.key === 'client');
+  assert.equal(client.users, 0);
+  assert.equal((await admin.del(`/api/roles/${client.id}`)).status, 200);
+  assert.equal((await admin.get('/api/meta')).data.roles.client, undefined);
+
+  // the full level has every right; nobody changes their own role
   const adminRole = (await admin.get('/api/roles')).data.items.find((x) => x.key === 'admin');
   assert.equal((await admin.patch(`/api/roles/${adminRole.id}`, { permissions: { 'users.view': false } })).status, 409);
-  assert.equal((await admin.del(`/api/roles/${lead.id}`)).status, 409);
+  assert.equal((await admin.patch(`/api/roles/${adminRole.id}`, { base: 'shift_lead' })).status, 409);
 
-  // a role built on the administrator: only an administrator gives it
+  // the level of a role: its rights follow as far as the new level reaches
+  const down = await admin.patch(`/api/roles/${copy.data.id}`, { base: 'operator' });
+  assert.equal(down.status, 200, JSON.stringify(down.data));
+  assert.ok(down.data.rights.includes('picking.work'));
+  assert.ok(!down.data.rights.includes('billing.view'));
+
+  // a role on the full level: only an administrator gives it
   const boss = await admin.post('/api/roles', { name: 'Irodavezető', base: 'admin', copy_from: 'shift_lead' });
   assert.equal(boss.status, 200);
   const given = await sl.post('/api/users', { name: 'Iroda Ida', email: 'ida@example.com', role: boss.data.key });
   assert.equal(given.status, 403);
-  // a role built on the client needs a client
+  // a role on the portal level needs a client
   const portal = await admin.post('/api/roles', { name: 'Ügyfél, csak készlet', base: 'client' });
   const noClient = await admin.post('/api/users', { name: 'Portál Pál', email: 'pal@example.com', role: portal.data.key });
   assert.equal(noClient.status, 400);

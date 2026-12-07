@@ -264,9 +264,9 @@ flowchart LR
 | Ügyfél | LOT / lejárat / sorozatszám kezelése (be/ki) | bekérés átvételkor, FEFO foglalás |
 | Felhasználó | „Szabad áttárolás” jog (igen/nem) | SZ1 |
 | Felhasználó | műszakvezetői jogkör | ismeretlen kód hozzárendelése (ÁT5), Teendők |
-| Felhasználó | szerepkör (beépített vagy saját) | mit lát és mit tehet (Jogosultságok) |
+| Felhasználó | szerepkör | mit lát és mit tehet (Jogosultságok) |
 
-**Jogosultságok (Beállítások > Jogosultságok, adminisztrátor):** jogosultság mátrix: a sorokban a jogok területenként (Teendők, Átvétel, Betárolás, Rendelések, Kiszedés és rekeszek, Csomagolás, Átadás, Visszáru, Áttárolás, Kérések, Készlet, Törzsadatok, Számlázás, Beállítások), mindegyiknél Megtekintés és a műveletei (pl. Rögzítés, Lezárás, Sztornó, Számla kiállítása); az oszlopokban a szerepkörök. Új szerepkör egy beépített alapra épül: az alap adja a felületet (asztali, kézi eszköz, ügyfélportál) és azt, amit legfeljebb elérhet; a jogait a mátrixban pipával lehet be- és kikapcsolni, azonnal érvényes. A beépített szerepkörök is szűkíthetők; az adminisztrátor mindenhez hozzáfér. Egy terület műveletei csak a Megtekintéssel működnek.
+**Jogosultságok (Beállítások > Jogosultságok, adminisztrátor):** jogosultság mátrix: a sorokban a jogok területenként (Teendők, Átvétel, Betárolás, Rendelések, Kiszedés és rekeszek, Csomagolás, Átadás, Visszáru, Áttárolás, Kérések, Készlet, Törzsadatok, Számlázás, Beállítások), mindegyiknél Megtekintés és a műveletei (pl. Rögzítés, Lezárás, Sztornó, Számla kiállítása); az oszlopokban a szerepkörök. Nincs beépített szerepkör: a mostani négy (Adminisztrátor, Műszakvezető, Raktáros, Ügyfél) is átnevezhető, szűkíthető, és törölhető, ha senki sem használja. A szerepkör felülete (asztali teljes körű, asztali, kézi eszköz, ügyfélportál) adja, mit lát a felhasználó és legfeljebb mit kaphat meg; a jogait a mátrixban pipával lehet be- és kikapcsolni, azonnal érvényes. A teljes körű mindenhez hozzáfér. Egy terület műveletei csak a Megtekintéssel működnek.
 
 **Jelszó:** 30 naponta újat kell beállítani; a lejárt jelszóval belépve külön űrlap kéri a cserét.
 

@@ -5,11 +5,10 @@
 //   POST       /api/users/:id/reset-password    new temporary password, must change it, sessions signed out
 //   POST       /api/users/:id/logout            signs out every session of the user
 //
-// A user has one role: a built-in one or one the administrator made (Beállítások > Jogosultságok,
-// routes/roles.js). The shift lead and the administrator manage users and the "Szabad áttárolás"
-// right; only an administrator gives a role built on the administrator or touches such an account.
-// There is always at least one active administrator. A user whose role is built on the client
-// (portal) belongs to one client.
+// A user has one role (Beállítások > Jogosultságok, routes/roles.js). The shift lead and the
+// administrator manage users and the "Szabad áttárolás" right; only an administrator gives a role on
+// the full level (Asztali, teljes körű) or touches such an account. There is always at least one
+// active user on the full level. A user whose role is on the portal level belongs to one client.
 
 import { all, batch, first, run, setClause, stmt } from '../lib/db.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/http.js';
@@ -43,9 +42,10 @@ const shape = (u) => ({
   locked: !!(u.locked_until && Date.parse(u.locked_until) > Date.now()),
 });
 const userRow = async (db, id) => { const u = await first(db, `${USER_SELECT} WHERE u.id = ?`, id); return u ? shape(u) : null; };
-const activeAdmins = async (db) => (await first(db, "SELECT COUNT(*) AS n FROM users u JOIN roles r ON r.id = u.role_id WHERE r.key = 'admin' AND u.active = 1")).n;
+// active users on the full level (Asztali, teljes körű)
+const activeAdmins = async (db) => (await first(db, "SELECT COUNT(*) AS n FROM users u JOIN roles r ON r.id = u.role_id WHERE r.base = 'admin' AND u.active = 1")).n;
 
-// An account or a role built on the administrator: only an administrator.
+// An account or a role on the full level: only an administrator.
 function guardAdmin(ctx, target, role) {
   if ((target && target.role_base === 'admin') || (role && role.base === 'admin')) {
     if (!ctx.user.is_admin) throw forbidden('Adminisztrátor fiókot csak adminisztrátor kezelhet.');
@@ -136,8 +136,8 @@ export function register(r) {
     }
     if (d.active === false && id === ctx.user.id) throw conflict('Saját magadat nem tilthatod le.');
     if (d.active !== undefined) changes.active = d.active ? 1 : 0;
-    const willBeAdmin = role.key === 'admin' && (d.active !== undefined ? d.active : target.active);
-    if (target.role === 'admin' && target.active && !willBeAdmin && (await activeAdmins(db)) <= 1) {
+    const willBeAdmin = role.base === 'admin' && (d.active !== undefined ? d.active : target.active);
+    if (target.role_base === 'admin' && target.active && !willBeAdmin && (await activeAdmins(db)) <= 1) {
       throw conflict('Legalább egy aktív adminisztrátornak maradnia kell.');
     }
     const statements = [];
@@ -186,7 +186,7 @@ export function register(r) {
     if (!target) throw notFound('A felhasználó nem található.');
     guardAdmin(ctx, target);
     if (id === ctx.user.id) throw conflict('Saját magadat nem törölheted.');
-    if (target.role === 'admin' && target.active && (await activeAdmins(db)) <= 1) throw conflict('Az utolsó aktív adminisztrátor nem törölhető.');
+    if (target.role_base === 'admin' && target.active && (await activeAdmins(db)) <= 1) throw conflict('Az utolsó aktív adminisztrátor nem törölhető.');
     const used = (await first(db, `SELECT (SELECT COUNT(*) FROM movements WHERE user_id = ?) + (SELECT COUNT(*) FROM scans WHERE user_id = ?)
       + (SELECT COUNT(*) FROM audit_log WHERE user_id = ? AND action <> 'login') AS n`, id, id, id)).n;
     if (used) throw conflict(`${target.name} már dolgozott a rendszerben. Tiltsd le inkább, így a napló megőrzi, ki mit végzett.`);

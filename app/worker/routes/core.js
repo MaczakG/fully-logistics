@@ -20,7 +20,7 @@ async function me(ctx) {
   return {
     user: {
       id: u.id, email: u.email, name: u.name, phone: u.phone,
-      // key: the built-in role it is built on (the face: desktop, handheld, portal); code: its own key
+      // key: the role's level (the face: desktop, handheld, portal; lib/perm.js); code: the role's own key
       role: { id: u.role_id, key: u.role_key, code: u.role_code, name: u.role_name, is_admin: u.is_admin },
       permissions: [...(u.rights || [])],
       client, free_transfer: u.free_transfer, must_change_password: u.must_change_password, password_expired: !!u.password_expired,
@@ -55,8 +55,9 @@ export function register(r) {
     const problem = passwordProblem(body.password);
     if (problem) throw badRequest(problem, { password: problem });
     const res = await run(ctx.env.DB,
-      'INSERT INTO users (email, name, role_id, password_hash, password_changed_at) VALUES (?, ?, (SELECT id FROM roles WHERE key = ?), ?, ?)',
-      data.email, data.name, 'admin', await hashPassword(body.password), nowIso());
+      `INSERT INTO users (email, name, role_id, password_hash, password_changed_at) VALUES (?, ?,
+        (SELECT id FROM roles WHERE base = 'admin' ORDER BY key <> 'admin', id LIMIT 1), ?, ?)`,
+      data.email, data.name, await hashPassword(body.password), nowIso());
     const cookie = await createSession(ctx.env, ctx.req, res.meta.last_row_id);
     ctx.user = { id: res.meta.last_row_id, name: data.name };
     await audit(ctx, { module: 'users', action: 'create', entity: 'user', entityId: res.meta.last_row_id, summary: 'Első adminisztrátor létrehozva' });
@@ -145,8 +146,8 @@ export function register(r) {
   }, { roles: EVERYONE });
 
   r.get('/api/meta', async (ctx) => {
-    // the roles (built-in first, then the administrator's own) and what each is built on
-    const roles = await all(ctx.env.DB, `SELECT key, name, base FROM roles ORDER BY CASE key WHEN 'admin' THEN 0 WHEN 'shift_lead' THEN 1
+    // the roles (by level, then name) and the level of each (its face)
+    const roles = await all(ctx.env.DB, `SELECT key, name, base FROM roles ORDER BY CASE base WHEN 'admin' THEN 0 WHEN 'shift_lead' THEN 1
       WHEN 'operator' THEN 2 WHEN 'client' THEN 3 ELSE 4 END, name`);
     return {
       roles: Object.fromEntries(roles.map((x) => [x.key, x.name])),

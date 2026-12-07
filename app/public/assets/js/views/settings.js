@@ -97,18 +97,20 @@
   }
 
   /* Jogosultságok: the roles as columns, the rights (areas × actions) as rows; a tick saves at once.
-     A role is built on a built-in one (its face: desktop, handheld, portal, and the most it can
-     reach); the administrator's column is fixed. An action needs the area's Megtekintés. */
+     No role is built in. A role's Felület (level) gives its face (desktop, handheld, portal) and the
+     most it can reach; the full level has every right. An action needs the area's Megtekintés. */
   async function rolesPage(root, ctx) {
     let d = await api.get('/api/roles');
     const reachable = (role, key) => d.reach[role.base].includes(key);
     const refreshMeta = async () => { FL.state.meta = await api.get('/api/meta'); };
+    // the first role on a level (the starting rights of a new one)
+    const sameLevel = (level) => { const x = d.items.find((r) => r.base === level); return x ? x.key : ''; };
     const cell = (role, a, area) => {
-      if (!reachable(role, a.key)) return html`<td class="perm-na" title="${role.base_name} alapon nem érhető el"></td>`;
+      if (!reachable(role, a.key)) return html`<td class="perm-na" title="${role.base_name} felületen nem érhető el"></td>`;
       const view = `${area.key}.view`;
       const needsView = a.key !== view && reachable(role, view) && !role.rights.includes(view);
       const on = role.rights.includes(a.key);
-      const title = role.locked ? 'Az adminisztrátor mindenhez hozzáfér.' : needsView ? 'Előbb a Megtekintést kapcsold be.' : `${role.name}: ${area.label}, ${a.label}`;
+      const title = role.locked ? 'Teljes körű: mindenhez hozzáfér.' : needsView ? 'Előbb a Megtekintést kapcsold be.' : `${role.name}: ${area.label}, ${a.label}`;
       return html`<td class="perm-cell"><input type="checkbox" data-role="${role.id}" data-perm="${a.key}" title="${title}" aria-label="${role.name}: ${area.label}, ${a.label}"
         ${on && !needsView ? FL.raw('checked') : ''} ${role.locked || needsView ? FL.raw('disabled') : ''}></td>`;
     };
@@ -126,12 +128,12 @@
       }
       return html`<div class="table-wrap perm-wrap"><table class="table perm-matrix">
         <caption class="visually-hidden">Jogosultság mátrix</caption>
-        <thead><tr><th scope="col">Jogosultság</th>${d.items.map((role) => html`<th scope="col" class="perm-role">${role.name}<span class="sub">${role.builtin ? 'beépített' : `${role.base_name} alapon`}</span></th>`)}</tr></thead>
+        <thead><tr><th scope="col">Jogosultság</th>${d.items.map((role) => html`<th scope="col" class="perm-role">${role.name}<span class="sub">${role.base_name}</span></th>`)}</tr></thead>
         <tbody>${rows}</tbody></table></div>`;
     };
     const roleCols = [
-      { key: 'name', label: 'Szerepkör', render: (x) => (x.locked ? x.name : html`<button class="link-btn" type="button" data-action="edit" data-id="${x.id}">${x.name}</button>`) },
-      { key: 'base_name', label: 'Alap (felület)', render: (x) => (x.builtin ? 'beépített' : x.base_name) },
+      { key: 'name', label: 'Szerepkör', render: (x) => html`<button class="link-btn" type="button" data-action="edit" data-id="${x.id}">${x.name}</button>` },
+      { key: 'base_name', label: 'Felület' },
       { key: 'description', label: 'Leírás', cls: 'cap-m' },
       { key: 'rights', label: 'Jogok', align: 'num', render: (x) => `${fmt.int(x.rights.length)} / ${fmt.int(d.reach[x.base].length)}` },
       { key: 'users', label: 'Felhasználók', align: 'num', render: (x) => (x.users ? html`<a href="${BASE}/felhasznalok${FL.qs({ role: x.key })}">${fmt.int(x.users)}</a>` : '0') },
@@ -141,7 +143,7 @@
       root.innerHTML = String(html`
         ${ui.pageHead({ title: 'Jogosultságok', actions: html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>
           <button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új szerepkör</button>` })}
-        ${ui.notice('Egy szerepkör a beépített alapjától kapja a felületet (asztali, kézi eszköz, ügyfélportál) és azt, amit legfeljebb elérhet. A pipa azonnal ment, és a szerepkör felhasználóinál a következő lépéstől érvényes. Egy terület műveletei csak a Megtekintéssel működnek. Az adminisztrátor mindenhez hozzáfér.', 'info')}
+        ${ui.notice('A szerepkör felülete (asztali, kézi eszköz, ügyfélportál) adja, mit lát a felhasználó és legfeljebb mit kaphat meg; a csíkozott mező azon a felületen nem érhető el. A pipa azonnal ment, és a szerepkör felhasználóinál a következő lépéstől érvényes. Egy terület műveletei csak a Megtekintéssel működnek. A teljes körű szerepkör mindenhez hozzáfér; a saját szerepkörödet nem módosíthatod.', 'info')}
         ${ui.tabPanels([
           { key: 'matrix', label: 'Jogosultság mátrix', body: matrix() },
           { key: 'roles', label: 'Szerepkörök', count: d.items.length, body: ui.table({ caption: 'Szerepkörök', rows: d.items, columns: roleCols }) },
@@ -151,13 +153,14 @@
       title: role ? role.name : 'Új szerepkör',
       submitLabel: 'Mentés',
       body: html`<div class="form-grid">
-        ${ui.field({ name: 'name', label: 'Név', required: true, value: role ? role.name : '', span: 'all', ...(role && role.builtin ? { hint: 'A beépített szerepkör neve nem módosítható.' } : {}) })}
-        ${role ? '' : ui.field({ name: 'base', label: 'Alap (felület és a legtöbb, amit elérhet)', type: 'select', required: true, value: 'operator', options: Object.entries(d.bases) })}
-        ${role ? '' : ui.field({ name: 'copy_from', label: 'Kezdő jogok', type: 'select', value: 'operator', placeholder: 'Egyik sem (mindent én kapcsolok be)',
+        ${ui.field({ name: 'name', label: 'Név', required: true, value: role ? role.name : '', span: 'all' })}
+        ${ui.field({ name: 'base', label: 'Felület', type: 'select', required: true, value: role ? role.base : 'operator', options: Object.entries(d.levels),
+    hint: 'Asztali: iroda és raktárvezetés (a kézi eszközre is átválthat); kézi eszköz: a raktári lépések; ügyfélportál: egy ügyfél saját adatai. A teljes körű mindenhez hozzáfér.' })}
+        ${role ? '' : ui.field({ name: 'copy_from', label: 'Kezdő jogok', type: 'select', value: sameLevel('operator'), placeholder: 'Egyik sem (mindent én kapcsolok be)',
     options: d.items.map((x) => [x.key, `mint a(z) ${x.name}`]) })}
         ${ui.field({ name: 'description', label: 'Leírás', type: 'textarea', optional: true, value: role ? role.description : '', span: 'all' })}
       </div>`,
-      actions: role && !role.builtin ? [{ key: 'delete', label: 'Törlés', tone: 'danger', left: true, icon: 'trash', run: async () => {
+      actions: role ? [{ key: 'delete', label: 'Törlés', tone: 'danger', left: true, icon: 'trash', run: async () => {
         if (!(await ui.confirm({ title: `${role.name} törlése`, text: role.users ? `${role.users} felhasználó ezt használja: előbb tedd át őket egy másik szerepkörbe.` : 'A szerepkör törlődik.', confirmLabel: 'Törlés', tone: 'danger' }))) return false;
         await api.del(`/api/roles/${role.id}`);
         d = await api.get('/api/roles');
@@ -167,14 +170,13 @@
         return true;
       } }] : [],
       onOpen: (dlg) => {
-        if (role && role.builtin) dlg.form.name.disabled = true;
-        // the starting rights follow the base unless chosen
-        if (!role) dlg.form.base.addEventListener('change', () => { dlg.form.copy_from.value = dlg.form.base.value; });
+        // the starting rights follow the level unless chosen
+        if (!role) dlg.form.base.addEventListener('change', () => { dlg.form.copy_from.value = sameLevel(dlg.form.base.value); });
       },
       onSubmit: async (form) => {
         const v = ui.formValues(form);
         if (role) {
-          await api.patch(`/api/roles/${role.id}`, role.builtin ? { description: v.description } : { name: v.name, description: v.description });
+          await api.patch(`/api/roles/${role.id}`, { name: v.name, base: v.base, description: v.description || '' });
         } else {
           await api.post('/api/roles', { name: v.name, base: v.base, copy_from: v.copy_from || '', description: v.description || '' });
         }

@@ -1,24 +1,25 @@
 // Who may do what.
 //
-// Four built-in roles (docs/UJRAEPITES.md):
-//   admin       Adminisztrátor: everything, users and settings
-//   shift_lead  Műszakvezető: the warehouse, Teendők, master data, new codes for an article (ÁT5)
-//   operator    Raktáros: the handheld steps
-//   client      Ügyfél: the client portal, only the user's own client
+// Roles are rows of the roles table, none built in (Beállítások > Jogosultságok). Each has a level
+// (roles.base, LEVELS), which gives its face and the most it can reach:
+//   admin       Asztali, teljes körű: everything, always
+//   shift_lead  Asztali: the warehouse, Teendők, master data, new codes for an article (ÁT5)
+//   operator    Kézi eszköz: the handheld steps
+//   client      Ügyfélportál: the client portal, only the user's own client
 //   users.free_transfer: Szabad áttárolás (SZ1)
-// A route says which built-in roles may call it ({ roles: [...] }); without it, staff only.
-//
-// Jogosultság mátrix (Beállítások > Jogosultságok): the administrator can make roles of their own,
-// each built on a built-in one (roles.base): the base gives the face (desktop, handheld, portal)
-// and the most the role can reach (the routes' role lists); its rights, areas × actions
-// (CATALOGUE), narrow that down. The built-in roles start with every right their base reaches and
-// can be narrowed too, except the administrator, who always has everything. Each route has its
-// right in ROUTE_PERMS ("METHOD /path" → "area.action"; null: anyone the route's roles allow).
-// Without an area's Megtekintés none of its actions work.
+// A route says which levels may call it ({ roles: [...] }); without it, staff only. The role's
+// rights, areas × actions (CATALOGUE), are what it may do within that (roles.permissions, the
+// ones switched on). Each route has its right in ROUTE_PERMS ("METHOD /path" → "area.action";
+// null: anyone the route's levels allow). Without an area's Megtekintés none of its actions work.
+// The four roles the system started with keep these keys (migration 0018 wrote out their rights).
 
 import { forbidden } from './http.js';
 
 export const ROLES = { admin: 'Adminisztrátor', shift_lead: 'Műszakvezető', operator: 'Raktáros', client: 'Ügyfél' };
+// The levels as the Jogosultságok page names them (a role's Felület).
+export const LEVELS = {
+  admin: 'Asztali, teljes körű (minden jog)', shift_lead: 'Asztali', operator: 'Kézi eszköz', client: 'Ügyfélportál',
+};
 export const STAFF = ['admin', 'shift_lead', 'operator'];
 export const LEADS = ['admin', 'shift_lead'];
 export const ADMIN = ['admin'];
@@ -160,11 +161,11 @@ export const ROUTE_PERMS = {
   'GET /api/fx-rates': 'fx.view', 'POST /api/fx-rates/refresh': 'fx.refresh', 'GET /api/costs': 'costs.view',
 };
 
-// What each built-in role's routes reach: a role built on it can have at most these rights.
+// What each level's routes reach: a role on it can have at most these rights.
 const REACH = Object.fromEntries(Object.keys(ROLES).map((k) => [k, new Set()]));
 export const reachOf = (base) => REACH[base] || new Set();
 
-// Gives every route its right (route.perm) and works out what each built-in role reaches.
+// Gives every route its right (route.perm) and works out what each level reaches.
 // Returns the routes that have no entry in ROUTE_PERMS (a test keeps this empty).
 export function indexRoutes(routes) {
   const missing = [];
@@ -179,18 +180,17 @@ export function indexRoutes(routes) {
   return missing;
 }
 
-export const isBuiltin = (key) => Object.hasOwn(ROLES, key);
 const parse = (json) => { try { const v = JSON.parse(json || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } };
 
-// The rights of a role ({ key, base, permissions }): the built-in ones everything their base reaches
-// unless switched off; one of one's own only what is switched on. Without an area's view (where the
-// base reaches it), nothing of the area.
+// The rights of a role ({ key, base, permissions }): on the full level everything; else what is
+// switched on, within what its level reaches. Without an area's view (where the level reaches it),
+// nothing of the area.
 export function rightsOf(role) {
-  const reach = reachOf(role.base || role.key);
-  if (role.key === 'admin') return new Set(reach);
+  const level = role.base || role.key;
+  const reach = reachOf(level);
+  if (level === 'admin') return new Set(reach);
   const saved = parse(role.permissions);
-  const builtin = isBuiltin(role.key);
-  const on = [...reach].filter((k) => (builtin ? saved[k] !== false : saved[k] === true));
+  const on = [...reach].filter((k) => saved[k] === true);
   const set = new Set(on);
   return new Set(on.filter((k) => { const view = `${k.split('.')[0]}.view`; return !reach.has(view) || set.has(view); }));
 }

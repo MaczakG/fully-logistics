@@ -42,12 +42,12 @@ test/                      node:test files, test/helpers.mjs starts a server
 
 `worker/lib/perm.js` is the single source of truth. Two layers:
 
-1. **Built-in roles** (`ROLES`: `admin`, `shift_lead`, `operator`, `client`). A route names the roles that may call it: `{ roles: LEADS }` (default `STAFF`). `ctx.user.role_key` is the built-in role the user's role is built on, so `role_key` checks keep working for roles of one's own.
+1. **Levels** (`LEVELS`: `admin` full desktop, `shift_lead` desktop, `operator` handheld, `client` portal). A route names the levels that may call it: `{ roles: LEADS }` (default `STAFF`). `ctx.user.role_key` is the level of the user's role (`roles.base`), so `role_key` checks work for every role.
 2. **Rights** (`CATALOGUE`: areas × actions, e.g. `orders.cancel`). Every route that needs a session has its right in `ROUTE_PERMS` (`"METHOD /path"` → `"area.action"`, or `null` for who-you-are, look-ups, files and drafts). `indexRoutes` gives each route its `perm` at start-up and works out what each built-in role reaches (`reachOf`); `test/roles.test.mjs` fails if a route is missing from `ROUTE_PERMS`. After the role check the router calls `needRight(ctx, route.perm)` against `ctx.user.rights` (`rightsOf(role)`).
 
-Roles live in the `roles` table: `base` (the built-in role it is built on), `permissions` (JSON `{ "area.action": bool }`: built-in roles store what is switched off, roles of one's own what is switched on). The administrator always has everything; an action needs its area's `view` where the base reaches it. The administrator edits them on Beállítások > Jogosultságok (`worker/routes/roles.js`).
+Roles live in the `roles` table, none built in (the four the system started with keep their keys `admin`, `shift_lead`, `operator`, `client`; migration 0018 wrote out their rights): `base` (the level), `permissions` (JSON `{ "area.action": true }`, what is switched on). A role on the full level has everything; an action needs its area's `view` where the level reaches it. The administrator edits them on Beállítások > Jogosultságok (`worker/routes/roles.js`).
 
-A new route: add it to `ROUTE_PERMS` (a new kind of action: add it to `CATALOGUE` too). In the UI use `FL.can('area.action')` to hide what the user can't do (menu entries carry `perm`, the handheld steps `PERMS` in `views/handheld.js`); never rely on the UI alone.
+A new route: add it to `ROUTE_PERMS` (a new kind of action: add it to `CATALOGUE` too). A new right reaches nobody below the full level until it is ticked, so give it to the roles that need it in a migration (`json_patch`, as in 0018). In the UI use `FL.can('area.action')` to hide what the user can't do (menu entries carry `perm`, the handheld steps `PERMS` in `views/handheld.js`); never rely on the UI alone.
 
 ## Backend conventions
 
