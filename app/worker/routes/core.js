@@ -6,7 +6,7 @@ import { validate } from '../lib/validate.js';
 import {
   checkLogin, clearCookie, createSession, destroySession, hashPassword, passwordExpired, passwordProblem, safeEqual, userCount, verifyPassword,
 } from '../lib/auth.js';
-import { EVERYONE } from '../lib/perm.js';
+import { EVERYONE, todoRightsSql } from '../lib/perm.js';
 import * as C from '../lib/constants.js';
 import { audit } from '../lib/audit.js';
 import { sendDocument } from '../lib/files.js';
@@ -129,6 +129,7 @@ export function register(r) {
         requests: await n("SELECT COUNT(*) AS n FROM requests WHERE client_id = ? AND status = 'open'", ctx.user.client_id),
       } };
     }
+    const hiddenTodos = todoRightsSql(ctx);
     return {
       counts: {
         receipts: await n("SELECT COUNT(*) AS n FROM receipts WHERE status <> 'closed'"),
@@ -139,7 +140,7 @@ export function register(r) {
         handover: await n("SELECT COUNT(*) AS n FROM packages pk JOIN orders o ON o.id = pk.order_id WHERE o.status = 'packed' AND pk.handover_id IS NULL"),
         returns: await n("SELECT COUNT(*) AS n FROM returns WHERE status = 'open'"),
         transfers: await n("SELECT COUNT(*) AS n FROM transfer_tasks WHERE status IN ('open', 'in_progress')"),
-        todos: await n("SELECT COUNT(*) AS n FROM todos WHERE audience = 'shift_lead' AND status = 'open'"),
+        todos: await n(`SELECT COUNT(*) AS n FROM todos t WHERE t.audience = 'shift_lead' AND t.status = 'open'${hiddenTodos.sql}`, ...hiddenTodos.args),
         requests: await n("SELECT COUNT(*) AS n FROM requests WHERE status = 'open'"),
       },
     };

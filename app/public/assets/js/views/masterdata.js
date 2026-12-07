@@ -792,7 +792,9 @@
       { key: 'pallet_price', label: `Raklapos ár (-${pct(pricing.pallet_discount_pct)})`, align: 'r', cls: 'num', render: (p) => price(p.pallet_price) },
       { key: 'client_price', label: `Ügyfélár (+${pct(pricing.markup_pct)})`, align: 'r', cls: 'num', render: (p) => price(p.client_price) },
       { key: 'locations', label: 'Raktárhely', render: (p) => html`<span class="mono">${p.locations || ''}</span>` },
-      { key: 'qty', label: 'Készlet', align: 'r', cls: 'num', render: (p) => fmt.int(p.qty) },
+      { key: 'qty', label: 'Készlet', align: 'r', cls: 'num', render: (p) => (p.alert_qty != null && p.qty < p.alert_qty
+        ? html`<span class="chip" data-tone="warn" title="A minimum ${fmt.int(p.alert_qty)} db: rendelni kell">${fmt.int(p.qty)}</span>` : fmt.int(p.qty)) },
+      { key: 'alert_qty', label: 'Minimum', align: 'r', cls: 'num', render: (p) => (p.alert_qty != null ? fmt.int(p.alert_qty) : '') },
       { key: 'active', label: 'Állapot', render: (p) => (p.active ? 'Aktív' : 'Inaktív') },
       { key: 'act', label: '', cls: 'w-actions', render: (p) => html`<button class="btn btn--sm" type="button" data-action="stock" data-id="${p.id}">${FL.icon('map-pin')}Hely és készlet</button>` },
     ];
@@ -806,6 +808,8 @@
         ${ui.field({ name: 'size', label: 'Méret', optional: true, value: p ? p.size : '', placeholder: '30x20x15' })}
         ${ui.field({ name: 'weight_g', label: 'Súly (g)', type: 'number', int: true, min: 0, value: p ? p.weight_g : 0, hint: 'A csomag súlyába beszámít (CS5).' })}
         ${ui.field({ name: 'list_price', label: 'Listaár (nettó Ft/db)', type: 'number', min: 0, value: p ? p.list_price : 0, hint: 'A beszállító listaára. Az ügyfél a felárral együtt fizeti (Csomagolóanyag díjtétel), teli raklapnál a raklapkedvezménnyel vesszük.' })}
+        ${ui.field({ name: 'alert_qty', label: 'Fogyó készlet: teendő, ha a készlet ez alá esik (db)', type: 'number', int: true, min: 1, optional: true, value: p ? p.alert_qty ?? '' : '',
+          hint: 'Rendelni kell teendő annak, akinek a szerepkörében be van kapcsolva a „Csomagolóanyagok: Fogyó készlet teendő” jog (Jogosultságok). Üresen nincs jelzés.', span: 'all' })}
         ${ui.field({ name: 'active', label: 'Aktív', type: 'checkbox', value: p ? p.active : true, span: 'all' })}
       </div>`,
       onSubmit: async (form) => {

@@ -207,3 +207,45 @@ test('packaging import: a supplier list updates by name, adds new ones with thei
   assert.equal((await op.post('/api/packaging/import', csv('Megnevezés\r\nX\r\n'))).status, 403);
   assert.equal((await admin.post('/api/packaging/import', csv('Név nélkül;Ár\r\nX;1\r\n'))).status, 400);
 });
+
+test('packaging low stock: a to-do "Rendelni kell" for the right holders, closed by itself once refilled', async () => {
+  const lead = await srv.userWithRole('shift_lead', 'pk-lead@example.com');
+  const box = ok(await admin.post('/api/packaging', { kind: 'box', name: 'Doboz minimum', size: '25x20x10', weight_g: 150 }));
+  const loc = ok(await admin.post('/api/locations', { code: 'ANYAG-MIN', kind: 'packaging' }));
+  ok(await admin.put(`/api/packaging/${box.id}/locations`, { locations: [{ location_id: loc.id, qty: 40 }] }));
+  const low = async (who) => ok(await who.get('/api/todos')).items.filter((t) => t.kind === 'packaging_low' && t.ref_id === box.id);
+  assert.equal((await low(lead)).length, 0, 'no minimum, no to-do');
+
+  // the minimum set on the packaging: 40 is below 50
+  assert.equal((await lead.patch(`/api/packaging/${box.id}`, { alert_qty: 0 })).status, 400);
+  ok(await lead.patch(`/api/packaging/${box.id}`, { alert_qty: 50 }));
+  const [todo] = await low(lead);
+  assert.match(todo.title, /^Rendelni kell: Doboz minimum \(25x20x10\)/);
+  assert.match(todo.details.text, /40 db, a minimum 50 db/);
+  assert.equal(todo.link, '#/torzsadatok/csomagoloanyagok');
+  ok(await lead.patch(`/api/packaging/${box.id}`, { list_price: 99 }));
+  assert.equal((await low(lead)).length, 1, 'once only');
+  assert.equal(ok(await op.get('/api/packaging')).items.find((p) => p.id === box.id).alert_qty, 50);
+
+  // the right: a role without it does not see the to-do or count it, nor close it
+  const count = async (who) => ok(await who.get('/api/home')).counts.todos;
+  const before = await count(lead);
+  await srv.sql(`UPDATE roles SET permissions = json_set(permissions, '$."packaging.order"', json('false')) WHERE key = 'shift_lead'`);
+  assert.equal((await low(lead)).length, 0);
+  assert.equal(await count(lead), before - 1);
+  assert.equal((await lead.post(`/api/todos/${todo.id}/close`, { decision: 'x' })).status, 403);
+  assert.equal((await low(admin)).length, 1, 'the full role sees everything');
+  await srv.sql(`UPDATE roles SET permissions = json_set(permissions, '$."packaging.order"', json('true')) WHERE key = 'shift_lead'`);
+
+  // refilled: at the minimum it closes by itself; under it again: a new one
+  ok(await admin.put(`/api/packaging/${box.id}/locations`, { locations: [{ location_id: loc.id, qty: 50 }] }));
+  assert.equal((await low(lead)).length, 0);
+  const closed = await srv.query("SELECT status, decision FROM todos WHERE kind = 'packaging_low' AND ref_id = ?", box.id);
+  assert.deepEqual(closed.map((t) => t.status), ['closed']);
+  assert.match(closed[0].decision, /50 db/);
+  ok(await admin.put(`/api/packaging/${box.id}/locations`, { locations: [{ location_id: loc.id, qty: 10 }] }));
+  assert.equal((await low(lead)).length, 1);
+  // the minimum taken off closes it too
+  ok(await lead.patch(`/api/packaging/${box.id}`, { alert_qty: null }));
+  assert.equal((await low(lead)).length, 0);
+});

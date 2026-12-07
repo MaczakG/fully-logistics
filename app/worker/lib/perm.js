@@ -57,7 +57,8 @@ export const CATALOGUE = [
     ['barcode', 'Vonalkód felvétele'], ['barcode_delete', 'Vonalkód törlése'], ['import', 'Importálás (CSV, webshop)']] },
   { group: 'Törzsadatok', key: 'locations', label: 'Helyek', actions: CRUD },
   { group: 'Törzsadatok', key: 'location_types', label: 'Helytípusok', actions: CRUD },
-  { group: 'Törzsadatok', key: 'packaging', label: 'Csomagolóanyagok', actions: [VIEW, ['create', 'Létrehozás'], ['edit', 'Módosítás és készlet']] },
+  { group: 'Törzsadatok', key: 'packaging', label: 'Csomagolóanyagok', actions: [VIEW, ['create', 'Létrehozás'], ['edit', 'Módosítás és készlet'],
+    ['order', 'Fogyó készlet teendő (rendelni kell)']] },
   { group: 'Számlázás', key: 'prices', label: 'Díjtábla', actions: [VIEW, ['edit', 'Módosítás']] },
   { group: 'Számlázás', key: 'billing', label: 'Elszámolás', actions: [VIEW, ['entries', 'Tétel rögzítése'], ['entry_delete', 'Tétel törlése'],
     ['approve', 'Jóváhagyás és újranyitás'], ['invoice', 'Számla kiállítása']] },
@@ -164,6 +165,8 @@ export const ROUTE_PERMS = {
 
 // What each level's routes reach: a role on it can have at most these rights.
 const REACH = Object.fromEntries(Object.keys(ROLES).map((k) => [k, new Set()]));
+// Rights no route stands for, with the levels that reach them: who gets a to-do.
+const TODO_RIGHTS = { 'packaging.order': LEADS };
 export const reachOf = (base) => REACH[base] || new Set();
 
 // Gives every route its right (route.perm) and works out what each level reaches.
@@ -178,6 +181,7 @@ export function indexRoutes(routes) {
     route.perm = ROUTE_PERMS[id];
     if (route.perm) for (const role of route.opts.roles || STAFF) if (REACH[role]) REACH[role].add(route.perm);
   }
+  for (const [perm, roles] of Object.entries(TODO_RIGHTS)) for (const role of roles) REACH[role].add(perm);
   return missing;
 }
 
@@ -199,6 +203,14 @@ export function rightsOf(role) {
 // The route's own right, checked after its role list.
 export function needRight(ctx, perm) {
   if (perm && !(ctx.user.rights && ctx.user.rights.has(perm))) throw forbidden(`Ehhez nincs jogosultságod (${permLabel(perm)}).`);
+}
+
+// To-dos a right is needed to see (kind → right); the others go to every lead.
+export const TODO_KIND_RIGHTS = { packaging_low: 'packaging.order' };
+// The SQL condition that leaves out the to-dos this user has no right to (t: the todos table).
+export function todoRightsSql(ctx) {
+  const hidden = Object.entries(TODO_KIND_RIGHTS).filter(([, perm]) => !(ctx.user.rights && ctx.user.rights.has(perm))).map(([kind]) => kind);
+  return hidden.length ? { sql: ` AND t.kind NOT IN (${hidden.map(() => '?').join(', ')})`, args: hidden } : { sql: '', args: [] };
 }
 
 // The client a portal user is limited to; null for staff (all clients).

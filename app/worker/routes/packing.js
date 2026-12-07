@@ -27,7 +27,7 @@ import { audit } from '../lib/audit.js';
 import { STAFF } from '../lib/perm.js';
 import { CARRIERS, CARRIER_MAX_KG } from '../lib/constants.js';
 import { storeFile } from '../lib/files.js';
-import { locationByCode, logScan, movementStmt, normCode, openTodo, productByCode, scanError, weightTodo } from '../lib/wms.js';
+import { locationByCode, logScan, movementStmt, normCode, openTodo, packagingAlerts, productByCode, scanError, weightTodo } from '../lib/wms.js';
 import { allocate, eventStmt } from '../lib/orders.js';
 import { closeShipments, createLabel } from '../integrations/couriers/index.js';
 import { pushFulfillments, stageReached } from '../integrations/webshops/index.js';
@@ -211,6 +211,7 @@ export function register(r) {
       stmt(db, `UPDATE packages SET ${field} = ? WHERE id = ?`, ps.id, pkg.id),
       stmt(db, 'UPDATE packaging_stock SET qty = MAX(qty - 1, 0) WHERE location_id = ?', loc.id),
     ]);
+    await packagingAlerts(ctx, [ps.id, pkg[field]]);
     await logScan(ctx, { step: 'CS5', code, locationId: loc.id, message: `${o.number}: ${ps.name}` });
     return { ...(await packingDetail(db, o.id)), warning };
   }, { roles: STAFF });

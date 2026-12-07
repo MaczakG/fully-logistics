@@ -22,6 +22,8 @@ before(async () => {
   // packaging list prices and a 20 % markup: the client pays list + 20 % (CS5); client 102 has its
   // own 50 % on its Tarifák tab
   await srv.sql('UPDATE packaging SET list_price = CASE id WHEN 1 THEN 300 WHEN 2 THEN 455 ELSE 12.5 END');
+  // Doboz S has 500 at ANYAG-01 and a minimum of 500: the first box used makes it low (CS5)
+  await srv.sql('UPDATE packaging SET alert_qty = 500 WHERE id = 1');
   ok(await admin.put('/api/billing-settings', { vat_pct: 27, due_days: 8, packaging_markup_pct: 20 }));
   ok(await admin.put('/api/clients/102/packaging-markup', { pct: 50 }));
 });
@@ -172,6 +174,11 @@ test('Rendeléstörténet: the picking rounds and the handovers with their sheet
   const fs = ok(await lead.get(`/api/history/fa/${fa.id}`));
   assert.ok(fs.packages.length && fs.doc.signature_id);
   assert.ok(docs.filter((d) => d.type === 'R' && d.status === 'shipped').every((d) => d.closed));
+});
+
+test('packaging low stock: a box used under the minimum opens "Rendelni kell" (CS5)', async () => {
+  const todos = ok(await lead.get('/api/todos')).items.filter((t) => t.kind === 'packaging_low');
+  assert.deepEqual(todos.map((t) => [t.ref_id, t.title]), [[1, 'Rendelni kell: Doboz S (20x15x10)']]);
 });
 
 test('packaging prices: the markup and the pallet discount are set in the billing settings', async () => {

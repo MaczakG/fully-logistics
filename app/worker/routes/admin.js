@@ -11,7 +11,7 @@ import { all, first, getSetting, run, setSetting } from '../lib/db.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
-import { ADMIN, EVERYONE, LEADS } from '../lib/perm.js';
+import { ADMIN, EVERYONE, LEADS, todoRightsSql } from '../lib/perm.js';
 import { nowIso } from '../lib/time.js';
 
 const like = (q) => `%${String(q || '').trim()}%`;
@@ -21,8 +21,9 @@ export function register(r) {
   r.get('/api/todos', async (ctx) => {
     const client = ctx.user.role_key === 'client';
     const status = ctx.query.get('status') || 'open';
-    const where = [client ? "t.audience = 'client' AND t.client_id = ?" : "t.audience = 'shift_lead'"];
-    const args = client ? [ctx.user.client_id] : [];
+    const own = client ? { sql: '', args: [] } : todoRightsSql(ctx);
+    const where = [client ? "t.audience = 'client' AND t.client_id = ?" : `t.audience = 'shift_lead'${own.sql}`];
+    const args = client ? [ctx.user.client_id] : [...own.args];
     if (status !== 'all') { where.push('t.status = ?'); args.push(status); }
     const kind = ctx.query.get('kind');
     if (kind) { where.push('t.kind = ?'); args.push(kind); }
@@ -30,7 +31,7 @@ export function register(r) {
         CASE t.ref_type WHEN 'receipt_line' THEN '#/atvetelek/' || (SELECT receipt_id FROM receipt_lines WHERE id = t.ref_id)
           WHEN 'order' THEN '#/rendelesek/' || t.ref_id WHEN 'return' THEN '#/visszaruk/' || t.ref_id
           WHEN 'return_line' THEN '#/visszaruk/' || (SELECT return_id FROM return_lines WHERE id = t.ref_id)
-          WHEN 'request' THEN '#/keresek/' || t.ref_id END AS link FROM todos t
+          WHEN 'request' THEN '#/keresek/' || t.ref_id WHEN 'packaging' THEN '#/torzsadatok/csomagoloanyagok' END AS link FROM todos t
       LEFT JOIN clients c ON c.id = t.client_id LEFT JOIN users u ON u.id = t.decided_by
       WHERE ${where.join(' AND ')} ORDER BY t.status, t.created_at DESC LIMIT 500`, ...args);
     return { items: rows.map((t) => ({ ...t, details: JSON.parse(t.details || '{}'), link: t.link || '' })) };
@@ -42,6 +43,7 @@ export function register(r) {
     if (!t) throw notFound('A teendő nem található.');
     const role = ctx.user.role_key;
     if (t.audience === 'client' ? !(role === 'client' && t.client_id === ctx.user.client_id) && !LEADS.includes(role) : !LEADS.includes(role)) throw forbidden();
+    if (t.audience !== 'client' && todoRightsSql(ctx).args.includes(t.kind)) throw forbidden();
     if (t.status !== 'open') throw conflict('Ez a teendő már le van zárva.');
     // a client's decision on a return is made where the return is (VR7)
     if (t.kind === 'return_decision') throw conflict('A két gomb egyikével dönts.');

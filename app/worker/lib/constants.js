@@ -201,6 +201,7 @@ export const TODO_KINDS = {
   return_decision: 'Döntés nem értékesíthető visszáruról',
   return_action: 'Visszáru döntés végrehajtása',
   client_request: 'Ügyfélkérés',
+  packaging_low: 'Csomagolóanyag: rendelni kell',
 };
 // Kérések from the client portal (routes/requests.js). order: 'required' (an order not sent yet),
 // 'shipped' (a parcel on its way or delivered), 'optional'.

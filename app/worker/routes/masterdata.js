@@ -23,7 +23,7 @@ import { BARCODE_TYPES, CLIENT_KINDS, CURRENCIES, FX_RATE_TYPES, LOCATION_KINDS,
 import { spreadOf } from '../lib/fx.js';
 import { readUpload, storeFile } from '../lib/files.js';
 import { normalizeHeader, parseCsv } from '../lib/csv.js';
-import { normCode, productByCode, searchProducts } from '../lib/wms.js';
+import { normCode, packagingAlerts, productByCode, searchProducts } from '../lib/wms.js';
 import { nowIso } from '../lib/time.js';
 import { citiesFor } from '../lib/postcodes.js';
 import { packagingClientPrice, packagingPalletPrice, packagingPricing } from '../lib/billing.js';
@@ -245,6 +245,7 @@ const PACKAGING = {
   size: { type: 'str', max: 60, default: '' },
   weight_g: { type: 'int', min: 0, max: 100000, default: 0 },
   list_price: { type: 'num', min: 0, max: 1000000, default: 0 },
+  alert_qty: { type: 'int', min: 1, max: 10000000, nullable: true },
   active: { type: 'bool', default: true },
 };
 
@@ -360,6 +361,7 @@ async function importPackaging(ctx) {
   const summary = { rows: records.length, valid: rows.length, errors, warnings, created, updated: rows.length - created };
   if (preview || !rows.length) return summary;
   let places = 0;
+  const touched = [];
   for (const r of rows) {
     let id = r.id;
     if (!id) {
@@ -367,6 +369,7 @@ async function importPackaging(ctx) {
         r.set.kind, r.name, r.set.size ?? '', r.set.weight_g ?? 0, r.set.list_price ?? 0, r.set.active ?? 1);
       id = res.meta.last_row_id;
     } else await update(db, 'packaging', id, r.set);
+    touched.push(id);
     if (!r.location) continue;
     let locationId = r.location.id;
     if (!locationId) {
@@ -377,6 +380,7 @@ async function importPackaging(ctx) {
     if (r.qty === undefined) await run(db, 'INSERT INTO packaging_stock (location_id, packaging_id, qty) VALUES (?, ?, 0) ON CONFLICT (location_id) DO NOTHING', locationId, id);
     else await run(db, 'INSERT INTO packaging_stock (location_id, packaging_id, qty) VALUES (?, ?, ?) ON CONFLICT (location_id) DO UPDATE SET qty = excluded.qty', locationId, id, r.qty);
   }
+  await packagingAlerts(ctx, touched);
   await audit(ctx, { module: 'packaging', action: 'import', entity: 'packaging',
     summary: `Csomagolóanyag import: ${created} új, ${rows.length - created} frissítve${places ? `, ${places} új hely` : ''}` });
   return { ...summary, imported: rows.length };
@@ -677,7 +681,9 @@ export function register(r) {
   });
   r.post('/api/packaging', async (ctx) => {
     const d = validate(await ctx.body(), PACKAGING);
-    const res = await run(ctx.env.DB, 'INSERT INTO packaging (kind, name, size, weight_g, list_price, active) VALUES (?, ?, ?, ?, ?, ?)', d.kind, d.name, d.size, d.weight_g, d.list_price || 0, d.active ? 1 : 0);
+    const res = await run(ctx.env.DB, 'INSERT INTO packaging (kind, name, size, weight_g, list_price, alert_qty, active) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      d.kind, d.name, d.size, d.weight_g, d.list_price || 0, d.alert_qty ?? null, d.active ? 1 : 0);
+    await packagingAlerts(ctx, [res.meta.last_row_id]);
     await audit(ctx, { module: 'packaging', action: 'create', entity: 'packaging', entityId: res.meta.last_row_id, summary: `Új csomagolóanyag: ${d.name}` });
     return first(ctx.env.DB, 'SELECT * FROM packaging WHERE id = ?', res.meta.last_row_id);
   }, { roles: LEADS });
@@ -687,6 +693,7 @@ export function register(r) {
     if (!(await first(ctx.env.DB, 'SELECT id FROM packaging WHERE id = ?', id))) throw notFound('A csomagolóanyag nem található.');
     const d = validate(await ctx.body(), PACKAGING, { partial: true });
     await update(ctx.env.DB, 'packaging', id, d);
+    await packagingAlerts(ctx, [id]);
     return first(ctx.env.DB, 'SELECT * FROM packaging WHERE id = ?', id);
   }, { roles: LEADS });
   // The places of a packaging (locations of kind packaging) and how many are on each: the whole
@@ -719,6 +726,7 @@ export function register(r) {
       stmt(db, `DELETE FROM packaging_stock WHERE packaging_id = ?${keep.length ? ` AND location_id NOT IN (${keep.map(() => '?').join(', ')})` : ''}`, id, ...keep),
       ...list.map((x) => stmt(db, 'INSERT INTO packaging_stock (location_id, packaging_id, qty) VALUES (?, ?, ?) ON CONFLICT (location_id) DO UPDATE SET qty = excluded.qty', x.loc, id, x.qty)),
     ]);
+    await packagingAlerts(ctx, [id]);
     await audit(ctx, { module: 'packaging', action: 'stock', entity: 'packaging', entityId: id,
       summary: `${p.name}: ${list.length ? list.map((x) => `${x.code} ${x.qty} db`).join(', ') : 'nincs helye'}` });
     return { ok: true };

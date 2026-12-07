@@ -31,7 +31,7 @@ import { HttpError, badRequest, conflict, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
 import { STAFF } from '../lib/perm.js';
-import { MOVES_SQL, locationByCode, logScan, movementStmt, normCode, otherClientMessage, otherClientOn, productByCode, scanError } from '../lib/wms.js';
+import { MOVES_SQL, locationByCode, logScan, movementStmt, normCode, otherClientMessage, otherClientOn, packagingAlerts, productByCode, scanError } from '../lib/wms.js';
 import { nowIso } from '../lib/time.js';
 import { recheckShortages } from '../lib/orders.js';
 import { suggestForPieces, suggestForUnit } from '../lib/slotting.js';
@@ -253,6 +253,7 @@ export function register(r) {
       ]),
     ]);
     const id = (await first(db, 'SELECT id FROM putaways WHERE number = ?', number)).id;
+    await packagingAlerts(ctx, lines.map((l) => l.pkg.id));
     await audit(ctx, { module: 'putaway', action: 'packaging', entity: 'putaway', entityId: id,
       summary: `${number} ${client.name}: ${lines.map((l) => `${l.pkg.name} ${l.qty} db → ${l.loc.code}`).join(', ')}` });
     return { id, number };
