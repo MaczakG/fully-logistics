@@ -80,7 +80,7 @@ async function packingDetail(db, id) {
 // One piece of a line into the current package (CS2).
 async function packOne(ctx, o, line, code) {
   const db = ctx.env.DB;
-  if (line.packed_qty >= line.qty) throw await scanError(ctx, { step: 'CS2', code, message: `Több ${line.sku} van, mint a rendelt ${line.qty} db. Tedd félre, és jelezd az eltérést.` });
+  if (line.packed_qty >= line.qty) throw await scanError(ctx, { step: 'CS2', code, message: `Több ${line.sku} van, mint a rendelt ${line.qty} db.` });
   const pkg = await currentPackage(db, o);
   await batch(db, [
     stmt(db, `INSERT INTO package_items (package_id, order_line_id, qty) VALUES (?, ?, 1)
@@ -123,7 +123,7 @@ export function register(r) {
     const { code } = validate(await ctx.body(), { code: { type: 'str', required: true, max: 120 } });
     const p = await productByCode(db, o.client_id, code);
     const line = p && await lineOf(db, o, p.id);
-    if (!line) throw await scanError(ctx, { step: 'CS2', code, message: p ? `${p.sku} nem szerepel a rendelésben. Tedd félre, és jelezd az eltérést.` : 'Ismeretlen kód ennél az ügyfélnél.' });
+    if (!line) throw await scanError(ctx, { step: 'CS2', code, message: p ? `${p.sku} nem szerepel a rendelésben.` : 'Ismeretlen kód ennél az ügyfélnél.' });
     return packOne(ctx, o, line, code);
   }, { roles: STAFF });
 
