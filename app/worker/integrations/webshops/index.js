@@ -11,6 +11,10 @@
 //   pushFulfillments(env, orderIds)       -> Promise<void>  after shipping: send tracking numbers back
 //   testConnection(env, connectionId)     -> Promise<{ ok, message }>
 //   listPendingOrders(env, connectionId)  -> Promise<[{ remote_id, external_number, error, attempts, first_seen_at, last_attempt_at }]>
+//   importProducts(env, connectionId)     -> Promise<{ created, updated, skipped, codes, errors, done }>  the client's
+//        articles from its webshop (the client page's button)
+//   importAllProducts(env)                -> Promise<void>  cron: the same for every active connection, as often as
+//        the general settings say (every hour by default, or off)
 //
 // The connection row (webshop_connections) holds shop_url, credentials (encrypted JSON of
 // credentialFields) and settings (JSON of settingFields). Each adapter (shopify.js ...) talks to
@@ -37,7 +41,7 @@
 // pause the connection (UNAS bans the IP after a few failed logins, so a refused UNAS key is not
 // tried again by the cron until it changes).
 
-import { all, batch, first, marks, parseJson, run, stmt } from '../../lib/db.js';
+import { all, batch, first, getSetting, marks, parseJson, run, stmt } from '../../lib/db.js';
 import { HttpError } from '../../lib/http.js';
 import { audit, integrationLog } from '../../lib/audit.js';
 import { decryptJson, encryptJson } from '../../lib/crypto.js';
@@ -52,6 +56,7 @@ import * as mpl from '../couriers/mpl.js';
 import * as dhl from '../couriers/dhl.js';
 import { SHOP_URL_HINTS, WebshopError, createHttp, defaultFetch, defaultSleep, readSettings } from './common.js';
 import { scriptedFetch } from './testing.js';
+import { checkArticles, codeType, codeValid, gs1Valid, saveArticles } from '../../lib/articles.js';
 import * as shopify from './shopify.js';
 import * as woocommerce from './woocommerce.js';
 import * as shoprenter from './shoprenter.js';
@@ -531,6 +536,155 @@ export async function syncConnection(env, connectionId, opts = {}) {
   return result;
 }
 
+// ---------------------------------------------------------------- articles (cikktörzs)
+//
+// Every product of the shop (every variant: a variant is an article of its own) with an article
+// number, page by page (adapter.listProducts({ page }) -> { products: [{ sku, name, barcode,
+// weight_g, length_cm, width_cm, height_cm, skip }], nextPage }). New articles are added; a known
+// one (by article number) gets its name, and its weight and size only where they are still empty
+// (the warehouse's own measurements win); new codes are added. The same check and save as the CSV
+// import (lib/articles.js). A product without article number is left out (the warehouse cannot
+// take it), so are the ones the adapter skips (digital, no shipping). A long catalogue goes on in the
+// next run from the page it stopped at (products_cursor); products_synced_at is the end of the last
+// full read.
+
+const PRODUCT_PAGES = 40;
+
+// A shop's barcode as we keep it: a 12 digit UPC-A as the EAN-13 with a leading 0, a code that is
+// not a valid GS1 code as "egyéb" (it is still what is printed on the box).
+function shopBarcode(raw) {
+  let code = String(raw ?? '').replace(/\s+/g, '').trim();
+  if (!code) return {};
+  if (/^\d{12}$/.test(code) && gs1Valid(`0${code}`)) code = `0${code}`;
+  const type = codeType(code);
+  return { barcode: code, barcode_type: codeValid(code, type) ? type : 'egyéb' };
+}
+const positive = (v, digits) => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const f = 10 ** digits;
+  return Math.round(n * f) / f || null;
+};
+
+async function saveProductPage(env, conn, products, result, seen, deps) {
+  const recs = [];
+  for (const p of products || []) {
+    const sku = String((p && p.sku) || '').trim();
+    if (!p || p.skip || !sku) { result.skipped += 1; continue; }
+    if (seen.has(sku)) { result.errors.push(`${sku}: ez a cikkszám több terméknél is szerepel a webshopban, csak az elsőt vettük át.`); continue; }
+    seen.add(sku);
+    recs.push({
+      line: sku, sku, name: String(p.name || '').replace(/\s+/g, ' ').trim().slice(0, 200), ...shopBarcode(p.barcode),
+      weight_g: positive(p.weight_g, 0), length_cm: positive(p.length_cm, 1), width_cm: positive(p.width_cm, 1), height_cm: positive(p.height_cm, 1),
+    });
+  }
+  if (!recs.length) return;
+  deps.budget.spend(4);
+  const { rows, errors } = await checkArticles(env.DB, conn.client_id, recs, { where: (line) => `a(z) ${line} cikknél` });
+  for (const e of errors) result.errors.push(`${e.line}: ${e.message}`);
+  const saved = await saveArticles(env.DB, conn.client_id, rows, { fillOnly: true });
+  result.created += saved.created;
+  result.updated += saved.updated;
+  result.codes += saved.codes;
+}
+
+export async function importProducts(env, connectionId, opts = {}) {
+  const deps = makeDeps(opts);
+  const result = { created: 0, updated: 0, skipped: 0, codes: 0, errors: [], done: false };
+  deps.budget.spend(6);
+  const conn = await loadConnection(env, connectionId);
+  if (!conn) {
+    result.errors.push('A webshop kapcsolat nem található.');
+    return result;
+  }
+  const why = unusable(conn);
+  if (why) {
+    result.errors.push(why);
+    return result;
+  }
+  const state = await getState(env, conn.id);
+  const hash = await credentialHash(conn);
+  const paused = pausedMessage(conn, state, hash, deps.scheduled);
+  if (paused) {
+    result.errors.push(paused);
+    return result;
+  }
+  if (!(await acquireLock(env, conn.id))) {
+    result.errors.push('Ennél a kapcsolatnál épp fut egy szinkron, próbáld újra pár perc múlva.');
+    return result;
+  }
+  let page = parseJson(conn.products_cursor, {}).page ?? null;
+  let fatal = null;
+  try {
+    const client = connectClient(env, conn, state, deps);
+    if (!client.listProducts) throw new WebshopError(`A(z) ${conn.platformDef.name} webshopból még nem tudunk cikket olvasni.`, { kind: 'config' });
+    const seen = new Set();
+    for (let n = 0; n < PRODUCT_PAGES && !deps.budget.low; n++) {
+      const res = await client.listProducts({ page });
+      await saveProductPage(env, conn, res.products, result, seen, deps);
+      page = res.nextPage ?? null;
+      if (page == null) {
+        result.done = true;
+        break;
+      }
+    }
+  } catch (err) {
+    fatal = err;
+    if (!(err instanceof WebshopError) && !(err instanceof HttpError)) console.error(`webshop products ${conn.id} failed`, err && err.stack ? err.stack : err);
+    result.errors.unshift(messageOf(fatal));
+    try {
+      await applyBackoff(env, conn, err, hash);
+    } catch (e) {
+      console.error('webshop backoff failed', e && e.message);
+    }
+  } finally {
+    await releaseLock(env, conn.id);
+  }
+  const problems = fatal ? messageOf(fatal)
+    : result.errors.length ? `${result.errors.length} cikk nem jött át: ${result.errors.slice(0, 3).join(' ')}${result.errors.length > 3 ? ' ...' : ''}` : '';
+  await run(env.DB, `UPDATE webshop_connections SET products_cursor = ?, products_error = ?${result.done ? ', products_synced_at = ?' : ''} WHERE id = ?`,
+    result.done ? '' : JSON.stringify({ page }), problems.slice(0, 1000), ...(result.done ? [nowIso()] : []), conn.id);
+  if (!fatal && state.backoff_until) await clearBackoff(env, conn.id);
+  if (result.created || result.updated || result.codes) {
+    await audit(systemCtx(env), { module: 'products', action: 'import', entity: 'client', entityId: conn.client_id,
+      summary: `Cikkek a webshopból (${conn.shop_url}): ${result.created} új, ${result.updated} frissítve, ${result.codes} új kód` });
+  }
+  return result;
+}
+
+// cron (hourly): the connections whose last full read is older than the interval of the general
+// settings (Webshop cikk import, hours; 0 = off), the oldest first; an unfinished read goes on.
+export async function importAllProducts(env, opts = {}) {
+  const hours = await productImportHours(env.DB);
+  if (!hours) return [];
+  const budget = opts.budget || newBudget();
+  // a little early: the hourly job comes at about the same minute each time
+  const due = new Date(Date.now() - hours * 3600 * 1000 + 5 * 60 * 1000).toISOString();
+  const rows = await all(env.DB,
+    `SELECT c.id, c.platform FROM webshop_connections c JOIN clients cl ON cl.id = c.client_id
+     WHERE c.active = 1 AND cl.active = 1 AND (c.products_cursor <> '' OR c.products_synced_at IS NULL OR c.products_synced_at < ?)
+     ORDER BY COALESCE(c.products_synced_at, ''), c.id`, due);
+  const results = [];
+  for (const r of rows) {
+    if (budget.left < 100) break;
+    if (!PLATFORMS[r.platform]) continue;
+    if (r.platform === 'unas' && unasMaintenance()) continue;
+    try {
+      results.push({ id: r.id, ...(await importProducts(env, r.id, { ...opts, budget, scheduled: true })) });
+    } catch (err) {
+      console.error(`webshop products ${r.id} failed`, err && err.stack ? err.stack : err);
+    }
+  }
+  return results;
+}
+
+// Általános beállítások > Webshop cikk import: every how many hours (default 1), 0 = off.
+export async function productImportHours(db) {
+  const rules = await getSetting(db, 'rules', {});
+  const h = rules.product_import_hours;
+  return Number.isInteger(h) && h >= 0 ? h : 1;
+}
+
 // UNAS does maintenance around midnight (plus or minus 10 minutes).
 const unasMaintenance = () => {
   const t = budapestTime();
@@ -639,7 +793,7 @@ export async function testConnection(env, connectionId, opts = {}) {
 // Test support (reached only through test/test-worker.js): runs one of the functions above with a
 // scripted HTTP transport and returns the result with every request made.
 export async function runWithMockedHttp(env, { call, args = [], routes = [], budget } = {}) {
-  const fns = { syncConnection, syncAll, pushFulfillments, testConnection };
+  const fns = { syncConnection, syncAll, pushFulfillments, testConnection, importProducts, importAllProducts };
   if (!fns[call]) throw new Error(`unknown function ${call}`);
   const { fetch, requests } = scriptedFetch(routes);
   const opts = { fetch, sleep: async () => {} };

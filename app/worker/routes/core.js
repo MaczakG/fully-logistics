@@ -4,7 +4,7 @@ import { all, first, getSetting, run } from '../lib/db.js';
 import { badRequest, conflict, forbidden, json } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import {
-  checkLogin, clearCookie, createSession, destroySession, hashPassword, passwordProblem, safeEqual, userCount, verifyPassword,
+  checkLogin, clearCookie, createSession, destroySession, hashPassword, passwordExpired, passwordProblem, safeEqual, userCount, verifyPassword,
 } from '../lib/auth.js';
 import { EVERYONE, ROLES } from '../lib/perm.js';
 import * as C from '../lib/constants.js';
@@ -21,7 +21,7 @@ async function me(ctx) {
     user: {
       id: u.id, email: u.email, name: u.name, phone: u.phone,
       role: { id: u.role_id, key: u.role_key, name: u.role_name, is_admin: u.is_admin },
-      client, free_transfer: u.free_transfer, must_change_password: u.must_change_password,
+      client, free_transfer: u.free_transfer, must_change_password: u.must_change_password, password_expired: !!u.password_expired,
     },
     company: { name: company.name || 'Fully Logistics' },
     rules: { cutoff: rules.cutoff || '14:00', putaway_hours: rules.putaway_hours || 24, return_choices: rules.return_choices || ['Selejtezés', 'Visszakérem'] },
@@ -53,8 +53,8 @@ export function register(r) {
     const problem = passwordProblem(body.password);
     if (problem) throw badRequest(problem, { password: problem });
     const res = await run(ctx.env.DB,
-      'INSERT INTO users (email, name, role_id, password_hash) VALUES (?, ?, (SELECT id FROM roles WHERE key = ?), ?)',
-      data.email, data.name, 'admin', await hashPassword(body.password));
+      'INSERT INTO users (email, name, role_id, password_hash, password_changed_at) VALUES (?, ?, (SELECT id FROM roles WHERE key = ?), ?, ?)',
+      data.email, data.name, 'admin', await hashPassword(body.password), nowIso());
     const cookie = await createSession(ctx.env, ctx.req, res.meta.last_row_id);
     ctx.user = { id: res.meta.last_row_id, name: data.name };
     await audit(ctx, { module: 'users', action: 'create', entity: 'user', entityId: res.meta.last_row_id, summary: 'Első adminisztrátor létrehozva' });
@@ -73,7 +73,8 @@ export function register(r) {
     const cookie = await createSession(ctx.env, ctx.req, user.id);
     ctx.user = { id: user.id, name: user.name };
     await audit(ctx, { module: 'users', action: 'login', entity: 'user', entityId: user.id, summary: 'Bejelentkezés' });
-    return json({ ok: true, must_change_password: !!user.must_change_password }, 200, { 'set-cookie': cookie });
+    const expired = passwordExpired(user.password_changed_at);
+    return json({ ok: true, must_change_password: !!user.must_change_password || expired, password_expired: expired }, 200, { 'set-cookie': cookie });
   }, { public: true });
 
   r.post('/api/auth/logout', async (ctx) => {
@@ -105,8 +106,9 @@ export function register(r) {
     }
     const problem = passwordProblem(body.next);
     if (problem) throw badRequest(problem, { next: problem });
-    await run(ctx.env.DB, 'UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?',
-      await hashPassword(body.next), nowIso(), ctx.user.id);
+    if (String(body.next) === String(body.current)) throw badRequest('Az új jelszó nem lehet ugyanaz, mint a régi.', { next: 'Adj meg másik jelszót.' });
+    await run(ctx.env.DB, 'UPDATE users SET password_hash = ?, must_change_password = 0, password_changed_at = ?, updated_at = ? WHERE id = ?',
+      await hashPassword(body.next), nowIso(), nowIso(), ctx.user.id);
     // Sign out every other session of this user.
     await run(ctx.env.DB, 'DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', ctx.user.id, ctx.user.session_hash);
     await audit(ctx, { module: 'users', action: 'edit', entity: 'user', entityId: ctx.user.id, summary: 'Saját jelszó módosítva' });

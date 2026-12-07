@@ -7,6 +7,12 @@
 // Fulfilment: PUT /wp-json/wc/v3/orders/<id> { status: "completed" }, a customer note
 //   POST /wp-json/wc/v3/orders/<id>/notes { note, customer_note: true }, and optionally the official
 //   Shipment Tracking extension: POST /wp-json/wc-shipment-tracking/v3/orders/<id>/shipment-trackings.
+// Articles: GET /wp-json/wc/v3/products (per_page, page; X-WP-TotalPages); a variable product's
+//   variants from /products/<id>/variations, each an article of its own (a variant without its own
+//   SKU shows the parent's: left out). EAN: global_unique_id (WooCommerce 9.2+). The weight and size
+//   units from /settings/products (woocommerce_weight_unit, woocommerce_dimension_unit; kg and cm if
+//   the key may not read the settings). Grouped and external products, virtual and downloadable ones
+//   are left out.
 // Pickup points: the meta key the pickup point plugin writes to the order (default
 //   "_vp_woo_pont_point_id", the "Csomagpontok és Címkék WooCommerce-hez" plugin, which also
 //   writes the provider to "_vp_woo_pont_provider").
@@ -17,6 +23,10 @@ import {
 import { budapestDate } from '../../lib/time.js';
 
 const PER_PAGE = 50;
+const PRODUCTS_PER_PAGE = 50;
+// a unit to grams / centimetres
+const GRAMS = { kg: 1000, g: 1, lbs: 453.59237, oz: 28.349523 };
+const CMS = { m: 100, cm: 1, mm: 0.1, in: 2.54, yd: 91.44 };
 const CANCELLED = ['cancelled', 'refunded', 'failed', 'trash'];
 
 export const credentialFields = [
@@ -152,6 +162,35 @@ export function connect({ shopUrl, credentials = {}, settings, http }) {
     return remoteOrder(base2, { input, lines, problems });
   }
 
+  // The shop's weight and size units, read once (kg and cm, WooCommerce's defaults, if the key may
+  // not read the settings).
+  let unitCache = null;
+  async function units() {
+    if (unitCache) return unitCache;
+    unitCache = { weight: 'kg', dimension: 'cm' };
+    try {
+      const res = await request('settings.units', 'wc/v3/settings/products');
+      for (const o of Array.isArray(res.data) ? res.data : []) {
+        if (o && o.id === 'woocommerce_weight_unit' && GRAMS[o.value]) unitCache.weight = o.value;
+        if (o && o.id === 'woocommerce_dimension_unit' && CMS[o.value]) unitCache.dimension = o.value;
+      }
+    } catch (err) {
+      if (!(err instanceof WebshopError)) throw err;
+    }
+    return unitCache;
+  }
+  const article = (p, u, skip = false) => {
+    const d = p.dimensions || {};
+    return {
+      sku: p.sku, name: p.name, barcode: p.global_unique_id || '',
+      weight_g: p.weight ? Number(String(p.weight).replace(',', '.')) * GRAMS[u.weight] : null,
+      length_cm: d.length ? Number(String(d.length).replace(',', '.')) * CMS[u.dimension] : null,
+      width_cm: d.width ? Number(String(d.width).replace(',', '.')) * CMS[u.dimension] : null,
+      height_cm: d.height ? Number(String(d.height).replace(',', '.')) * CMS[u.dimension] : null,
+      skip: skip || !!p.virtual || !!p.downloadable,
+    };
+  };
+
   return {
     async test() {
       const res = await request('orders.test', 'wc/v3/orders', { query: { per_page: '1' } });
@@ -169,6 +208,31 @@ export function connect({ shopUrl, credentials = {}, settings, http }) {
       if (!Array.isArray(res.data)) throw new WebshopError('A WooCommerce rendelés lista nem tömb.', { kind: 'data' });
       const pages = Number(res.headers.get('x-wp-totalpages')) || 1;
       return { orders: res.data.map(normalize), nextPage: p < pages ? p + 1 : null };
+    },
+
+    async listProducts({ page }) {
+      const p = Number(page) || 1;
+      const u = await units();
+      const res = await request('products.list', 'wc/v3/products', { query: { per_page: String(PRODUCTS_PER_PAGE), page: String(p), orderby: 'id', order: 'asc' } });
+      if (!Array.isArray(res.data)) throw new WebshopError('A WooCommerce termék lista nem tömb.', { kind: 'data' });
+      const products = [];
+      for (const prod of res.data) {
+        if (prod.type === 'variable') {
+          for (let vp = 1, pages = 1; vp <= pages; vp++) {
+            const vr = await request('variations.list', `wc/v3/products/${encodeURIComponent(prod.id)}/variations`, { query: { per_page: '100', page: String(vp) } });
+            pages = Number(vr.headers.get('x-wp-totalpages')) || 1;
+            for (const v of Array.isArray(vr.data) ? vr.data : []) {
+              const options = (v.attributes || []).map((a) => a && a.option).filter(Boolean).join(' / ');
+              // a variant without its own SKU shows the parent's: it cannot be told apart
+              products.push(article({ ...v, sku: v.sku && v.sku !== prod.sku ? v.sku : '', name: options ? `${prod.name} - ${options}` : prod.name }, u));
+            }
+          }
+        } else {
+          products.push(article(prod, u, ['grouped', 'external'].includes(prod.type)));
+        }
+      }
+      const pages = Number(res.headers.get('x-wp-totalpages')) || 1;
+      return { products, nextPage: p < pages ? p + 1 : null };
     },
 
     async fulfill(f) {

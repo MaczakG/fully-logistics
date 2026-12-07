@@ -10,6 +10,10 @@
 //     per sync; the token is cached for its lifetime.
 //   - maintenance around midnight (plus or minus 10 minutes): the cron skips UNAS then.
 // Orders: getOrder <TimeModStart> (unix time) <Order>modify_time_asc</Order> <LimitNum>/<LimitStart>.
+// Articles: getProduct <ContentType>normal</ContentType> <LimitNum>/<LimitStart>, 500 a call (several
+//   products a call: 30 calls per hour on PREMIUM). Every live product with its own SKU (the
+//   children of a merged type are products of their own; the selectable variants have no SKU, so
+//   they are not articles); Weight is in kg. UNAS keeps no EAN and no size of its own.
 // Fulfilment: setOrder <Action>modify</Action> <Key/> <Status/> <StatusEmail/>
 //   <Shipping><PackageNumber/><TrackingUrl/></Shipping>.
 
@@ -20,12 +24,13 @@ import { buildXml, parseXml } from './xml.js';
 
 export const API = 'https://api.unas.eu/shop';
 const PER_PAGE = 100;
+const PRODUCTS_PER_PAGE = 500;
 const SPECIAL_ITEMS = new Set(['handel-cost', 'shipping-cost', 'discount-amount', 'discount-percent']);
 const XML_HEADERS = { 'content-type': 'application/xml; charset=UTF-8', accept: 'application/xml' };
 
 export const credentialFields = [
   { key: 'api_key', label: 'API kulcs', type: 'password', required: true,
-    help: 'Az áruház adminjában: Beállítások > Külső kapcsolatok > API kapcsolat. Engedélyezd a getOrder és setOrder funkciót.' },
+    help: 'Az áruház adminjában: Beállítások > Külső kapcsolatok > API kapcsolat. Engedélyezd a getOrder és setOrder funkciót, a cikkek átvételéhez a getProduct funkciót is.' },
 ];
 
 export const settingFields = [
@@ -202,6 +207,17 @@ export function connect({ credentials = {}, settings, http, tokens }) {
       });
       const nodes = doc.name === 'Orders' ? doc.all('Order') : [];
       return { orders: nodes.map(normalize), nextPage: nodes.length >= PER_PAGE ? start + PER_PAGE : null };
+    },
+
+    async listProducts({ page }) {
+      const start = Number(page) || 0;
+      const doc = await call('products.list', 'getProduct', 'Params', { State: 'live', ContentType: 'normal', LimitNum: PRODUCTS_PER_PAGE, LimitStart: start });
+      const nodes = doc.name === 'Products' ? doc.all('Product') : [];
+      const products = nodes.map((p) => {
+        const kg = Number(String(p.text('Weight') || '').replace(',', '.'));
+        return { sku: p.text('Sku'), name: p.text('Name'), weight_g: kg > 0 ? kg * 1000 : null };
+      });
+      return { products, nextPage: nodes.length >= PRODUCTS_PER_PAGE ? start + PRODUCTS_PER_PAGE : null };
     },
 
     async fulfill(f) {

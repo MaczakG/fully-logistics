@@ -1,6 +1,7 @@
 /* Beállítások (#/beallitasok/...): Felhasználók (four roles, the client of a portal user, the
    "Szabad áttárolás" right), Általános (company, 14:00 cut-off, putaway hours, the two buttons of
-   VR7), Kimenő e-mailek (ÁT9, VR8); other files add sections with FL.settingsSection. */
+   VR7, how often the articles come from the webshops), Kimenő e-mailek (ÁT9, VR8); other files
+   add sections with FL.settingsSection. */
 (() => {
   'use strict';
   const FL = window.FL;
@@ -107,6 +108,11 @@
           ${ui.field({ name: 'choice_a', label: 'Visszáru döntés: első gomb', required: true, value: choices[0], hint: 'A nem értékesíthető visszárunál az ügyfél e két gomb közül választ (VR7).' })}
           ${ui.field({ name: 'choice_b', label: 'Visszáru döntés: második gomb', required: true, value: choices[1] })}
         </div></section>
+        <section class="panel"><h2>Webshopok</h2><div class="form-grid">
+          ${ui.field({ name: 'product_import_hours', label: 'Cikkek átvétele a webshopból', type: 'select', value: s.rules.product_import_hours ?? 1,
+    options: [[0, 'Kikapcsolva (csak az ügyfél adatlapjának gombjával)'], [1, 'Óránként'], [2, '2 óránként'], [4, '4 óránként'], [6, '6 óránként'], [12, '12 óránként'], [24, 'Naponta']],
+    hint: 'Az ügyfelek webshopjaiból az új cikkek felvétele, a meglévők nevének frissítése; a súlyt és a méretet csak akkor tölti ki, ha még nincs megadva.' })}
+        </div></section>
       </form>`);
     const form = root.querySelector('#set-form');
     form.addEventListener('submit', async (e) => {
@@ -115,7 +121,7 @@
       try {
         await api.put('/api/settings', {
           company: { name: v.name, address: v.address, email: v.email, phone: v.phone },
-          rules: { cutoff: v.cutoff, putaway_hours: v.putaway_hours, return_choices: [v.choice_a, v.choice_b] },
+          rules: { cutoff: v.cutoff, putaway_hours: v.putaway_hours, product_import_hours: Number(v.product_import_hours), return_choices: [v.choice_a, v.choice_b] },
         });
         FL.state.me = await api.get('/api/me');
         ui.toast('Beállítások mentve.', 'ok');

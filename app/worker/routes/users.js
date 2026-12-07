@@ -97,9 +97,9 @@ export function register(r) {
       throw conflict('Ezzel az e-mail címmel már van felhasználó.', { email: 'Foglalt e-mail cím.' });
     }
     const password = temporaryPassword();
-    const res = await run(db, `INSERT INTO users (email, name, phone, role_id, client_id, free_transfer, password_hash, active, must_change_password)
-      VALUES (?, ?, ?, (SELECT id FROM roles WHERE key = ?), ?, ?, ?, ?, 1)`,
-    d.email, d.name, d.phone, d.role, clientId, d.free_transfer ? 1 : 0, await hashPassword(password), d.active ? 1 : 0);
+    const res = await run(db, `INSERT INTO users (email, name, phone, role_id, client_id, free_transfer, password_hash, active, must_change_password, password_changed_at)
+      VALUES (?, ?, ?, (SELECT id FROM roles WHERE key = ?), ?, ?, ?, ?, 1, ?)`,
+    d.email, d.name, d.phone, d.role, clientId, d.free_transfer ? 1 : 0, await hashPassword(password), d.active ? 1 : 0, nowIso());
     const id = res.meta.last_row_id;
     await audit(ctx, { module: 'users', action: 'create', entity: 'user', entityId: id, summary: `Felhasználó létrehozva: ${d.name} (${ROLES[d.role]})` });
     return { ...(await userRow(db, id)), password };
@@ -154,7 +154,7 @@ export function register(r) {
     const problem = passwordProblem(password);
     if (problem) throw new Error(problem);
     await batch(db, [
-      stmt(db, 'UPDATE users SET password_hash = ?, must_change_password = 1, failed_logins = 0, locked_until = NULL, updated_at = ? WHERE id = ?', await hashPassword(password), nowIso(), id),
+      stmt(db, 'UPDATE users SET password_hash = ?, must_change_password = 1, password_changed_at = ?, failed_logins = 0, locked_until = NULL, updated_at = ? WHERE id = ?', await hashPassword(password), nowIso(), nowIso(), id),
       stmt(db, 'DELETE FROM sessions WHERE user_id = ?', id),
     ]);
     await audit(ctx, { module: 'users', action: 'edit', entity: 'user', entityId: id, summary: `Ideiglenes jelszó kiadva: ${target.name}` });

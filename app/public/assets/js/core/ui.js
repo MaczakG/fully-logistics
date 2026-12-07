@@ -34,16 +34,129 @@
 
   // { title, crumb: { href, label }, actions: html }: the page's header row. On the left the record's
   // way back (crumb) and the page's name, on the right the page's buttons, the main one last.
-  ui.pageHead = ({ title, crumb, actions }) => html`<header class="page-head">
+  // chips: the record's state after its name (an Aktív / Inaktív chip ...).
+  ui.pageHead = ({ title, crumb, actions, chips }) => html`<header class="page-head">
     <div class="page-head__text">
       ${crumb ? html`<a class="crumb" href="${crumb.href}">${crumb.label}</a><span class="crumb__sep" aria-hidden="true">/</span>` : ''}
-      <h1 class="page-head__title">${title}</h1>
+      <h1 class="page-head__title" data-out="title">${title}</h1>${chips ? html`<span class="page-head__chips" data-out="chips">${chips}</span>` : ''}
     </div>
     ${actions ? html`<div class="page-actions" role="toolbar" aria-label="Műveletek">${actions}</div>` : ''}
   </header>`;
 
   // Figures as a plain label: value list. [{ label, value, hint }]
   ui.facts = (items) => html`<dl class="dl">${items.map((k) => html`<dt>${k.label}</dt><dd>${k.value}${k.hint ? html` (${k.hint})` : ''}</dd>`)}</dl>`;
+
+  /* ------------------------------------------------------------ record pages as cards
+     masonry(grid): the cards of a record page (the client page) dealt into columns, each to the
+       shortest one: 3 columns on wide screens, 2 on medium, 1 on phones. Cards marked data-wide
+       (the tables) are not dealt into a column; they run full width below the columns.
+     inline({ name, label, value, type, options, empty, placeholder, maxlength, suffix, link, checkLabel,
+              list, confirm, hint, readonly }): one label: value row of a card (<dl class="props">),
+       edited in place: the value reads as text and turns into a field on hover and focus.
+       type: text | email | tel | numeric | select | textarea | checkbox; link: mailto | url (a
+       button that opens the value); confirm: asked before the change is saved (declined: reverts).
+     bindInline(root, { save(field, value) -> saved record, after(field, saved, el) }): a change
+       saves on its own when the field is left (or on Enter); Escape puts back the saved value;
+       "Mentés…" then "Mentve" at the end of the row, the server's message under the field. */
+  ui.masonry = (grid) => {
+    const cards = [...grid.children];
+    const wide = cards.filter((c) => c.hasAttribute('data-wide'));
+    const narrow = cards.filter((c) => !c.hasAttribute('data-wide'));
+    let count = 0;
+    const observer = new ResizeObserver(() => layout());
+    function layout() {
+      if (!grid.isConnected) { observer.disconnect(); return; }
+      const width = grid.clientWidth;
+      const n = width >= 1100 ? 3 : width >= 680 ? 2 : 1;
+      if (n === count) return;
+      count = n;
+      const cols = Array.from({ length: n }, () => Object.assign(document.createElement('div'), { className: 'masonry__col' }));
+      grid.replaceChildren(...cols, ...wide);
+      grid.style.setProperty('--cols', String(n));
+      grid.classList.add('is-laid-out');
+      for (const card of narrow) cols.reduce((a, b) => (b.offsetHeight < a.offsetHeight ? b : a)).append(card);
+    }
+    layout();
+    observer.observe(grid);
+  };
+
+  ui.inline = (f) => {
+    const id = `in-${f.name}`;
+    const text = f.value == null || typeof f.value === 'boolean' ? '' : String(f.value);
+    const attrs = html`id="${id}" data-field="${f.name}" ${f.confirm ? html`data-confirm="${f.confirm}"` : ''} ${f.readonly ? raw('disabled') : ''}`;
+    const max = f.maxlength ? raw(`maxlength="${f.maxlength}"`) : '';
+    let control;
+    if (f.type === 'select') control = html`<select class="iinput" ${attrs}>${ui.options(f.options || [], text, f.empty ? '-' : undefined)}</select>`;
+    else if (f.type === 'textarea') control = html`<textarea class="iinput" ${attrs} rows="3" placeholder="${f.placeholder ?? '-'}" ${max}>${text}</textarea>`;
+    else if (f.type === 'checkbox') control = html`<label class="check"><input type="checkbox" ${attrs} ${f.value ? raw('checked') : ''}><span>${f.checkLabel || ''}</span></label>`;
+    else {
+      control = html`<input class="iinput${f.suffix != null ? ' iinput--short' : ''}" ${attrs} type="${f.type === 'email' || f.type === 'tel' ? f.type : 'text'}"
+        ${f.type === 'numeric' ? raw('inputmode="numeric"') : ''} value="${text}" placeholder="${f.placeholder ?? '-'}" ${max} ${f.list ? html`list="${f.list}"` : ''} autocomplete="off">`;
+    }
+    const href = linkOf(f.link, text);
+    return html`<div class="irow">
+      <dt><label for="${id}">${f.label}</label></dt>
+      <dd class="ifield"><div class="icontrol">${control}${f.suffix != null ? html`<span class="isuffix">${f.suffix}</span>` : ''}${f.link ? html`<a class="btn btn--ghost btn--sm btn--icon" data-link="${f.link}" href="${href}"
+          ${f.link === 'url' ? raw('target="_blank" rel="noopener noreferrer"') : ''} ${href ? '' : raw('hidden')} title="Megnyitás" aria-label="${f.label} megnyitása">${FL.icon(f.link === 'mailto' ? 'envelope-simple' : 'arrow-square-out')}</a>` : ''}
+        <span class="istate" aria-live="polite"></span></div>
+        <p class="field__error" hidden></p>${f.hint ? html`<p class="field__hint ihint">${f.hint}</p>` : ''}</dd>
+    </div>`;
+  };
+  // the first address of a list ("a@x.hu, b@x.hu") for mailto
+  const linkOf = (kind, text) => (!kind || !text ? '' : kind === 'mailto' ? `mailto:${text.split(/\s*[,;]\s*/)[0]}` : text);
+
+  ui.bindInline = (root, { save, after }) => {
+    root.querySelectorAll('[data-field]').forEach((el) => {
+      const field = el.dataset.field;
+      const wrap = el.closest('.ifield');
+      const state = wrap.querySelector('.istate');
+      const error = wrap.querySelector('.field__error');
+      const isCheck = el.type === 'checkbox';
+      const value = () => (isCheck ? String(el.checked) : el.value);
+      const revert = () => { if (isCheck) el.checked = el.dataset.saved === 'true'; else el.value = el.dataset.saved; };
+      el.dataset.saved = value();
+      el.addEventListener('change', async () => {
+        if (el.dataset.confirm && !(await ui.confirm({ title: 'Módosítás', text: el.dataset.confirm, confirmLabel: 'Igen, módosítom' }))) { revert(); return; }
+        state.textContent = 'Mentés…';
+        state.className = 'istate';
+        let saved;
+        try {
+          saved = await save(field, isCheck ? el.checked : el.value);
+        } catch (err) {
+          state.textContent = '';
+          error.textContent = (err && err.fields && err.fields[field]) || (err && err.message) || 'A mentés nem sikerült.';
+          error.hidden = false;
+          el.setAttribute('aria-invalid', 'true');
+          return;
+        }
+        error.hidden = true;
+        el.removeAttribute('aria-invalid');
+        state.textContent = 'Mentve';
+        state.className = 'istate istate--ok';
+        setTimeout(() => { if (state.textContent === 'Mentve') state.textContent = ''; }, 1800);
+        // the stored value as the field should show it (the code in capitals ...)
+        if (!isCheck && el.tagName !== 'SELECT' && saved && typeof saved[field] === 'string') el.value = saved[field];
+        el.dataset.saved = value();
+        const link = wrap.querySelector('[data-link]');
+        if (link) {
+          link.href = linkOf(link.dataset.link, el.value);
+          link.hidden = !el.value;
+        }
+        if (after) after(field, saved, el);
+      });
+      if (isCheck || el.tagName === 'SELECT') return;
+      el.addEventListener('keydown', (e) => {
+        // no default: the confirm dialog opening on the blur would take the Enter as a click on its first button
+        if (e.key === 'Enter' && el.tagName !== 'TEXTAREA') { e.preventDefault(); el.blur(); }
+        if (e.key === 'Escape') {
+          el.value = el.dataset.saved;
+          error.hidden = true;
+          el.removeAttribute('aria-invalid');
+          el.blur();
+        }
+      });
+    });
+  };
 
   ui.empty = (text = 'Nincs megjeleníthető adat.', icon = 'info') => html`<div class="empty">${FL.icon(icon)}<p>${text}</p></div>`;
   ui.loading = (text = 'Betöltés...') => html`<div class="loading" role="status">${text}</div>`;
@@ -106,28 +219,38 @@
   ui.tabs = (items, active, label = 'Fülek') => html`<nav class="tabs" aria-label="${label}">${items.map((t) => html`
     <a class="tab" href="${t.href}" ${t.key === active ? raw('aria-current="page"') : ''}>${t.label}${t.count != null ? html` <span class="count">${t.count}</span>` : ''}</a>`)}</nav>`;
 
-  // tabPanels([{ key, label, count, body }]): the tables of a record page as tabs on the page itself
-  // (no route change), one shown at a time, the first to begin with.
-  ui.tabPanels = (items, label = 'Fülek') => html`<div class="tab-panels" data-tabs>
-    <div class="tabs" role="tablist" aria-label="${label}">${items.map((t, i) => html`<button class="tab" type="button" role="tab" id="tab-${t.key}"
-      aria-controls="tp-${t.key}" aria-selected="${i === 0 ? 'true' : 'false'}" ${i ? raw('tabindex="-1"') : ''}>${t.label}${t.count != null ? html` <span class="count">${t.count}</span>` : ''}</button>`)}</div>
-    ${items.map((t, i) => html`<section class="tab-panel" role="tabpanel" id="tp-${t.key}" aria-labelledby="tab-${t.key}" ${i ? raw('hidden') : ''}>${t.body}</section>`)}
+  // tabPanels([{ key, label, count, body, actions, href }], label, { active, card }): the tables of a
+  // record page as tabs on the page itself (no route change), one shown at a time (active, or the
+  // first). actions: the open tab's buttons, on the right of the tab row; href: the address the page
+  // shows while the tab is open (a reload comes back to it); card: in a framed box (the client page).
+  ui.tabPanels = (items, label = 'Fülek', { active, card } = {}) => {
+    const on = items.some((t) => t.key === active) ? active : items[0].key;
+    return html`<div class="tab-panels${card ? ' tab-panels--card' : ''}" data-tabs>
+    <div class="tabs-bar"><div class="tabs" role="tablist" aria-label="${label}">${items.map((t) => html`<button class="tab" type="button" role="tab" id="tab-${t.key}"
+      aria-controls="tp-${t.key}" aria-selected="${t.key === on ? 'true' : 'false'}" ${t.key === on ? '' : raw('tabindex="-1"')} ${t.href ? html`data-href="${t.href}"` : ''}>${t.label}${t.count != null ? html` <span class="count">${t.count}</span>` : ''}</button>`)}</div>
+      ${items.some((t) => t.actions) ? html`<div class="tab-actions">${items.map((t) => (t.actions ? html`<span class="actions" data-tab-action="${t.key}" ${t.key === on ? '' : raw('hidden')}>${t.actions}</span>` : ''))}</div>` : ''}</div>
+    ${items.map((t) => html`<section class="tab-panel" role="tabpanel" id="tp-${t.key}" aria-labelledby="tab-${t.key}" ${t.key === on ? '' : raw('hidden')}>${t.body}</section>`)}
   </div>`;
+  };
+  const TAB = '[data-tabs] > .tabs-bar > .tabs > [role="tab"]';
   const showTab = (tab) => {
     const box = tab.closest('[data-tabs]');
-    for (const t of box.querySelectorAll(':scope > .tabs > [role="tab"]')) {
+    for (const t of tab.parentElement.children) {
       t.setAttribute('aria-selected', String(t === tab));
       t.tabIndex = t === tab ? 0 : -1;
     }
     for (const p of box.querySelectorAll(':scope > [role="tabpanel"]')) p.hidden = p.id !== tab.getAttribute('aria-controls');
+    const key = tab.id.replace(/^tab-/, '');
+    for (const a of box.querySelectorAll(':scope > .tabs-bar [data-tab-action]')) a.hidden = a.dataset.tabAction !== key;
+    if (tab.dataset.href) history.replaceState(null, '', tab.dataset.href);
   };
   document.addEventListener('click', (e) => {
-    const tab = e.target.closest('[data-tabs] > .tabs > [role="tab"]');
+    const tab = e.target.closest(TAB);
     if (tab) showTab(tab);
   });
   // the arrow keys move between the tabs
   document.addEventListener('keydown', (e) => {
-    const tab = e.target.closest && e.target.closest('[data-tabs] > .tabs > [role="tab"]');
+    const tab = e.target.closest && e.target.closest(TAB);
     if (!tab || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     const tabs = [...tab.parentElement.children];
     const next = tabs[(tabs.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];

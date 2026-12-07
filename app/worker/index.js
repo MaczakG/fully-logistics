@@ -64,8 +64,9 @@ async function handleApi(req, env, exec, url) {
     if (!(hit && hit.route && hit.route.opts.public)) {
       ctx.user = await loadSession(env, req);
       if (!ctx.user) throw unauthorized();
-      // A user who must change the password can only do that (and read who they are).
-      if (ctx.user.must_change_password && !['/api/me', '/api/me/password', '/api/auth/logout', '/api/meta'].includes(url.pathname)) {
+      // A user who must change the password (a temporary one, or older than 30 days) can only do
+      // that (and read who they are).
+      if ((ctx.user.must_change_password || ctx.user.password_expired) && !['/api/me', '/api/me/password', '/api/auth/logout', '/api/meta'].includes(url.pathname)) {
         throw new HttpError(403, 'Először változtasd meg a jelszavad.', 'password_change_required');
       }
     }

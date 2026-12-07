@@ -128,7 +128,9 @@ export function register(r) {
       await setSetting(db, 'company', d);
     }
     if (body.rules) {
-      const d = validate(body.rules, { cutoff: { type: 'time', required: true }, putaway_hours: { type: 'int', min: 1, max: 720, required: true } });
+      const d = validate(body.rules, { cutoff: { type: 'time', required: true }, putaway_hours: { type: 'int', min: 1, max: 720, required: true },
+        // the articles from the webshops every this many hours, 0 = off
+        product_import_hours: { type: 'int', min: 0, max: 168, default: 1 } });
       const choices = body.rules.return_choices;
       if (!Array.isArray(choices) || choices.length !== 2 || choices.some((c) => typeof c !== 'string' || !c.trim() || c.length > 40)) {
         throw badRequest('A visszáru döntéshez két gombfelirat kell.', { return_choices: 'Két felirat, legfeljebb 40 karakter.' });

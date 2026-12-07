@@ -28,9 +28,8 @@ A lépéskódok (ÁT, BT, VR, MR, KS, CS, ÁTT, SZ) a whiteboardon és ebben a d
 
 ```mermaid
 flowchart LR
-  AT1[ÁT1 Áru megérkezik] --> AT2{ÁT2 Van szállítólevél / CMR?}
-  AT2 -- Nem --> AT3[ÁT3 Nem vesszük át az árut]
-  AT2 -- Igen --> AT4[ÁT4 EAN szkennelése vagy keresés;<br/>egység: Raklap / Doboz / Darab;<br/>egységek száma + szállítólevél szerinti db]
+  AT1[ÁT1 Áru megérkezik] --> AT2[ÁT2 Új átvétel: ügyfél,<br/>szállítólevél / CMR szám]
+  AT2 --> AT4[ÁT4 EAN szkennelése vagy keresés;<br/>egység: Raklap / Doboz / Darab;<br/>egységek száma + szállítólevél szerinti db]
   AT4 -- ismeretlen kód --> AT5[ÁT5 Új EAN hozzárendelése a cikkhez<br/>csak műszakvezető]
   AT5 --> AT4
   AT4 --> AT6{ÁT6 Egyezik a szállítólevéllel,<br/>rendben az állapot?}
@@ -42,7 +41,7 @@ flowchart LR
 ```
 
 **Kézi eszköz működése**
-- Indítás: ügyfél kiválasztása (egy átvétel = egy ügyfél), szállítólevél- vagy CMR-szám (**kötelező**, nélküle az átvétel nem indítható), fuvarozó, rendszám.
+- Indítás: ügyfél kiválasztása (egy átvétel = egy ügyfél), szállítólevél- vagy CMR-szám (**kötelező**: az árut mindig a szállító papírja alapján vesszük át; nincs külön „nincs szállítólevél” ág), fuvarozó, rendszám.
 - ÁT4: keresés **ügyfél + kód** alapján; EAN nélküli terméknél keresés név vagy cikkszám alapján, fotós találati listával.
 - Találat után megjelenik a cikk neve és fotója, és három gomb: **Raklap / Doboz / Darab**. Egyik sincs előre kijelölve, a választás kötelező.
 - Két mező, üresen, a raktáros tölti ki: **egységek száma** (pl. 3 doboz; darabnál a darabszám) és **a szállítólevél szerinti darabszám** (a papírról). A rendszer semmit nem tölt ki előre.

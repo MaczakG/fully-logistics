@@ -73,7 +73,7 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   vonalkódok, helyek, csomagolóanyagok, felhasználók), Teendők, napló.
   A webshop és futár integrációk kódja még a régi modellhez szól: a 3. és 5. szakaszban kötöm be.
 - [x] **1. Átvétel (ÁT1–ÁT9):** kézi eszközön (Kézi eszköz > Átvétel): ügyfél, kötelező
-  szállítólevél / CMR szám (nélküle ÁT3 „Nem vesszük át”), szkennelés ügyfél + kód alapján, keresés
+  szállítólevél / CMR szám (az árut mindig e szerint vesszük át), szkennelés ügyfél + kód alapján, keresés
   név / cikkszám alapján fotós listával, Raklap / Doboz / Darab gomb (nincs előre kijelölve), kézzel
   beírt mennyiség, LOT / lejárat / sorozatszám az ügyfél beállítása szerint, ismeretlen kód (ÁT5, csak
   műszakvezető), függőben lévő tétel fotóval (Teendő a műszakvezetőnek), tételenkénti eltérés fotóval,

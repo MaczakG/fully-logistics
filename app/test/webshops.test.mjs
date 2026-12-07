@@ -961,4 +961,164 @@ describe('sync engine (Worker, D1)', () => {
     assert.equal(up.result.fulfilled, 1);
     assert.match(up.requests[0].body, /<Key>1000-1000000<\/Key><Status>Feladva<\/Status><StatusEmail>no<\/StatusEmail><Shipping><PackageNumber>00123456789<\/PackageNumber>/);
   });
+  // ------------------------------------------------------------ articles from the webshop
+  const variant = (sku, { title = 'Default Title', product = 'Termék', only = true, barcode = null, weight = null, ship = true, status = 'ACTIVE' } = {}) => ({
+    sku, title, barcode,
+    product: { title: product, status, hasOnlyDefaultVariant: only, isGiftCard: false },
+    inventoryItem: { requiresShipping: ship, measurement: { weight: weight ? { unit: weight[1], value: weight[0] } : null } },
+  });
+  const variantsPage = (nodes, next = null) => gql({ productVariants: { pageInfo: { hasNextPage: !!next, endCursor: next }, nodes } });
+
+  test('articles from the webshop: new ones added, known ones named, weight and size only where empty, codes, skips, duplicates', async () => {
+    const page1 = [
+      variant('KB-1001', { product: 'Prémium kutyatáp 12 kg', weight: [12, 'KILOGRAMS'] }), // unchanged: its own weight stays
+      variant('KB-1003', { product: 'Rágócsont, 3 db', weight: [450, 'GRAMS'] }), // its empty weight filled
+      variant('NEW-1', { product: 'Póló', title: 'Piros / XL', only: false, barcode: '036000291452', weight: [0.5, 'POUNDS'] }),
+      variant('', { product: 'Névtelen' }),
+      variant('GIFT-1', { product: 'Ajándékkártya', ship: false }),
+    ];
+    const page2 = [variant('NEW-2', { product: 'Póló', title: 'Kék', only: false, barcode: 'ABC 123' }), variant('NEW-1', { product: 'Másik' })];
+    const routes = [
+      { url: GRAPHQL, bodyIncludes: '"after":"v1"', body: variantsPage(page2) },
+      { url: GRAPHQL, bodyIncludes: 'FlVariants', body: variantsPage(page1, 'v1') },
+    ];
+    const { result } = await mocked('importProducts', [1], routes);
+    assert.deepEqual({ ...result, errors: result.errors.length }, { created: 2, updated: 1, skipped: 2, codes: 2, errors: 1, done: true });
+    assert.match(result.errors[0], /NEW-1: ez a cikkszám több terméknél is szerepel/);
+    const rows = await q("SELECT sku, name, weight_g FROM products WHERE client_id = 101 AND sku IN ('KB-1001', 'KB-1003', 'NEW-1', 'NEW-2') ORDER BY sku");
+    assert.deepEqual(rows.map((r) => [r.sku, r.name, r.weight_g]), [
+      ['KB-1001', 'Prémium kutyatáp 12 kg', 12100], ['KB-1003', 'Rágócsont, 3 db', 450], ['NEW-1', 'Póló - Piros / XL', 227], ['NEW-2', 'Póló - Kék', null]]);
+    const codes = await q("SELECT p.sku, b.code, b.type FROM barcodes b JOIN products p ON p.id = b.product_id WHERE p.sku IN ('NEW-1', 'NEW-2') ORDER BY p.sku");
+    assert.deepEqual(codes.map((c) => [c.sku, c.code, c.type]), [['NEW-1', '0036000291452', 'EAN-13'], ['NEW-2', 'ABC123', 'egyéb']], 'a UPC-A as EAN-13, an odd code as "egyéb"');
+    const conn = (await q('SELECT products_synced_at, products_cursor, products_error FROM webshop_connections WHERE id = 1'))[0];
+    assert.ok(conn.products_synced_at);
+    assert.equal(conn.products_cursor, '');
+    assert.match(conn.products_error, /^1 cikk nem jött át: NEW-1/);
+
+    // again: nothing new, nothing counted as updated
+    const again = await mocked('importProducts', [1], routes);
+    assert.deepEqual([again.result.created, again.result.updated, again.result.codes], [0, 0, 0]);
+  });
+
+  test('articles from the webshop: a failing page is taken again on the next run; off in the settings: no hourly run', async () => {
+    await srv.sql("UPDATE webshop_connections SET products_synced_at = NULL, products_cursor = '' WHERE id = 1");
+    // the other shops of the earlier tests were read a moment ago: only this one is due
+    await srv.sql(`UPDATE webshop_connections SET products_synced_at = '${new Date().toISOString()}' WHERE id <> 1`);
+    const failing = [
+      { url: GRAPHQL, bodyIncludes: '"after":"v1"', status: 500, body: { errors: 'boom' } },
+      { url: GRAPHQL, bodyIncludes: 'FlVariants', body: variantsPage([variant('NEW-3', { product: 'Sapka' })], 'v1') },
+    ];
+    const r1 = await mocked('importProducts', [1], failing);
+    assert.equal(r1.result.done, false);
+    assert.equal(r1.result.created, 1, 'the first page is kept');
+    const conn = (await q('SELECT products_synced_at, products_cursor FROM webshop_connections WHERE id = 1'))[0];
+    assert.deepEqual([conn.products_synced_at, JSON.parse(conn.products_cursor)], [null, { page: 'v1' }]);
+    // the hourly job goes on from page 2 only
+    const r2 = await mocked('importAllProducts', [], [{ url: GRAPHQL, bodyIncludes: '"after":"v1"', body: variantsPage([variant('NEW-4', { product: 'Sál' })]) }]);
+    assert.equal(r2.requests.length, 1);
+    assert.deepEqual(r2.result.map((x) => [x.id, x.created, x.done]), [[1, 1, true]]);
+    // read a moment ago: not due yet; off in the settings: never
+    assert.equal((await mocked('importAllProducts', [], [])).requests.length, 0);
+    await srv.sql("UPDATE webshop_connections SET products_synced_at = '2020-01-01T00:00:00.000Z' WHERE id = 1");
+    await srv.sql(`INSERT INTO settings (key, value) VALUES ('rules', '{"cutoff":"14:00","putaway_hours":24,"product_import_hours":0}')
+      ON CONFLICT (key) DO UPDATE SET value = excluded.value`);
+    assert.equal((await mocked('importAllProducts', [], [])).requests.length, 0);
+  });
+});
+
+// ======================================================================== articles: adapters
+
+describe('webshop articles (adapters)', () => {
+  test('woocommerce: products and variants, units from the settings, EAN, skips', async () => {
+    const API = 'https://bolt.example.hu/wp-json/wc/v3';
+    const { client, requests } = adapter(woocommerce.platform, {
+      shopUrl: 'bolt.example.hu', credentials: { consumer_key: 'ck_abc', consumer_secret: 'cs_secret' },
+      routes: [
+        { url: `${API}/settings/products`, body: [{ id: 'woocommerce_weight_unit', value: 'g' }, { id: 'woocommerce_dimension_unit', value: 'mm' }] },
+        { url: `${API}/products/50/variations`, headers: { 'content-type': 'application/json', 'x-wp-totalpages': '1' }, body: [
+          { id: 51, sku: 'POLO-S', global_unique_id: '5990000099999', weight: '180', dimensions: { length: '', width: '', height: '' }, attributes: [{ name: 'Szín', option: 'Piros' }, { name: 'Méret', option: 'S' }] },
+          { id: 52, sku: 'POLO', weight: '180', dimensions: {}, attributes: [{ option: 'Kék' }] }] },
+        { url: `${API}/products`, headers: { 'content-type': 'application/json', 'x-wp-totalpages': '3' }, body: [
+          { id: 40, type: 'simple', sku: 'TAL-1', name: 'Tál', global_unique_id: '', weight: '1250', dimensions: { length: '200', width: '150', height: '75' } },
+          { id: 50, type: 'variable', sku: 'POLO', name: 'Póló', variations: [51, 52] },
+          { id: 60, type: 'simple', sku: 'EBOOK', name: 'E-könyv', virtual: true, downloadable: true },
+          { id: 70, type: 'grouped', sku: 'CSOMAG', name: 'Csomag' }] },
+      ],
+    });
+    const { products, nextPage } = await client.listProducts({ page: null });
+    assert.equal(nextPage, 2);
+    assert.deepEqual(products, [
+      { sku: 'TAL-1', name: 'Tál', barcode: '', weight_g: 1250, length_cm: 20, width_cm: 15, height_cm: 7.5, skip: false },
+      { sku: 'POLO-S', name: 'Póló - Piros / S', barcode: '5990000099999', weight_g: 180, length_cm: null, width_cm: null, height_cm: null, skip: false },
+      { sku: '', name: 'Póló - Kék', barcode: '', weight_g: 180, length_cm: null, width_cm: null, height_cm: null, skip: false },
+      { sku: 'EBOOK', name: 'E-könyv', barcode: '', weight_g: null, length_cm: null, width_cm: null, height_cm: null, skip: true },
+      { sku: 'CSOMAG', name: 'Csomag', barcode: '', weight_g: null, length_cm: null, width_cm: null, height_cm: null, skip: true },
+    ]);
+    const u = new URL(requests.find((r) => r.url.includes('/products?')).url);
+    assert.deepEqual(Object.fromEntries(u.searchParams), { per_page: '50', page: '1', orderby: 'id', order: 'asc' });
+    // a key that may not read the settings: kg and cm
+    const plain = adapter(woocommerce.platform, {
+      shopUrl: 'bolt.example.hu', credentials: { consumer_key: 'ck_abc', consumer_secret: 'cs_secret' },
+      routes: [{ url: `${API}/settings/products`, status: 403, body: { code: 'woocommerce_rest_cannot_view', message: 'no' } },
+        { url: `${API}/products`, headers: { 'content-type': 'application/json', 'x-wp-totalpages': '1' }, body: [{ id: 1, type: 'simple', sku: 'A', name: 'A', weight: '1,5', dimensions: { length: '10' } }] }],
+    });
+    const r = await plain.client.listProducts({ page: 1 });
+    assert.deepEqual([r.products[0].weight_g, r.products[0].length_cm, r.nextPage], [1500, 10, null]);
+  });
+
+  test('shopify: variants query and mapping', async () => {
+    const { client, requests } = adapter(shopify.platform, {
+      shopUrl: SHOP, credentials: { access_token: 'shpat_secret' },
+      routes: [{ url: GRAPHQL, body: gql({ productVariants: { pageInfo: { hasNextPage: true, endCursor: 'c9' }, nodes: [
+        { sku: 'KB-1', title: 'Default Title', barcode: '5990000010015', product: { title: 'Kutyatáp', status: 'ACTIVE', hasOnlyDefaultVariant: true, isGiftCard: false },
+          inventoryItem: { requiresShipping: true, measurement: { weight: { unit: 'KILOGRAMS', value: 2 } } } },
+        { sku: 'OLD', title: 'Kék', barcode: null, product: { title: 'Régi', status: 'ARCHIVED', hasOnlyDefaultVariant: false, isGiftCard: false },
+          inventoryItem: { requiresShipping: true, measurement: { weight: null } } }] } }) }],
+    });
+    const { products, nextPage } = await client.listProducts({ page: null });
+    assert.equal(nextPage, 'c9');
+    assert.deepEqual(products, [{ sku: 'KB-1', name: 'Kutyatáp', barcode: '5990000010015', weight_g: 2000, skip: false }, { sku: 'OLD', name: 'Régi - Kék', barcode: '', weight_g: null, skip: true }]);
+    assert.deepEqual(json(requests[0]).variables, { first: 100, after: null });
+    assert.match(json(requests[0]).query, /productVariants\(first: \$first, after: \$after\)/);
+  });
+
+  test('shoprenter: Hungarian name, units by class, gtin, not shipped left out, empty page', async () => {
+    const API = 'https://kutyabolt.api2.myshoprenter.hu/api';
+    const link = (path) => ({ href: `${API}/${path}` });
+    const { client, requests } = adapter(shoprenter.platform, {
+      shopUrl: 'kutyabolt', credentials: { client_id: 'srid', client_secret: 'srsecret' },
+      routes: [
+        { method: 'POST', url: 'https://oauth.app.shoprenter.net/kutyabolt/app/token', body: { token_type: 'Bearer', expires_in: 3600, access_token: 'sr-token' } },
+        { url: `${API}/weightClassDescriptions`, body: { items: [{ weightClass: link('weightClasses/wg'), unit: 'g' }, { weightClass: link('weightClasses/wkg'), unit: 'kg' }] } },
+        { url: `${API}/lengthClassDescriptions`, body: { items: [{ lengthClass: link('lengthClasses/lmm'), unit: 'mm' }] } },
+        { url: `${API}/languages`, body: { items: [{ id: 'bGFuZ3VhZ2UtbGFuZ3VhZ2VfaWQ9Mg==', code: 'en' }, { id: 'bGFuZ3VhZ2UtbGFuZ3VhZ2VfaWQ9MQ==', code: 'hu' }] } },
+        { url: `${API}/productExtend`, bodyIncludes: undefined, times: 1, body: { page: 0, pageCount: 2, next: link('productExtend?page=1'), items: [
+          { sku: 'SR-1', gtin: '5990000010022', weight: '0.75', width: '100', height: '50', length: '200', weightUnit: link('weightClasses/wkg'), volumeUnit: link('lengthClasses/lmm'), shipped: '1',
+            productDescriptions: [{ name: 'Dog food', language: link('languages/bGFuZ3VhZ2UtbGFuZ3VhZ2VfaWQ9Mg==') }, { name: 'Kutyatáp', language: link('languages/bGFuZ3VhZ2UtbGFuZ3VhZ2VfaWQ9MQ==') }] },
+          { sku: 'SR-2', weight: '300', weightUnit: link('weightClasses/wg'), shipped: '0', productDescriptions: [{ name: 'Utalvány' }] }] } },
+        { url: `${API}/productExtend`, status: 400, body: { error: 40008, message: 'Page not found' } },
+      ],
+    });
+    const first = await client.listProducts({ page: null });
+    assert.equal(first.nextPage, 1);
+    assert.deepEqual(first.products, [
+      { sku: 'SR-1', name: 'Kutyatáp', barcode: '5990000010022', weight_g: 750, length_cm: 20, width_cm: 10, height_cm: 5, skip: false },
+      { sku: 'SR-2', name: 'Utalvány', barcode: '', weight_g: 300, length_cm: null, width_cm: null, height_cm: null, skip: true }]);
+    const u = new URL(requests.find((r) => r.url.includes('/productExtend')).url);
+    assert.deepEqual(Object.fromEntries(u.searchParams), { full: '1', limit: '200', page: '0' });
+    assert.deepEqual(await client.listProducts({ page: 1 }), { products: [], nextPage: null });
+  });
+
+  test('unas: getProduct paging, weight in kg', async () => {
+    const product = (sku, name, weight) => `<Product><Id>${sku}1</Id><Sku>${sku}</Sku><Name>${name}</Name>${weight ? `<Weight>${weight}</Weight>` : ''}</Product>`;
+    const { client, requests } = adapter(unas.platform, {
+      credentials: { api_key: 'unas-good' },
+      routes: [{ url: 'https://api.unas.eu/shop/login', headers: XML, body: unasLogin() },
+        { url: 'https://api.unas.eu/shop/getProduct', headers: XML, body: `<?xml version="1.0" encoding="UTF-8" ?>\n<Products>${product('U-1', 'Póráz', '0.35')}${product('U-2', 'Nyakörv', '')}</Products>` }],
+    });
+    const { products, nextPage } = await client.listProducts({ page: null });
+    assert.deepEqual(products, [{ sku: 'U-1', name: 'Póráz', weight_g: 350 }, { sku: 'U-2', name: 'Nyakörv', weight_g: null }]);
+    assert.equal(nextPage, null, 'fewer than a page: the end');
+    assert.match(requests[1].body, /<Params><State>live<\/State><ContentType>normal<\/ContentType><LimitNum>500<\/LimitNum><LimitStart>0<\/LimitStart><\/Params>/);
+  });
 });

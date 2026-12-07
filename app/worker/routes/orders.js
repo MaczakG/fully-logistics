@@ -11,6 +11,7 @@
 //   POST /api/webshops · PATCH DELETE /api/webshops/:id   (credentials stored encrypted, shown masked)
 //   POST /api/webshops/:id/test · /sync                   check the connection, import now (MR1)
 //   GET  /api/webshops/:id/pending                        shop orders that cannot be imported yet, and why
+//   POST /api/clients/:id/webshop-products                the client's articles from its webshops, now (also hourly)
 
 import { all, first, parseJson, run } from '../lib/db.js';
 import { badRequest, conflict, notFound } from '../lib/http.js';
@@ -22,10 +23,12 @@ import { decryptJson, encryptJson, maskCredentials } from '../lib/crypto.js';
 import { fieldsOf, mergeCredentials, optionList, readSettings } from '../lib/fields.js';
 import { allocate, cancelOrder, createOrder } from '../lib/orders.js';
 import { consumeDraft } from './drafts.js';
-import { listPendingOrders, listPlatforms, syncAll, syncConnection, testConnection } from '../integrations/webshops/index.js';
+import { importAllProducts, importProducts, listPendingOrders, listPlatforms, syncAll, syncConnection, testConnection } from '../integrations/webshops/index.js';
 import { registerJob } from '../cron.js';
 
 registerJob('*/10 * * * *', 'webshops', (env) => syncAll(env));
+// the client's articles from its webshops: hourly, or as the general settings say (or off)
+registerJob('5 * * * *', 'webshop-products', (env) => importAllProducts(env));
 
 const idOf = (v, what) => {
   const n = Number(v);
@@ -246,6 +249,24 @@ export function register(r) {
     const result = await syncConnection(ctx.env, cur.id);
     await audit(ctx, { module: 'webshops', action: 'sync', entity: 'webshop_connection', entityId: cur.id, summary: `Webshop szinkron: ${cur.shop_url}, ${result.imported} új rendelés, ${result.errors.length} hiba` });
     return { result, connection: await connectionOut(ctx.env, await first(ctx.env.DB, 'SELECT * FROM webshop_connections WHERE id = ?', cur.id)) };
+  }, { roles: LEADS });
+
+  // The client page's button: the articles of every active webshop of the client, now.
+  r.post('/api/clients/:id/webshop-products', async (ctx) => {
+    const db = ctx.env.DB;
+    const client = await first(db, 'SELECT id, name, active FROM clients WHERE id = ?', Number(ctx.params.id));
+    if (!client) throw notFound('Az ügyfél nem található.');
+    const shops = await all(db, 'SELECT id, shop_url FROM webshop_connections WHERE client_id = ? AND active = 1 ORDER BY id', client.id);
+    if (!shops.length) throw conflict('Az ügyfélnek nincs bekapcsolt webshop kapcsolata.');
+    const total = { created: 0, updated: 0, skipped: 0, codes: 0, errors: [], done: true };
+    for (const s of shops) {
+      const r = await importProducts(ctx.env, s.id);
+      for (const k of ['created', 'updated', 'skipped', 'codes']) total[k] += r[k];
+      total.errors.push(...(shops.length > 1 ? r.errors.map((e) => `${s.shop_url}: ${e}`) : r.errors));
+      total.done = total.done && r.done;
+    }
+    if (!total.done) total.errors.push('A webshopban több cikk van, mint amennyi egyszerre átjön: a többit a következő óránkénti import hozza, vagy nyomd meg újra a gombot.');
+    return total;
   }, { roles: LEADS });
 
   r.get('/api/webshops/:id/pending', async (ctx) => {

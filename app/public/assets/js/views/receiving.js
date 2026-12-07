@@ -1,6 +1,6 @@
 /* Áruátvétel (docs/specifikacio.md 1., ÁT1-ÁT9).
    Kézi eszköz (#/kezi/atvetel/...): the open receipts, a new one (client, delivery note / CMR is
-   required: without it ÁT3), scanning (client + code), the unit chosen with three buttons, the
+   required: the goods are received against it), scanning (client + code), the unit chosen with three buttons, the
    number of units and the delivery note's pieces typed in, ÁT6 the check (all full, the one broken
    unit pointed out, or a discrepancy), unknown codes (ÁT5, shift lead), pending items with a photo, discrepancies
    (ÁT7, damaged goods to the assigned quarantine location), closing with signatures (ÁT8).
@@ -45,14 +45,13 @@
   async function hhStart(root) {
     const clients = await ui.clientOptions();
     root.innerHTML = String(FL.hh.step({
-      code: 'ÁT2', title: 'Új átvétel', sub: 'Egy átvétel = egy ügyfél. Szállítólevél vagy CMR nélkül az áru nem vehető át.',
+      code: 'ÁT2', title: 'Új átvétel', sub: 'Egy átvétel = egy ügyfél. Az árut a szállítólevél vagy a CMR alapján vesszük át.',
       body: html`<form class="hh-step" data-start novalidate>
         ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients })}
         ${ui.field({ name: 'delivery_note', label: 'Szállítólevél / CMR szám', required: true })}
         ${ui.field({ name: 'carrier_name', label: 'Fuvarozó', optional: true })}
         ${ui.field({ name: 'plate', label: 'Rendszám', optional: true })}
         <div class="hh-actions"><button class="btn btn--primary" type="submit">${FL.icon('check')}Átvétel indítása</button></div>
-        <button class="btn hh-wide" type="button" data-action="no-cmr">${FL.icon('warning-circle')}Nincs szállítólevél / CMR</button>
       </form>`,
     }));
     const form = root.querySelector('[data-start]');
@@ -65,17 +64,6 @@
       } catch (err) {
         ui.showErrors(form, err);
       }
-    });
-    ui.bind(root, {
-      restart: () => FL.reload(),
-      'no-cmr': () => {
-        root.innerHTML = String(FL.hh.step({
-          code: 'ÁT3', title: 'Nem vesszük át az árut',
-          body: html`<div class="hh-card hh-card--target"><p class="hh-big">Szállítólevél / CMR nélkül az áru nem vehető át.</p>
-            <p>Kérd a sofőrtől a szállítólevelet vagy a CMR-t. Ha nincs, az árut nem vesszük át.</p></div>
-            <div class="hh-actions"><button class="btn" type="button" data-action="restart">${FL.icon('arrow-left')}Mégis van</button><a class="btn btn--primary" href="#/kezi">Kezdőképernyő</a></div>`,
-        }));
-      },
     });
   }
 
@@ -549,7 +537,7 @@
       submitLabel: 'Véglegesítés',
       footNote: 'Sorszámot (AT-...) a véglegesítéskor kap; addig piszkozatként menthető és törölhető.',
       actions: ui.draftActions({ kind: 'receipt', draft, collect }),
-      body: html`${ui.notice('Egy átvétel = egy ügyfél. Szállítólevél vagy CMR nélkül az áru nem vehető át (ÁT3).', 'info')}
+      body: html`${ui.notice('Egy átvétel = egy ügyfél. Az árut a szállítólevél vagy a CMR alapján vesszük át.', 'info')}
         <div class="form-grid">
           ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients, value: draft ? draft.client_id : '' })}
           ${ui.field({ name: 'delivery_note', label: 'Szállítólevél / CMR szám', required: true, value: data.delivery_note || '' })}

@@ -8,9 +8,14 @@
 //     POST https://{shop}.myshopify.com/admin/oauth/access_token
 //   - older apps created in the Shopify admin: the Admin API access token (shpat_...).
 //   Every request sends the token in X-Shopify-Access-Token.
-// Scopes: read_orders, read_merchant_managed_fulfillment_orders, write_merchant_managed_fulfillment_orders
+// Scopes: read_orders, read_merchant_managed_fulfillment_orders, write_merchant_managed_fulfillment_orders,
+//   read_products (the article import)
 //
 // Orders: orders(query: "updated_at:>='...'", sortKey: UPDATED_AT) with cursor pagination.
+// Articles: productVariants(first: 100) with cursor pagination, every variant an article (a product
+//   without options has its one default variant); EAN: barcode (deprecated in 2026-10 for barcodes,
+//   still the first of them and cheaper); weight: inventoryItem.measurement.weight with its unit.
+//   Shopify keeps no size. Variants that need no shipping, gift cards and archived products are left out.
 // Fulfilment: order.fulfillmentOrders (those that support CREATE_FULFILLMENT), then one
 //   fulfillmentCreate per assigned location with trackingInfo { company, number, url }.
 
@@ -45,6 +50,19 @@ export const ORDERS_QUERY = `query FlOrders($first: Int!, $after: String, $query
   }
 }`;
 
+// 100 variants x about 5 points stays under the 1000 point single query limit.
+export const PRODUCTS_QUERY = `query FlVariants($first: Int!, $after: String) {
+  productVariants(first: $first, after: $after) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      sku title barcode
+      product { title status hasOnlyDefaultVariant isGiftCard }
+      inventoryItem { requiresShipping measurement { weight { unit value } } }
+    }
+  }
+}`;
+const GRAMS = { GRAMS: 1, KILOGRAMS: 1000, OUNCES: 28.349523, POUNDS: 453.59237 };
+
 export const LINES_QUERY = `query FlOrderLines($id: ID!, $after: String) {
   order(id: $id) {
     lineItems(first: 50, after: $after) {
@@ -75,7 +93,7 @@ const COMPANY = { gls: 'GLS', dpd: 'DPD', dhl: 'DHL Express', mpl: 'Magyar Posta
 
 export const credentialFields = [
   { key: 'client_id', label: 'Ügyfélazonosító (Client ID)', type: 'text', required: false,
-    help: 'Dev Dashboard alkalmazásnál: az alkalmazás Beállítások oldalán, a Hitelesítő adatok kártyán.' },
+    help: 'Dev Dashboard alkalmazásnál: az alkalmazás Beállítások oldalán, a Hitelesítő adatok kártyán. Jogosultságok: read_orders, read_merchant_managed_fulfillment_orders, write_merchant_managed_fulfillment_orders, és a cikkek átvételéhez read_products.' },
   { key: 'client_secret', label: 'Titkos kulcs (Client secret)', type: 'password', required: false,
     help: 'Ugyanott, mint az ügyfélazonosító. A titkos kulcsból 24 órás hozzáférési tokent kérünk.' },
   { key: 'access_token', label: 'Admin API hozzáférési token (régi alkalmazásnál)', type: 'password', required: false,
@@ -242,6 +260,23 @@ export function connect({ shopUrl, credentials = {}, settings, http, tokens, sle
     },
 
     // f: { remoteId, trackingNumbers: [], trackingUrls: [], carrierCode, carrierName }
+    async listProducts({ page }) {
+      const data = await graphql('products.list', PRODUCTS_QUERY, { first: 100, after: page || null });
+      const conn = data.productVariants || { nodes: [], pageInfo: {} };
+      const products = (conn.nodes || []).map((v) => {
+        const prod = v.product || {};
+        const item = v.inventoryItem || {};
+        const w = item.measurement && item.measurement.weight;
+        return {
+          sku: v.sku, name: prod.hasOnlyDefaultVariant || !v.title ? prod.title : `${prod.title} - ${v.title}`, barcode: v.barcode || '',
+          weight_g: w && w.value && GRAMS[w.unit] ? Number(w.value) * GRAMS[w.unit] : null,
+          skip: item.requiresShipping === false || !!prod.isGiftCard || prod.status === 'ARCHIVED',
+        };
+      });
+      const info = conn.pageInfo || {};
+      return { products, nextPage: info.hasNextPage ? info.endCursor : null };
+    },
+
     async fulfill(f) {
       const data = await graphql('fulfillment.orders', FULFILLMENT_ORDERS_QUERY, { id: f.remoteId });
       if (!data.order) throw new WebshopError('A rendelés nem található a Shopifyban.', { kind: 'data', status: 404 });

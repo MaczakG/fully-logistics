@@ -10,6 +10,12 @@
 //   their products, country and currency in one call). No documented sort order, so the engine
 //   pages through the whole window before it moves the cursor.
 // Statuses: orderStatus links; names come from /orderStatusDescriptions.
+// Articles: GET /productExtend?full=1&page=&limit=200: every product (a variant is a product of its
+//   own with its own SKU); the Hungarian name from productDescriptions (language "hu" from /languages);
+//   EAN: gtin; weight and size with their units (weightUnit, volumeUnit: the unit from
+//   /weightClassDescriptions and /lengthClassDescriptions; kg and cm if they cannot be read).
+//   Products that cannot be delivered (shipped = 0) are left out. Scopes: product.product:read,
+//   localization.weightUnit:read, localization.lengthUnit:read, localization.language:read.
 // Fulfilment: PUT /orders/{id} { orderStatus: { id } }. The public API has no tracking number field;
 //   optionally the tracking number is appended to the order comment.
 
@@ -19,10 +25,15 @@ import {
 } from './common.js';
 
 const PER_PAGE = 50;
+const PRODUCTS_PER_PAGE = 200;
+const GRAMS = { kg: 1000, g: 1, dkg: 10, lb: 453.59237, lbs: 453.59237, oz: 28.349523 };
+const CMS = { m: 100, cm: 1, mm: 0.1, in: 2.54 };
+// the last part of a resource link ("https://x.api2.myshoprenter.hu/api/weightClasses/abc" -> "abc")
+const linkId = (l) => String((l && (l.href || l.id)) || '').split('?')[0].replace(/\/+$/, '').split('/').pop();
 
 export const credentialFields = [
   { key: 'client_id', label: 'API kliens azonosító (Client ID)', type: 'text', required: true,
-    help: 'A bolt adminjában: Beállítások > API beállítások, egyedi API kliens. Jogosultságok: rendelések olvasása és írása, rendelési állapotok olvasása.' },
+    help: 'A bolt adminjában: Beállítások > API beállítások, egyedi API kliens. Jogosultságok: rendelések olvasása és írása, rendelési állapotok olvasása, a cikkek átvételéhez termékek, súly- és hosszmértékegységek, nyelvek olvasása.' },
   { key: 'client_secret', label: 'API kliens titkos kulcs (Client secret)', type: 'password', required: true, help: 'Az API kliens létrehozásakor kapott titkos kulcs.' },
 ];
 
@@ -200,7 +211,52 @@ export function connect({ shopUrl, credentials = {}, settings, http, tokens }) {
     return remoteOrder(base, { input, lines, problems });
   }
 
+  // Units by class id and the Hungarian language id, read once; unreadable: kg, cm, the first name.
+  let lookups = null;
+  async function productLookups() {
+    if (lookups) return lookups;
+    lookups = { weight: new Map(), length: new Map(), hu: '' };
+    const read = async (action, path) => {
+      const res = await request(action, path, { query: { full: '1', limit: '200' }, allow: [400, 403, 404] });
+      return res.status >= 200 && res.status < 300 && res.data && Array.isArray(res.data.items) ? res.data.items : [];
+    };
+    for (const d of await read('weight.units', '/weightClassDescriptions')) lookups.weight.set(linkId(d.weightClass), String(d.unit || '').toLowerCase());
+    for (const d of await read('length.units', '/lengthClassDescriptions')) lookups.length.set(linkId(d.lengthClass), String(d.unit || '').toLowerCase());
+    const hu = (await read('languages', '/languages')).find((l) => String(l.code).toLowerCase() === 'hu');
+    lookups.hu = hu ? linkId(hu) : '';
+    return lookups;
+  }
+  const num = (v) => (v == null || v === '' ? null : Number(String(v).replace(',', '.')));
+
   return {
+    async listProducts({ page }) {
+      const p = Number(page) || 0;
+      const look = await productLookups();
+      const res = await request('products.list', '/productExtend', { query: { full: '1', limit: String(PRODUCTS_PER_PAGE), page: String(p) }, allow: [400] });
+      if (res.status === 400) {
+        const msg = res.data && typeof res.data === 'object' ? JSON.stringify(res.data) : res.text;
+        if (/40008|page not found/i.test(msg)) return { products: [], nextPage: null };
+        throw new WebshopError(`Shoprenter hiba (400): ${excerpt(msg, 200)}`, { status: 400 });
+      }
+      const items = Array.isArray(res.data.items) ? res.data.items : [];
+      const products = items.map((o) => {
+        const descs = Array.isArray(o.productDescriptions) ? o.productDescriptions : [];
+        const desc = descs.find((d) => look.hu && linkId(d.language) === look.hu) || descs[0] || {};
+        const gram = GRAMS[look.weight.get(linkId(o.weightUnit))] || 1000;
+        const cm = CMS[look.length.get(linkId(o.volumeUnit))] || 1;
+        const w = num(o.weight);
+        return {
+          sku: o.sku, name: desc.name || o.sku, barcode: o.gtin || '',
+          weight_g: w ? w * gram : null,
+          length_cm: num(o.length) ? num(o.length) * cm : null, width_cm: num(o.width) ? num(o.width) * cm : null, height_cm: num(o.height) ? num(o.height) * cm : null,
+          skip: String(o.shipped) === '0',
+        };
+      });
+      const pageCount = Number(res.data.pageCount);
+      const hasNext = res.data.next ? true : Number.isFinite(pageCount) && p + 1 < pageCount;
+      return { products, nextPage: hasNext && items.length ? p + 1 : null };
+    },
+
     async test() {
       await request('statuses.test', '/orderStatuses', { query: { page: '0', limit: '1' } });
       return `Kapcsolat rendben: ${shop} (Shoprenter).`;
