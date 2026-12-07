@@ -39,55 +39,57 @@
     { key: 'settings', route: 'beallitasok', label: 'Beállítások', roles: LEADS },
   ];
   // The main menus and their entries; an entry opens a page (path) of a module (key). An entry may
-  // narrow the module's roles.
+  // narrow the module's roles; perm: the right it needs (the area's Megtekintés, lib/perm.js).
   const MENU = [
     // the client portal opens here
     { title: 'Áttekintés', items: [
-      { key: 'overview', path: 'attekintes', label: 'Áttekintés' },
+      { key: 'overview', path: 'attekintes', label: 'Áttekintés', perm: 'overview.view' },
     ] },
     { title: 'Teendők', items: [
-      { key: 'todos', path: 'teendok', label: 'Teendők' },
+      { key: 'todos', path: 'teendok', label: 'Teendők', perm: 'todos.view' },
       // the client's instructions and complaints (utasítások és reklamációk)
-      { key: 'requests', path: 'keresek', label: 'Kérések' },
+      { key: 'requests', path: 'keresek', label: 'Kérések', perm: 'requests.view' },
     ] },
     { title: 'Folyamatok', items: [
-      { key: 'receipts', path: 'atvetelek', label: 'Átvételek' },
-      { key: 'putaway', path: 'betarolas', label: 'Betárolás' },
-      { key: 'orders', path: 'rendelesek', label: 'Rendelések' },
-      { key: 'picking', path: 'kiszedes', label: 'Kiszedés' },
-      { key: 'picking', path: 'kiszedes/rekeszek', label: 'Rekeszek' },
-      { key: 'handovers', path: 'atadasok', label: 'Átadások' },
-      { key: 'returns', path: 'visszaruk', label: 'Visszáruk' },
-      { key: 'transfers', path: 'attar', label: 'Áttárolás' },
+      { key: 'receipts', path: 'atvetelek', label: 'Átvételek', perm: 'receipts.view' },
+      { key: 'putaway', path: 'betarolas', label: 'Betárolás', perm: 'putaway.view' },
+      { key: 'orders', path: 'rendelesek', label: 'Rendelések', perm: 'orders.view' },
+      { key: 'picking', path: 'kiszedes', label: 'Kiszedés', perm: 'picking.view' },
+      { key: 'picking', path: 'kiszedes/rekeszek', label: 'Rekeszek', perm: 'picking.view' },
+      { key: 'handovers', path: 'atadasok', label: 'Átadások', perm: 'handovers.view' },
+      { key: 'returns', path: 'visszaruk', label: 'Visszáruk', perm: 'returns.view' },
+      { key: 'transfers', path: 'attar', label: 'Áttárolás', perm: 'transfers.view' },
     ] },
     { title: 'Készlet', items: [
-      { key: 'stock', path: 'keszlet', label: 'Készlet' },
+      { key: 'stock', path: 'keszlet', label: 'Készlet', perm: 'stock.view' },
       // the client plans its reorders from what went out lately
-      { key: 'stock', path: 'keszlet/utanrendeles', label: 'Utánrendelés', roles: ['client'] },
-      { key: 'history', path: 'rendelestortenet', label: 'Rendeléstörténet' },
-      { key: 'stock', path: 'keszlet/szkennelesek', label: 'Szkennelésnapló', roles: LEADS },
+      { key: 'stock', path: 'keszlet/utanrendeles', label: 'Utánrendelés', roles: ['client'], perm: 'stock.view' },
+      { key: 'history', path: 'rendelestortenet', label: 'Rendeléstörténet', perm: 'history.view' },
+      { key: 'stock', path: 'keszlet/szkennelesek', label: 'Szkennelésnapló', roles: LEADS, perm: 'scans.view' },
     ] },
     { title: 'Számlázás', items: [
-      { key: 'billing', path: 'szamlazas', label: 'Számlázás' },
+      { key: 'billing', path: 'szamlazas', label: 'Számlázás', perm: 'billing.view' },
     ] },
     { title: 'Költségek', items: [
-      { key: 'costs', path: 'koltsegek', label: 'Költségek' },
+      { key: 'costs', path: 'koltsegek', label: 'Költségek', perm: 'costs.view' },
     ] },
     { title: 'Törzsadatok', items: [
-      { key: 'masterdata', path: 'torzsadatok/ugyfelek', label: 'Ügyfelek', roles: LEADS },
+      { key: 'masterdata', path: 'torzsadatok/ugyfelek', label: 'Ügyfelek', roles: LEADS, perm: 'clients.view' },
       // the client keeps its own article master (cikktörzs) here
-      { key: 'masterdata', path: 'torzsadatok/cikkek', label: 'Cikkek' },
-      { key: 'masterdata', path: 'torzsadatok/helyek', label: 'Helyek', roles: LEADS },
-      { key: 'masterdata', path: 'torzsadatok/helytipusok', label: 'Helytípusok', roles: LEADS },
-      { key: 'masterdata', path: 'torzsadatok/csomagoloanyagok', label: 'Csomagolóanyagok', roles: LEADS },
+      { key: 'masterdata', path: 'torzsadatok/cikkek', label: 'Cikkek', perm: 'products.view' },
+      { key: 'masterdata', path: 'torzsadatok/helyek', label: 'Helyek', roles: LEADS, perm: 'locations.view' },
+      { key: 'masterdata', path: 'torzsadatok/helytipusok', label: 'Helytípusok', roles: LEADS, perm: 'location_types.view' },
+      { key: 'masterdata', path: 'torzsadatok/csomagoloanyagok', label: 'Csomagolóanyagok', roles: LEADS, perm: 'packaging.view' },
     ] },
     { title: 'Beállítások', items: [
-      { key: 'settings', path: 'beallitasok/felhasznalok', label: 'Felhasználók' },
-      { key: 'settings', path: 'beallitasok/altalanos', label: 'Általános', roles: ['admin'] },
-      { key: 'settings', path: 'beallitasok/webshopok', label: 'Webshop kapcsolatok' },
-      { key: 'settings', path: 'beallitasok/futarok', label: 'Futárszolgálatok' },
-      { key: 'settings', path: 'beallitasok/emailek', label: 'Kimenő e-mailek' },
-      { key: 'billing', path: 'szamlazas/beallitasok', label: 'Számlázás (Billingo)', roles: ['admin'] },
+      { key: 'settings', path: 'beallitasok/felhasznalok', label: 'Felhasználók', perm: 'users.view' },
+      // the roles and their rights (jogosultság mátrix)
+      { key: 'settings', path: 'beallitasok/jogosultsagok', label: 'Jogosultságok', roles: ['admin'], perm: 'roles.view' },
+      { key: 'settings', path: 'beallitasok/altalanos', label: 'Általános', roles: ['admin'], perm: 'settings.view' },
+      { key: 'settings', path: 'beallitasok/webshopok', label: 'Webshop kapcsolatok', perm: 'webshops.view' },
+      { key: 'settings', path: 'beallitasok/futarok', label: 'Futárszolgálatok', perm: 'couriers.view' },
+      { key: 'settings', path: 'beallitasok/emailek', label: 'Kimenő e-mailek', perm: 'emails.view' },
+      { key: 'billing', path: 'szamlazas/beallitasok', label: 'Számlázás (Billingo)', roles: ['admin'], perm: 'billing_settings.view' },
     ] },
   ];
   const ENTRIES = MENU.flatMap((g) => g.items.map((i) => ({ ...i, group: g.title })));
@@ -98,8 +100,13 @@
   FL.role = () => (FL.state.me ? FL.state.me.user.role.key : '');
   FL.allowed = (roles) => roles.includes(FL.role());
   FL.isLead = () => FL.allowed(LEADS);
+  // A right of the user's role ("area.action", Beállítások > Jogosultságok); several: any of them.
+  FL.can = (...perms) => {
+    const mine = FL.state.me ? FL.state.me.user.permissions || [] : [];
+    return perms.some((p) => mine.includes(p));
+  };
   const moduleOf = (key) => MODULES.find((m) => m.key === key);
-  const entryAllowed = (i) => FL.allowed(i.roles || moduleOf(i.key).roles);
+  const entryAllowed = (i) => FL.allowed(i.roles || moduleOf(i.key).roles) && (!i.perm || FL.can(i.perm));
 
   // Handheld (kézi eszköz): the operator always; a lead who switched to it; anyone on a phone.
   const pdaQuery = window.matchMedia('(max-width: 640px)');

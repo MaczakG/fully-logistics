@@ -1,5 +1,5 @@
-/* Beállítások (#/beallitasok/...): Felhasználók (four roles, the client of a portal user, the
-   "Szabad áttárolás" right), Általános (company, 14:00 cut-off, putaway hours, the two buttons of
+/* Beállítások (#/beallitasok/...): Felhasználók (role, the client of a portal user, the
+   "Szabad áttárolás" right), Jogosultságok (the roles and their rights as a matrix), Általános (company, 14:00 cut-off, putaway hours, the two buttons of
    VR7, how often the articles come from the webshops), Kimenő e-mailek (ÁT9, VR8); other files
    add sections with FL.settingsSection. */
 (() => {
@@ -12,9 +12,10 @@
     const q = ctx.query.get('q') || '';
     const role = ctx.query.get('role') || '';
     const [{ items }, clients] = await Promise.all([api.get('/api/users', { q, role }), ui.clientOptions()]);
-    const roles = FL.state.meta.roles;
+    const { roles, roleBases } = FL.state.meta;
     const isAdmin = FL.role() === 'admin';
-    const roleOptions = Object.entries(roles).filter(([k]) => isAdmin || k !== 'admin');
+    // a role built on the administrator only an administrator gives
+    const roleOptions = Object.entries(roles).filter(([k]) => isAdmin || roleBases[k] !== 'admin');
     const columns = [
       { key: 'name', label: 'Név', render: (u) => html`<button class="link-btn" type="button" data-action="edit" data-id="${u.id}">${u.name}</button>` },
       { key: 'email', label: 'E-mail' },
@@ -39,13 +40,18 @@
         ${ui.field({ name: 'name', label: 'Név', required: true, value: u ? u.name : '' })}
         ${ui.field({ name: 'email', label: 'E-mail (belépési név)', type: 'email', required: true, value: u ? u.email : '' })}
         ${ui.field({ name: 'role', label: 'Szerepkör', type: 'select', required: true, value: u ? u.role : 'operator', options: roleOptions })}
-        ${ui.field({ name: 'client_id', label: 'Ügyfél (ügyfélportál felhasználónál)', type: 'select', value: u ? u.client_id : '', placeholder: 'Nincs', options: clients })}
+        ${ui.field({ name: 'client_id', label: 'Ügyfél (az ügyfélportálon ezt látja)', type: 'select', value: u ? u.client_id : '', placeholder: 'Nincs', options: clients })}
         ${ui.field({ name: 'phone', label: 'Telefon', optional: true, value: u ? u.phone : '' })}
         ${ui.field({ name: 'free_transfer', label: 'Szabad áttárolás joga', type: 'checkbox', value: u ? u.free_transfer : false, span: 'all' })}
         ${ui.field({ name: 'active', label: 'Aktív', type: 'checkbox', value: u ? u.active : true, span: 'all' })}
       </div>
       ${u ? html`<div class="actions"><button class="btn" type="button" data-reset>${FL.icon('key')}Új ideiglenes jelszó</button></div>` : ''}`,
       onOpen: (dlg) => {
+        // the client only for a role built on the client (portal)
+        const clientField = dlg.form.client_id.closest('.field');
+        const showClient = () => { clientField.hidden = roleBases[dlg.form.role.value] !== 'client'; };
+        dlg.form.role.addEventListener('change', showClient);
+        showClient();
         const reset = dlg.form.querySelector('[data-reset]');
         if (reset) {
           reset.addEventListener('click', () => ui.run(reset, async () => {
@@ -57,7 +63,7 @@
       },
       onSubmit: async (form) => {
         const v = ui.formValues(form);
-        v.client_id = v.client_id ? Number(v.client_id) : null;
+        v.client_id = v.client_id && roleBases[v.role] === 'client' ? Number(v.client_id) : null;
         if (u) {
           await api.patch(`/api/users/${u.id}`, v);
           ui.toast('Felhasználó mentve.', 'ok');
@@ -88,6 +94,130 @@
       edit: (el) => dialog(items.find((u) => u.id === Number(el.dataset.id))),
       export: () => ui.exportCsv('felhasznalok', columns, items),
     });
+  }
+
+  /* Jogosultságok: the roles as columns, the rights (areas × actions) as rows; a tick saves at once.
+     A role is built on a built-in one (its face: desktop, handheld, portal, and the most it can
+     reach); the administrator's column is fixed. An action needs the area's Megtekintés. */
+  async function rolesPage(root, ctx) {
+    let d = await api.get('/api/roles');
+    const reachable = (role, key) => d.reach[role.base].includes(key);
+    const refreshMeta = async () => { FL.state.meta = await api.get('/api/meta'); };
+    const cell = (role, a, area) => {
+      if (!reachable(role, a.key)) return html`<td class="perm-na" title="${role.base_name} alapon nem érhető el"></td>`;
+      const view = `${area.key}.view`;
+      const needsView = a.key !== view && reachable(role, view) && !role.rights.includes(view);
+      const on = role.rights.includes(a.key);
+      const title = role.locked ? 'Az adminisztrátor mindenhez hozzáfér.' : needsView ? 'Előbb a Megtekintést kapcsold be.' : `${role.name}: ${area.label}, ${a.label}`;
+      return html`<td class="perm-cell"><input type="checkbox" data-role="${role.id}" data-perm="${a.key}" title="${title}" aria-label="${role.name}: ${area.label}, ${a.label}"
+        ${on && !needsView ? FL.raw('checked') : ''} ${role.locked || needsView ? FL.raw('disabled') : ''}></td>`;
+    };
+    const matrix = () => {
+      let group = '';
+      const rows = [];
+      for (const area of d.catalogue) {
+        if (area.group !== group) {
+          group = area.group;
+          rows.push(html`<tr class="perm-group"><th scope="rowgroup" colspan="${d.items.length + 1}">${group}</th></tr>`);
+        }
+        area.actions.forEach((a, i) => rows.push(html`<tr ${i === 0 ? FL.raw('class="perm-area"') : ''}>
+          <th scope="row">${i === 0 ? html`<b>${area.label}</b> <span class="muted">${a.label}</span>` : html`<span class="perm-action">${a.label}</span>`}</th>
+          ${d.items.map((role) => cell(role, a, area))}</tr>`));
+      }
+      return html`<div class="table-wrap perm-wrap"><table class="table perm-matrix">
+        <caption class="visually-hidden">Jogosultság mátrix</caption>
+        <thead><tr><th scope="col">Jogosultság</th>${d.items.map((role) => html`<th scope="col" class="perm-role">${role.name}<span class="sub">${role.builtin ? 'beépített' : `${role.base_name} alapon`}</span></th>`)}</tr></thead>
+        <tbody>${rows}</tbody></table></div>`;
+    };
+    const roleCols = [
+      { key: 'name', label: 'Szerepkör', render: (x) => (x.locked ? x.name : html`<button class="link-btn" type="button" data-action="edit" data-id="${x.id}">${x.name}</button>`) },
+      { key: 'base_name', label: 'Alap (felület)', render: (x) => (x.builtin ? 'beépített' : x.base_name) },
+      { key: 'description', label: 'Leírás', cls: 'cap-m' },
+      { key: 'rights', label: 'Jogok', align: 'num', render: (x) => `${fmt.int(x.rights.length)} / ${fmt.int(d.reach[x.base].length)}` },
+      { key: 'users', label: 'Felhasználók', align: 'num', render: (x) => (x.users ? html`<a href="${BASE}/felhasznalok${FL.qs({ role: x.key })}">${fmt.int(x.users)}</a>` : '0') },
+    ];
+    const draw = () => {
+      const open = root.querySelector('[data-tabs] [role="tab"][aria-selected="true"]');
+      root.innerHTML = String(html`
+        ${ui.pageHead({ title: 'Jogosultságok', actions: html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>
+          <button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új szerepkör</button>` })}
+        ${ui.notice('Egy szerepkör a beépített alapjától kapja a felületet (asztali, kézi eszköz, ügyfélportál) és azt, amit legfeljebb elérhet. A pipa azonnal ment, és a szerepkör felhasználóinál a következő lépéstől érvényes. Egy terület műveletei csak a Megtekintéssel működnek. Az adminisztrátor mindenhez hozzáfér.', 'info')}
+        ${ui.tabPanels([
+          { key: 'matrix', label: 'Jogosultság mátrix', body: matrix() },
+          { key: 'roles', label: 'Szerepkörök', count: d.items.length, body: ui.table({ caption: 'Szerepkörök', rows: d.items, columns: roleCols }) },
+        ], 'Jogosultságok', { active: open ? open.id.replace(/^tab-/, '') : 'matrix' })}`);
+    };
+    const roleDialog = (role) => ui.dialog({
+      title: role ? role.name : 'Új szerepkör',
+      submitLabel: 'Mentés',
+      body: html`<div class="form-grid">
+        ${ui.field({ name: 'name', label: 'Név', required: true, value: role ? role.name : '', span: 'all', ...(role && role.builtin ? { hint: 'A beépített szerepkör neve nem módosítható.' } : {}) })}
+        ${role ? '' : ui.field({ name: 'base', label: 'Alap (felület és a legtöbb, amit elérhet)', type: 'select', required: true, value: 'operator', options: Object.entries(d.bases) })}
+        ${role ? '' : ui.field({ name: 'copy_from', label: 'Kezdő jogok', type: 'select', value: 'operator', placeholder: 'Egyik sem (mindent én kapcsolok be)',
+    options: d.items.map((x) => [x.key, `mint a(z) ${x.name}`]) })}
+        ${ui.field({ name: 'description', label: 'Leírás', type: 'textarea', optional: true, value: role ? role.description : '', span: 'all' })}
+      </div>`,
+      actions: role && !role.builtin ? [{ key: 'delete', label: 'Törlés', tone: 'danger', left: true, icon: 'trash', run: async () => {
+        if (!(await ui.confirm({ title: `${role.name} törlése`, text: role.users ? `${role.users} felhasználó ezt használja: előbb tedd át őket egy másik szerepkörbe.` : 'A szerepkör törlődik.', confirmLabel: 'Törlés', tone: 'danger' }))) return false;
+        await api.del(`/api/roles/${role.id}`);
+        d = await api.get('/api/roles');
+        await refreshMeta();
+        draw();
+        ui.toast('Szerepkör törölve.', 'ok');
+        return true;
+      } }] : [],
+      onOpen: (dlg) => {
+        if (role && role.builtin) dlg.form.name.disabled = true;
+        // the starting rights follow the base unless chosen
+        if (!role) dlg.form.base.addEventListener('change', () => { dlg.form.copy_from.value = dlg.form.base.value; });
+      },
+      onSubmit: async (form) => {
+        const v = ui.formValues(form);
+        if (role) {
+          await api.patch(`/api/roles/${role.id}`, role.builtin ? { description: v.description } : { name: v.name, description: v.description });
+        } else {
+          await api.post('/api/roles', { name: v.name, base: v.base, copy_from: v.copy_from || '', description: v.description || '' });
+        }
+        d = await api.get('/api/roles');
+        await refreshMeta();
+        draw();
+        ui.toast(role ? 'Szerepkör mentve.' : 'Szerepkör létrehozva: a mátrixban állíthatod a jogait.', 'ok');
+        return true;
+      },
+    });
+    draw();
+    root.addEventListener('change', async (e) => {
+      const box = e.target.closest('input[data-perm]');
+      if (!box) return;
+      const role = d.items.find((x) => x.id === Number(box.dataset.role));
+      box.disabled = true;
+      try {
+        const saved = await api.patch(`/api/roles/${role.id}`, { permissions: { [box.dataset.perm]: box.checked } });
+        Object.assign(role, saved);
+        if (role.key === FL.state.me.user.role.code) FL.state.me = await api.get('/api/me');
+      } catch (err) {
+        ui.toast(err.message, 'danger');
+      }
+      const y = root.querySelector('.perm-wrap') ? root.querySelector('.perm-wrap').scrollLeft : 0;
+      draw();
+      const wrap = root.querySelector('.perm-wrap');
+      if (wrap) wrap.scrollLeft = y;
+      const again = root.querySelector(`input[data-role="${role.id}"][data-perm="${box.dataset.perm}"]`);
+      if (again && !again.disabled) again.focus();
+    });
+    ui.bind(root, {
+      new: () => roleDialog(null),
+      edit: (el) => roleDialog(d.items.find((x) => x.id === Number(el.dataset.id))),
+      export: () => {
+        const cols = [{ key: 'perm', label: 'Jogosultság' }, ...d.items.map((role) => ({ key: role.key, label: role.name }))];
+        const rows = d.catalogue.flatMap((area) => area.actions.map((a) => ({
+          perm: `${area.label}: ${a.label}`,
+          ...Object.fromEntries(d.items.map((role) => [role.key, !reachable(role, a.key) ? '' : role.rights.includes(a.key) ? 'igen' : 'nem'])),
+        })));
+        ui.exportCsv('jogosultsagok', cols, rows);
+      },
+    });
+    return null;
   }
 
   async function general(root) {
@@ -158,6 +288,7 @@
       const [section] = ctx.params;
       if (extra[section]) return extra[section](root, ctx);
       if (section === 'altalanos') return general(root, ctx);
+      if (section === 'jogosultsagok') return rolesPage(root, ctx);
       root.classList.add('list-page');
       if (section === 'emailek') return emails(root, ctx);
       return users(root, ctx);

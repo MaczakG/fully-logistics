@@ -9,15 +9,18 @@
 //   name from the x-device header, for the scan log), ctx.body() (parsed JSON body, cached),
 //   ctx.waitUntil(promise)
 // A route lists the roles that may call it ({ roles: [...] }, lib/perm.js); without it, staff only.
+// On top of that the user's role needs the route's right (lib/perm.js ROUTE_PERMS, the Jogosultság mátrix).
 
 import { Router } from './lib/router.js';
 import { HttpError, errorResponse, forbidden, json, notFound, readJson, unauthorized } from './lib/http.js';
 import { loadSession } from './lib/auth.js';
-import { STAFF, need } from './lib/perm.js';
+import { STAFF, indexRoutes, need, needRight } from './lib/perm.js';
 import { registerAll } from './routes/index.js';
 import { scheduled } from './cron.js';
 
 const app = registerAll(new Router());
+const unmapped = indexRoutes(app.routes);
+if (unmapped.length) console.warn(`Routes without a right in lib/perm.js ROUTE_PERMS: ${unmapped.join(', ')}`);
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -42,7 +45,10 @@ async function run(router, ctx, method, path) {
   if (hit.allowed) throw new HttpError(405, 'Ez a metódus itt nem használható.', 'method_not_allowed');
   ctx.params = hit.params;
   const { opts, handler } = hit.route;
-  if (!opts.public) need(ctx, opts.roles || STAFF);
+  if (!opts.public) {
+    need(ctx, opts.roles || STAFF);
+    needRight(ctx, hit.route.perm);
+  }
   const out = await handler(ctx);
   return out instanceof Response ? out : json(out ?? { ok: true });
 }

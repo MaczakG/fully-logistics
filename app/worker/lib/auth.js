@@ -8,6 +8,7 @@
 
 import { all, first, run } from './db.js';
 import { nowIso } from './time.js';
+import { rightsOf } from './perm.js';
 
 export const COOKIE = 'fl_app_session';
 const ITERATIONS = 100000;
@@ -115,7 +116,7 @@ export async function loadSession(env, req) {
     env.DB,
     `SELECT s.token_hash, s.created_at AS session_created, s.expires_at, s.last_seen_at,
             u.id, u.email, u.name, u.phone, u.active, u.must_change_password, u.password_changed_at, u.role_id, u.client_id, u.free_transfer,
-            r.name AS role_name, r.key AS role_key
+            r.name AS role_name, r.key AS role_code, r.base AS role_base, r.permissions AS role_permissions
      FROM sessions s JOIN users u ON u.id = s.user_id JOIN roles r ON r.id = u.role_id
      WHERE s.token_hash = ?`,
     hash,
@@ -137,9 +138,12 @@ export async function loadSession(env, req) {
     name: row.name,
     phone: row.phone,
     role_id: row.role_id,
-    role_key: row.role_key,
+    // the built-in role it is (or is built on): the face and the role lists of the routes
+    role_key: row.role_base || row.role_code,
+    role_code: row.role_code,
     role_name: row.role_name,
-    is_admin: row.role_key === 'admin',
+    rights: rightsOf({ key: row.role_code, base: row.role_base, permissions: row.role_permissions }),
+    is_admin: row.role_code === 'admin',
     client_id: row.client_id,
     free_transfer: !!row.free_transfer,
     must_change_password: !!row.must_change_password,

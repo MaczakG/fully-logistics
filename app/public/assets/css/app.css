@@ -649,3 +649,20 @@ dialog.camscan::backdrop { background: #000; }
   .label__line { font-size: 8pt; }
   .label__flag { font-size: 14pt; font-weight: bold; border: 0.6mm solid #000; padding: 0.5mm 2mm; display: inline-block; }
 }
+
+/* Jogosultság mátrix (Beállítások > Jogosultságok): the rights as rows, the roles as columns; the
+   first column and the head stay in view. */
+.perm-wrap { max-height: calc(100vh - 16rem); overflow: auto; }
+.perm-matrix thead th { position: sticky; top: 0; z-index: 2; }
+.perm-matrix th[scope="row"], .perm-matrix thead th:first-child { position: sticky; left: 0; z-index: 1; min-width: 20rem; max-width: 26rem; white-space: normal; background: #fff; font-weight: 400; }
+.perm-matrix thead th:first-child { z-index: 3; background: var(--head); }
+.perm-matrix .perm-role { text-align: center; white-space: normal; min-width: 7rem; }
+.perm-matrix .perm-role .sub { display: block; font-weight: 400; font-size: 0.6875rem; }
+.perm-matrix .perm-group th { position: sticky; left: 0; background: var(--side); color: var(--text-3); font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.perm-matrix .perm-area th, .perm-matrix .perm-area td { border-top: 1px solid var(--line); }
+.perm-matrix .perm-action { padding-left: 1rem; display: inline-block; }
+.perm-matrix .perm-cell { text-align: center; }
+.perm-matrix .perm-cell input { width: 1rem; height: 1rem; margin: 0; cursor: pointer; }
+.perm-matrix .perm-cell input:disabled { cursor: not-allowed; }
+.perm-matrix .perm-na, .perm-matrix tbody tr:hover td.perm-na { background: repeating-linear-gradient(135deg, #fff 0 4px, var(--line-soft) 4px 5px); }
+.perm-matrix tbody tr:hover th[scope="row"], .perm-matrix tbody tr:hover td { background-color: var(--hover); }

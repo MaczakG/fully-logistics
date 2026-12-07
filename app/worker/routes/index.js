@@ -18,8 +18,9 @@ import * as billing from './billing.js';
 import * as drafts from './drafts.js';
 import * as portal from './portal.js';
 import * as requests from './requests.js';
+import * as roles from './roles.js';
 
-const MODULES = [core, users, masterdata, admin, receiving, putaway, orders, picking, packing, couriers, returns, transfers, history, notifications, billing, drafts, portal, requests];
+const MODULES = [core, users, masterdata, admin, receiving, putaway, orders, picking, packing, couriers, returns, transfers, history, notifications, billing, drafts, portal, requests, roles];
 
 export function registerAll(router) {
   for (const m of MODULES) m.register(router);

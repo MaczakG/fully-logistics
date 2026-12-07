@@ -6,7 +6,7 @@ import { validate } from '../lib/validate.js';
 import {
   checkLogin, clearCookie, createSession, destroySession, hashPassword, passwordExpired, passwordProblem, safeEqual, userCount, verifyPassword,
 } from '../lib/auth.js';
-import { EVERYONE, ROLES } from '../lib/perm.js';
+import { EVERYONE } from '../lib/perm.js';
 import * as C from '../lib/constants.js';
 import { audit } from '../lib/audit.js';
 import { sendDocument } from '../lib/files.js';
@@ -20,7 +20,9 @@ async function me(ctx) {
   return {
     user: {
       id: u.id, email: u.email, name: u.name, phone: u.phone,
-      role: { id: u.role_id, key: u.role_key, name: u.role_name, is_admin: u.is_admin },
+      // key: the built-in role it is built on (the face: desktop, handheld, portal); code: its own key
+      role: { id: u.role_id, key: u.role_key, code: u.role_code, name: u.role_name, is_admin: u.is_admin },
+      permissions: [...(u.rights || [])],
       client, free_transfer: u.free_transfer, must_change_password: u.must_change_password, password_expired: !!u.password_expired,
     },
     company: { name: company.name || 'Fully Logistics' },
@@ -142,31 +144,37 @@ export function register(r) {
     };
   }, { roles: EVERYONE });
 
-  r.get('/api/meta', () => ({
-    roles: ROLES,
-    statuses: C.STATUSES,
-    locationKinds: C.LOCATION_KINDS,
-    unitTypes: C.UNIT_TYPES,
-    storageModes: C.STORAGE_MODES,
-    barcodeTypes: C.BARCODE_TYPES,
-    productImportColumns: C.PRODUCT_IMPORT_COLUMNS.map((c) => c[1]),
-    issueTypes: C.ISSUE_TYPES,
-    packagingKinds: C.PACKAGING_KINDS,
-    carriers: C.CARRIERS,
-    webshopPlatforms: C.WEBSHOP_PLATFORMS,
-    movementReasons: C.MOVEMENT_REASONS,
-    feeItems: C.FEE_ITEMS,
-    correction: C.CORRECTION,
-    currencies: C.CURRENCIES,
-    fxRateTypes: C.FX_RATE_TYPES,
-    fxInvoiceHour: C.FX_INVOICE_HOUR,
-    notifications: C.NOTIFICATIONS,
-    frequencies: C.FREQUENCIES,
-    reportFormats: C.REPORT_FORMATS,
-    todoKinds: C.TODO_KINDS,
-    returnReasons: C.RETURN_REASONS,
-    requestKinds: C.REQUEST_KINDS,
-  }), { roles: EVERYONE });
+  r.get('/api/meta', async (ctx) => {
+    // the roles (built-in first, then the administrator's own) and what each is built on
+    const roles = await all(ctx.env.DB, `SELECT key, name, base FROM roles ORDER BY CASE key WHEN 'admin' THEN 0 WHEN 'shift_lead' THEN 1
+      WHEN 'operator' THEN 2 WHEN 'client' THEN 3 ELSE 4 END, name`);
+    return {
+      roles: Object.fromEntries(roles.map((x) => [x.key, x.name])),
+      roleBases: Object.fromEntries(roles.map((x) => [x.key, x.base || x.key])),
+      statuses: C.STATUSES,
+      locationKinds: C.LOCATION_KINDS,
+      unitTypes: C.UNIT_TYPES,
+      storageModes: C.STORAGE_MODES,
+      barcodeTypes: C.BARCODE_TYPES,
+      productImportColumns: C.PRODUCT_IMPORT_COLUMNS.map((c) => c[1]),
+      issueTypes: C.ISSUE_TYPES,
+      packagingKinds: C.PACKAGING_KINDS,
+      carriers: C.CARRIERS,
+      webshopPlatforms: C.WEBSHOP_PLATFORMS,
+      movementReasons: C.MOVEMENT_REASONS,
+      feeItems: C.FEE_ITEMS,
+      correction: C.CORRECTION,
+      currencies: C.CURRENCIES,
+      fxRateTypes: C.FX_RATE_TYPES,
+      fxInvoiceHour: C.FX_INVOICE_HOUR,
+      notifications: C.NOTIFICATIONS,
+      frequencies: C.FREQUENCIES,
+      reportFormats: C.REPORT_FORMATS,
+      todoKinds: C.TODO_KINDS,
+      returnReasons: C.RETURN_REASONS,
+      requestKinds: C.REQUEST_KINDS,
+    };
+  }, { roles: EVERYONE });
 
   // ---------------------------------------------------------------- lookups for pickers
   r.get('/api/lookup/clients', async (ctx) => ({
@@ -184,7 +192,7 @@ export function register(r) {
   });
 
   r.get('/api/lookup/users', async (ctx) => ({
-    items: await all(ctx.env.DB, "SELECT u.id, u.name FROM users u JOIN roles r ON r.id = u.role_id WHERE u.active = 1 AND r.key <> 'client' ORDER BY u.name"),
+    items: await all(ctx.env.DB, "SELECT u.id, u.name FROM users u JOIN roles r ON r.id = u.role_id WHERE u.active = 1 AND r.base <> 'client' ORDER BY u.name"),
   }));
 
   // ---------------------------------------------------------------- documents (client users: their own)
