@@ -1,4 +1,4 @@
-/* Készlet (#/keszlet): stock by location, what waits for putaway; Szkennelésnapló
+/* Készlet (#/keszlet): stock by location (what waits for putaway is on Betárolás); Szkennelésnapló
    (#/keszlet/szkennelesek): every scan (0. Naplózás). The movements are on their documents
    (Rendeléstörténet, views/history.js) and on the article's page.
    On the client portal: its stock per article (free, reserved, quarantine, incoming, expiry, what
@@ -46,7 +46,6 @@
         ${ui.field({ name: 'kind', label: 'Helytípus', type: 'select', value: kind, placeholder: 'Mind', options: Object.entries(FL.state.meta.locationKinds) })}
         ${ui.searchButtons(q || clientId || status || kind ? { href: '#/keszlet' } : {})}
       </form>
-      ${data.waiting.length ? ui.notice(html`<p><b>${fmt.int(data.waiting.length)} tétel vár betárolásra.</b> A betárolási határidő a beérkezéstől számított ${FL.state.me.rules.putaway_hours} óra.</p>`, 'info') : ''}
       ${ui.table({ caption: 'Készlet', rows: data.items, columns, empty: 'Nincs a szűrésnek megfelelő készlet.' })}`);
     filterForm(root, '#/keszlet', ['q', 'client_id', 'status', 'kind']);
     ui.bind(root, { export: () => ui.exportCsv('keszlet', columns, data.items) });
