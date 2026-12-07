@@ -163,6 +163,17 @@ export const PRODUCT_IMPORT_COLUMNS = [
 ];
 export const ISSUE_TYPES = { shortage: 'Hiány', surplus: 'Többlet', damaged: 'Sérült', wrong_item: 'Rossz cikk', other: 'Egyéb' };
 export const PACKAGING_KINDS = { box: 'Doboz', envelope: 'Boríték, tasak', filler: 'Töltőanyag' };
+// The packaging import (Csomagolóanyagok > Importálás): [field, template label, other accepted headers].
+export const PACKAGING_IMPORT_COLUMNS = [
+  ['name', 'Megnevezés', ['nev', 'name', 'termek_megnevezes']],
+  ['kind', 'Típus', ['tipus', 'kind']],
+  ['size', 'Méret', ['meret_cm', 'meret_mm', 'size']],
+  ['weight_g', 'Súly (g)', ['suly', 'suly_g_db', 'weight_g']],
+  ['list_price', 'Listaár (nettó Ft/db)', ['listaar', 'listaar_netto', 'netto_ar_ft_db', 'netto_ar', 'ar', 'list_price']],
+  ['location', 'Raktárhely', ['hely', 'helykod', 'csomagoloanyag_hely', 'location']],
+  ['qty', 'Készlet (db)', ['keszlet', 'qty']],
+  ['active', 'Aktív', ['aktiv', 'active']],
+];
 
 export const CARRIERS = { gls: 'GLS', dpd: 'DPD', foxpost: 'Foxpost', mpl: 'MPL (Magyar Posta)', dhl: 'DHL' };
 // The heaviest package a courier takes (kg), for the warning at packing (CS5). Default values:

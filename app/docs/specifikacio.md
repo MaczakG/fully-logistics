@@ -255,6 +255,8 @@ flowchart LR
 
 **Cikktörzs:** a cikktörzset az ügyfél adja meg: az ügyfélportál Cikkek oldalán egyenként, vagy egyszerre CSV fájlból (az ügyféltől kapott fájlt a műszakvezető is importálhatja). **Kötelező a cikkszám és a megnevezés**; minden más adat (vonalkód, tárolási mód, súly, teli raklap és doboz mennyisége, méret) megadható, de nem kötelező. Ha a fájlban szereplő cikkszám már megvan, a cikk megnevezése és a kitöltött adatai frissülnek. Ami hiányzik, azt a raktár pótolja: a súlyt a BT1 előtt mérjük, a teli raklap és doboz mennyiségét a raktáros írja be (BT2), az EAN nélküli cikk saját kispolcra kerül.
 
+**Csomagolóanyag-törzs:** egyenként a Csomagolóanyagok oldalon, vagy egyszerre CSV fájlból (Importálás, pl. a beszállító árlistájából). **Kötelező a megnevezés**, új csomagolóanyagnál a típus is (Doboz; Boríték, tasak; Töltőanyag). Ha a megnevezés már megvan (kis- és nagybetű mindegy), csak a kitöltött oszlopok frissülnek (méret, súly, nettó listaár, raktárhely, készlet, aktív). A raktárhely csomagolóanyag-hely kódja: ha nincs ilyen hely, létrejön; polc vagy más csomagolóanyag helye nem adható meg. Az import előbb ellenőriz (hibás sorok, figyelmeztetések), rögzíteni csak utána lehet.
+
 | Hol | Mező / beállítás | Mire hat |
 |---|---|---|
 | Cikk | ügyfél, **cikkszám, megnevezés (kötelező)**, fotó, tárolási mód (raklap / doboz / darabos) | azonosítás, helyjavaslat |
@@ -262,7 +264,7 @@ flowchart LR
 | Cikk | teli raklap mennyisége (db/raklap), doboz mennyisége (db/doboz) | átvételi ellenőrzés és bontott egység felismerése (ÁT6), címke darabszáma (BT2), helyjavaslat (BT3) |
 | Cikk | kispolc minimum (db), kispolc feltöltési mennyiség (db) | automatikus utántöltés (ÁTT1) |
 | Vonalkód | kód, típus (EAN-13, EAN-8, ITF-14 gyűjtőkarton), cikk; egy cikkhez több is | azonosítás ügyfél + kód alapján |
-| Csomagolóanyag-törzs | doboz / boríték / töltőanyag, megnevezés, méret, súly (g), raktárhely; készlet helyenként | csomag súlya, anyagfelhasználás (CS5) |
+| Csomagolóanyag-törzs | doboz / boríték, tasak / töltőanyag, megnevezés, méret, súly (g), nettó listaár, raktárhely; készlet helyenként; CSV import | csomag súlya, anyagfelhasználás (CS5) |
 | Ügyfél | LOT / lejárat / sorozatszám kezelése (be/ki) | bekérés átvételkor, FEFO foglalás |
 | Felhasználó | „Szabad áttárolás” jog (igen/nem) | SZ1 |
 | Felhasználó | műszakvezetői jogkör | ismeretlen kód hozzárendelése (ÁT5), Teendők |

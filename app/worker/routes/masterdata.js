@@ -8,6 +8,7 @@
 //   GET /api/products/find?client_id=&code= | &q=                      scan or search (handheld)
 //   GET POST /api/locations · POST /api/locations/bulk · PATCH DELETE /api/locations/:id
 //   GET POST /api/packaging · PATCH /api/packaging/:id · PUT /api/packaging/:id/stock
+//   POST /api/packaging/import       CSV, preview=1 checks, preview=0 saves (new or updated by name)
 //
 // Staff may read; the shift lead and the administrator change master data. The article master
 // (cikktörzs) comes from the client: a portal user reads, adds, edits and imports its own articles
@@ -18,7 +19,7 @@ import { badRequest, conflict, forbidden, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
 import { EVERYONE, LEADS, STAFF, clientScope } from '../lib/perm.js';
-import { BARCODE_TYPES, CURRENCIES, FX_RATE_TYPES, LOCATION_KINDS, PACKAGING_KINDS, PRODUCT_IMPORT_COLUMNS, STORAGE_MODES } from '../lib/constants.js';
+import { BARCODE_TYPES, CURRENCIES, FX_RATE_TYPES, LOCATION_KINDS, PACKAGING_IMPORT_COLUMNS, PACKAGING_KINDS, PRODUCT_IMPORT_COLUMNS, STORAGE_MODES } from '../lib/constants.js';
 import { spreadOf } from '../lib/fx.js';
 import { readUpload, storeFile } from '../lib/files.js';
 import { normalizeHeader, parseCsv } from '../lib/csv.js';
@@ -243,6 +244,140 @@ const PACKAGING = {
   list_price: { type: 'num', min: 0, max: 1000000, default: 0 },
   active: { type: 'bool', default: true },
 };
+
+/* ------------------------------------------------------------ packaging import */
+// The packaging list from a CSV file (a supplier's price list, say). Megnevezés is required; a row
+// whose name is already in the list (case does not matter) updates it with the columns filled in,
+// any other row adds a new one (then Típus is required too). Raktárhely links it to a packaging
+// location, made if there is none with that code; Készlet sets how many are there (empty: an
+// existing count stays, a new place starts at 0). preview=1 only checks.
+const PACKAGING_IMPORT_FIELDS = Object.fromEntries(PACKAGING_IMPORT_COLUMNS.flatMap(([field, label, more]) =>
+  [normalizeHeader(label), ...more].map((h) => [h, field])));
+const KIND_WORDS = {
+  doboz: 'box', box: 'box', kartondoboz: 'box', boritek: 'envelope', tasak: 'envelope', boritek_tasak: 'envelope', futartasak: 'envelope',
+  envelope: 'envelope', toltoanyag: 'filler', filler: 'filler',
+};
+const YES_WORDS = ['igen', 'i', 'yes', 'y', '1', 'true', 'aktiv', 'x'];
+const NO_WORDS = ['nem', 'n', 'no', '0', 'false', 'inaktiv'];
+const MAX_PACKAGING_ROWS = 500;
+
+// "1 234,5 Ft" -> 1234.5; null when it is not a number in range.
+function importNumber(v, { int = false, max }) {
+  const t = String(v).replace(/[\s ]/g, '').replace(/(ft|huf|gramm|g|db)$/i, '').replace(',', '.');
+  const n = Number(t);
+  if (!t || !Number.isFinite(n) || n < 0 || n > max) return null;
+  return int ? Math.round(n) : Math.round(n * 100) / 100;
+}
+
+async function checkPackagingImport(ctx, headers, records) {
+  const db = ctx.env.DB;
+  const rights = (ctx.user && ctx.user.rights) || new Set();
+  const fields = headers.map((h) => PACKAGING_IMPORT_FIELDS[h] || null);
+  const byName = new Map((await all(db, 'SELECT id, name FROM packaging')).map((p) => [p.name.trim().toLowerCase(), p]));
+  const names = new Set();
+  const places = new Set();
+  const rows = [];
+  const errors = [];
+  const warnings = [];
+  for (const raw of records) {
+    const rec = {};
+    headers.forEach((h, i) => { if (fields[i] && rec[fields[i]] === undefined) rec[fields[i]] = String(raw[h] ?? '').trim(); });
+    const line = raw._line;
+    const name = rec.name || '';
+    if (!name) { errors.push({ line, message: 'Hiányzik a megnevezés.' }); continue; }
+    if (names.has(name.toLowerCase())) { errors.push({ line, message: `${name}: kétszer szerepel a fájlban.` }); continue; }
+    names.add(name.toLowerCase());
+    const cur = byName.get(name.toLowerCase()) || null;
+    const row = { line, id: cur ? cur.id : null, name: cur ? cur.name : name, set: {} };
+    const problems = [];
+    if (name.length > 120) problems.push('a megnevezés legfeljebb 120 karakter');
+    if (!cur && !rights.has('packaging.create')) problems.push('új csomagolóanyag felvételéhez nincs jogosultságod');
+    if (rec.kind) {
+      const kind = KIND_WORDS[normalizeHeader(rec.kind)];
+      if (kind) row.set.kind = kind;
+      else problems.push(`ismeretlen típus: ${rec.kind} (Doboz, Boríték, tasak vagy Töltőanyag)`);
+    } else if (!cur) problems.push('új csomagolóanyagnál a típus kötelező (Doboz, Boríték, tasak vagy Töltőanyag)');
+    if (rec.size) {
+      if (rec.size.length > 60) problems.push('a méret legfeljebb 60 karakter');
+      else row.set.size = rec.size;
+    }
+    if (rec.weight_g) {
+      const n = importNumber(rec.weight_g, { int: true, max: 100000 });
+      if (n === null) problems.push(`hibás súly: ${rec.weight_g}`);
+      else row.set.weight_g = n;
+    }
+    if (rec.list_price) {
+      const n = importNumber(rec.list_price, { max: 1000000 });
+      if (n === null) problems.push(`hibás listaár: ${rec.list_price}`);
+      else row.set.list_price = n;
+    }
+    if (rec.active) {
+      const a = normalizeHeader(rec.active);
+      if (YES_WORDS.includes(a)) row.set.active = 1;
+      else if (NO_WORDS.includes(a)) row.set.active = 0;
+      else problems.push(`az Aktív oszlopba Igen vagy Nem kell (${rec.active})`);
+    }
+    if (rec.location) {
+      const code = rec.location.toUpperCase();
+      const loc = await first(db, 'SELECT id, code, kind FROM locations WHERE code = ?', code);
+      if (places.has(code)) problems.push(`a(z) ${code} hely egy másik sorban is szerepel`);
+      else if (loc && loc.kind !== 'packaging') problems.push(`a(z) ${loc.code} nem csomagolóanyag-hely`);
+      else if (loc) {
+        const held = await first(db, 'SELECT s.packaging_id, p.name FROM packaging_stock s JOIN packaging p ON p.id = s.packaging_id WHERE s.location_id = ?', loc.id);
+        if (held && held.packaging_id !== row.id) problems.push(`a(z) ${loc.code} helyen ${held.name} van`);
+      } else if (code.length > 40) problems.push('a helykód legfeljebb 40 karakter');
+      else if (!rights.has('locations.create')) problems.push(`nincs ${code} kódú hely, és új helyet nem vehetsz fel`);
+      places.add(code);
+      row.location = { id: loc ? loc.id : null, code: loc ? loc.code : code };
+    }
+    if (rec.qty) {
+      const n = importNumber(rec.qty, { int: true, max: 10000000 });
+      if (!rec.location) problems.push('a készlethez add meg a raktárhelyet is');
+      else if (n === null) problems.push(`hibás készlet: ${rec.qty}`);
+      else row.qty = n;
+    }
+    if (problems.length) { errors.push({ line, message: `${name}: ${problems.join('; ')}.` }); continue; }
+    if (row.location && !row.location.id) warnings.push({ line, message: `${name}: új csomagolóanyag-hely készül (${row.location.code}).` });
+    rows.push(row);
+  }
+  return { rows, errors, warnings };
+}
+
+async function importPackaging(ctx) {
+  const db = ctx.env.DB;
+  const { file, form } = await readUpload(ctx);
+  const preview = String(form.get('preview') ?? '1') !== '0';
+  const { headers, records } = parseCsv(await file.text());
+  if (!headers.some((h) => PACKAGING_IMPORT_FIELDS[h] === 'name')) {
+    throw badRequest('A fájl első sorában legyen Megnevezés oszlop (a sablon szerint).');
+  }
+  if (records.length > MAX_PACKAGING_ROWS) throw badRequest(`Egyszerre legfeljebb ${MAX_PACKAGING_ROWS} sor importálható.`);
+  const { rows, errors, warnings } = await checkPackagingImport(ctx, headers, records);
+  const created = rows.filter((r) => !r.id).length;
+  const summary = { rows: records.length, valid: rows.length, errors, warnings, created, updated: rows.length - created };
+  if (preview || !rows.length) return summary;
+  let places = 0;
+  for (const r of rows) {
+    let id = r.id;
+    if (!id) {
+      const res = await run(db, 'INSERT INTO packaging (kind, name, size, weight_g, list_price, active) VALUES (?, ?, ?, ?, ?, ?)',
+        r.set.kind, r.name, r.set.size ?? '', r.set.weight_g ?? 0, r.set.list_price ?? 0, r.set.active ?? 1);
+      id = res.meta.last_row_id;
+    } else await update(db, 'packaging', id, r.set);
+    if (!r.location) continue;
+    let locationId = r.location.id;
+    if (!locationId) {
+      const res = await run(db, "INSERT INTO locations (code, kind) VALUES (?, 'packaging')", r.location.code);
+      locationId = res.meta.last_row_id;
+      places++;
+    }
+    if (r.qty === undefined) await run(db, 'INSERT INTO packaging_stock (location_id, packaging_id, qty) VALUES (?, ?, 0) ON CONFLICT (location_id) DO NOTHING', locationId, id);
+    else await run(db, 'INSERT INTO packaging_stock (location_id, packaging_id, qty) VALUES (?, ?, ?) ON CONFLICT (location_id) DO UPDATE SET qty = excluded.qty', locationId, id, r.qty);
+  }
+  await audit(ctx, { module: 'packaging', action: 'import', entity: 'packaging',
+    summary: `Csomagolóanyag import: ${created} új, ${rows.length - created} frissítve${places ? `, ${places} új hely` : ''}` });
+  return { ...summary, imported: rows.length };
+}
 
 export function register(r) {
   /* ---------------- clients */
@@ -528,6 +663,7 @@ export function register(r) {
     await audit(ctx, { module: 'packaging', action: 'create', entity: 'packaging', entityId: res.meta.last_row_id, summary: `Új csomagolóanyag: ${d.name}` });
     return first(ctx.env.DB, 'SELECT * FROM packaging WHERE id = ?', res.meta.last_row_id);
   }, { roles: LEADS });
+  r.post('/api/packaging/import', (ctx) => importPackaging(ctx), { roles: LEADS });
   r.patch('/api/packaging/:id', async (ctx) => {
     const id = idOf(ctx, 'A csomagolóanyag');
     if (!(await first(ctx.env.DB, 'SELECT id FROM packaging WHERE id = ?', id))) throw notFound('A csomagolóanyag nem található.');

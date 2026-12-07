@@ -99,7 +99,7 @@ export const ROUTE_PERMS = {
   'GET /api/locations': 'locations.view', 'POST /api/locations': 'locations.create', 'POST /api/locations/bulk': 'locations.create',
   'PATCH /api/locations/:id': 'locations.edit', 'DELETE /api/locations/:id': 'locations.delete',
   'GET /api/packaging': 'packaging.view', 'POST /api/packaging': 'packaging.create', 'PATCH /api/packaging/:id': 'packaging.edit',
-  'PUT /api/packaging/:id/stock': 'packaging.edit',
+  'PUT /api/packaging/:id/stock': 'packaging.edit', 'POST /api/packaging/import': 'packaging.edit',
   'GET /api/clients/:id/notifications': 'notifications.view', 'PUT /api/clients/:id/notifications': 'notifications.edit',
   'GET /api/clients/:id/notifications/:kind/sample': 'notifications.send', 'POST /api/clients/:id/notifications/:kind/send': 'notifications.send',
 

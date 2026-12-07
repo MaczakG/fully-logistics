@@ -799,13 +799,26 @@
       },
     });
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Csomagolóanyagok', actions: html`${exportBtn}<button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új csomagolóanyag</button>` })}
+      ${ui.pageHead({ title: 'Csomagolóanyagok', actions: html`${exportBtn}${FL.can('packaging.edit') ? html`<button class="btn" type="button" data-action="import">${FL.icon('upload-simple')}Importálás</button>` : ''}
+        <button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új csomagolóanyag</button>` })}
       ${ui.table({ caption: 'Csomagolóanyagok', rows: items, columns, empty: 'Még nincs csomagolóanyag.' })}`);
     ui.bind(root, {
       new: () => dialog(null),
       edit: (el) => dialog(items.find((p) => p.id === Number(el.dataset.id))),
       stock: (el) => stockDialog(items.find((p) => p.id === Number(el.dataset.id))),
       export: () => ui.exportCsv('csomagoloanyagok', columns, items),
+      // a supplier's price list, say: a known name updates that packaging, a new one is added
+      import: async () => {
+        const res = await ui.csvImport({
+          title: 'Csomagolóanyagok importálása',
+          endpoint: '/api/packaging/import',
+          help: 'Kötelező oszlop: Megnevezés; új csomagolóanyagnál a Típus is (Doboz, Boríték, tasak vagy Töltőanyag). Ha a megnevezés már szerepel a listában, annak a kitöltött oszlopai frissülnek. A Raktárhely egy csomagolóanyag-hely kódja: ha nincs ilyen hely, létrejön; a Készlet az ott lévő darabszám. Excelből: Mentés másként, CSV (pontosvesszővel tagolt).',
+          templateName: 'csomagoloanyag-sablon.csv',
+          templateColumns: FL.state.meta.packagingImportColumns,
+          unit: 'csomagolóanyag',
+        });
+        if (res) FL.reload();
+      },
     });
   }
 
