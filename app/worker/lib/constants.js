@@ -162,7 +162,7 @@ export const PRODUCT_IMPORT_COLUMNS = [
   ['height_cm', 'Magasság (cm)', ['magassag']],
 ];
 export const ISSUE_TYPES = { shortage: 'Hiány', surplus: 'Többlet', damaged: 'Sérült', wrong_item: 'Rossz cikk', other: 'Egyéb' };
-export const PACKAGING_KINDS = { box: 'Doboz', envelope: 'Boríték', filler: 'Töltőanyag' };
+export const PACKAGING_KINDS = { box: 'Doboz', envelope: 'Boríték, tasak', filler: 'Töltőanyag' };
 
 export const CARRIERS = { gls: 'GLS', dpd: 'DPD', foxpost: 'Foxpost', mpl: 'MPL (Magyar Posta)', dhl: 'DHL' };
 // The heaviest package a courier takes (kg), for the warning at packing (CS5). Default values:
