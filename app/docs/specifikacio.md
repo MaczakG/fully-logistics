@@ -104,7 +104,10 @@ flowchart LR
 - BT4 / BT8: hely szkennelése; ha eltér a javaslattól, figyelmeztetés, megerősítéssel elfogadható.
 - BT9: a készlet a helyre kerül, állapota „Elérhető”.
 - Betárolási határidő: **beérkezéstől számított 24 óra**; a lejáró és lejárt tételek kiemelve a betárolási listában.
-- **Csomagolóanyag betárolása** (asztali gépen): a beszerzett csomagolóanyag is BT-vel kerül a helyére. A beszállító olyan partner, akinek a típusa **Csomagolóanyag-beszállító** (Ügyfelek; rendelésnél, átvételnél és számlázásnál nem választható). A Betárolás oldal „Csomagolóanyag betárolása” gombjával: beszállító, majd soronként a csomagolóanyag, a mennyiség és a csomagolóanyag-hely (alapból a csomagolóanyag mostani helye; másik, üres csomagolóanyag-hely is választható, más csomagolóanyag helye nem). A BT azonnal „Betárolva”, a mennyiség a hely készletéhez adódik; a BT adatlapján a sorok, a Rendeléstörténetben a többi BT között.
+- **Csomagolóanyag betárolása**: a beszerzett csomagolóanyag is BT-vel kerül a helyére. A beszállító olyan partner, akinek a típusa **Csomagolóanyag-beszállító** (Ügyfelek; rendelésnél, átvételnél és számlázásnál nem választható).
+  - Asztali gépen a Betárolás oldal alsó sávjának **Új betárolás** gombjával: a Partner listában minden partner benne van, a beszállítók „(beszállító)” jelöléssel. Beszállítónál soronként a csomagolóanyag, a mennyiség és a csomagolóanyag-hely (alapból a csomagolóanyag mostani helye; másik, üres csomagolóanyag-hely is választható, más csomagolóanyag helye nem). Ügyfélnél a dialógus csak jelzi, hogy az ügyfél áruja átvétellel érkezik (Átvételek > Új átvétel), a BT az átvétel lezárásával jön létre.
+  - Kézi eszközön a Betárolás listájának **Új betárolás (csomagolóanyag)** gombjával: beszállító kiválasztása, majd hely szkennelése (ANYAG-...); a helyen lévő csomagolóanyag adott, üres helynél ki kell választani; darabszám, Hozzáadás (Enter is). Több hely is felvehető, a végén Betárolás.
+  - A BT azonnal „Betárolva”, a mennyiség a hely készletéhez adódik; a BT adatlapján a sorok, a Rendeléstörténetben a többi BT között.
 
 ---
 

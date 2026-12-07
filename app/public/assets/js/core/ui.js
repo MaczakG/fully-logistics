@@ -767,8 +767,10 @@
   // Client <select> options: clientOptions() -> [{ value, label, data }]; data feeds the picker's columns.
   // The clients by default; kind 'packaging' the packaging suppliers, 'all' both (the filters of the
   // lists that hold both: Betárolás, Rendeléstörténet).
+  // With both, a supplier is marked (beszállító).
   ui.clientOptions = async (kind) => (await FL.api.get('/api/lookup/clients', kind ? { kind } : {})).items.map((c) => ({
-    value: c.id, label: c.name, data: { code: c.code, tax: c.tax_number, zip: c.zip, city: c.city, street: c.address },
+    value: c.id, label: kind === 'all' && c.kind === 'packaging' ? `${c.name} (beszállító)` : c.name,
+    data: { code: c.code, tax: c.tax_number, zip: c.zip, city: c.city, street: c.address, kind: c.kind },
   }));
 
   /* ------------------------------------------------------------ barcode scanning

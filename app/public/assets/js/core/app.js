@@ -392,7 +392,7 @@
   let docBound = false;
   // The taskbar at the bottom of the desktop holds every function button of the page (all but its
   // search): on the left the page's own new document (Új megrendelés on Rendelések, Új átvétel on
-  // Átvételek, Új visszáru on Visszáruk; the shift lead and the administrator, the operator works on
+  // Átvételek, Új visszáru on Visszáruk, Új betárolás on Betárolás; the shift lead and the administrator, the operator works on
   // the handheld screens; the client portal its own Új megrendelés) and the buttons of the page's
   // head; on the right its Lezártak and Exportálás. So a page offers only what belongs to it
   // (syncTools). On the phone the buttons stay in the page head.
@@ -400,7 +400,8 @@
     <div class="taskbar__quick">
       ${FL.isLead() || FL.role() === 'client' ? html`<button class="btn" type="button" data-action="quick" data-kind="newOrder" data-route="rendelesek" hidden>${FL.icon('package')}Új megrendelés</button>` : ''}
       ${FL.isLead() ? html`<button class="btn" type="button" data-action="quick" data-kind="newReceipt" data-route="atvetelek" hidden>${FL.icon('truck')}Új átvétel</button>
-      <button class="btn" type="button" data-action="quick" data-kind="newReturn" data-route="visszaruk" hidden>${FL.icon('arrow-u-up-left')}Új visszáru</button>` : ''}
+      <button class="btn" type="button" data-action="quick" data-kind="newReturn" data-route="visszaruk" hidden>${FL.icon('arrow-u-up-left')}Új visszáru</button>
+      <button class="btn" type="button" data-action="quick" data-kind="newPutaway" data-route="betarolas" hidden>${FL.icon('tray-arrow-down')}Új betárolás</button>` : ''}
       ${FL.isLead() || FL.role() === 'client' ? html`<button class="btn" type="button" data-action="quick" data-kind="newRequest" data-route="keresek" hidden>${FL.icon('paper-plane-tilt')}Új kérés</button>` : ''}
       <span class="taskbar__page"></span>
     </div>
