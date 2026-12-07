@@ -165,8 +165,11 @@
       const btn = form.querySelector('[type="submit"]');
       btn.setAttribute('aria-busy', 'true');
       try {
-        await FL.api.post('/api/auth/login', ui.formValues(form));
-        await start();
+        const v = ui.formValues(form);
+        const res = await FL.api.post('/api/auth/login', v);
+        // A temporary password, or one older than 30 days: the new one first, on its own form.
+        if (res.must_change_password) showPasswordChange({ expired: res.password_expired, current: v.password });
+        else await start();
       } catch (err) {
         ui.showErrors(form, err);
       } finally {
@@ -208,21 +211,69 @@
     showLogin('A munkamenet lejárt. Jelentkezz be újra.');
   };
 
-  FL.app.requirePasswordChange = () => changePassword(true);
+  FL.app.requirePasswordChange = () => {
+    if (document.getElementById('password-form')) return; // several requests refused at once
+    const u = FL.state.me && FL.state.me.user;
+    showPasswordChange({ expired: !u || u.password_expired || !u.must_change_password });
+  };
 
-  function changePassword(forced = false) {
+  // The password that must be changed before anything else (a temporary one, or one older than
+  // 30 days): a form of its own instead of the app. Right after the login the password just typed
+  // is the current one, so it is not asked again.
+  function showPasswordChange({ expired, current } = {}) {
+    FL.state.me = null;
+    authScreen('Új jelszó', expired
+      ? 'A jelszavad 30 napnál régebbi. A belépéshez állíts be újat.'
+      : 'Ideiglenes jelszóval léptél be. A belépéshez állíts be saját jelszót.', html`
+      <form class="form" id="password-form" novalidate>
+        ${current ? '' : ui.field({ name: 'current', label: expired ? 'Jelenlegi jelszó' : 'Kapott (ideiglenes) jelszó', type: 'password', required: true, autocomplete: 'current-password' })}
+        ${ui.field({ name: 'next', label: 'Új jelszó', type: 'password', required: true, autocomplete: 'new-password', hint: 'Legalább 10 karakter, nem lehet ugyanaz, mint a régi.' })}
+        ${ui.field({ name: 'next2', label: 'Új jelszó még egyszer', type: 'password', required: true, autocomplete: 'new-password' })}
+        <button class="btn btn--primary btn--lg" type="submit">Jelszó mentése és belépés ${FL.icon('arrow-right')}</button>
+        <button class="btn btn--ghost" type="button" data-logout>Kijelentkezés</button>
+      </form>`);
+    const form = document.getElementById('password-form');
+    form.querySelector('input').focus();
+    form.querySelector('[data-logout]').addEventListener('click', async () => {
+      await FL.api.post('/api/auth/logout').catch(() => {});
+      loginShown = true;
+      showLogin('Kijelentkeztél.');
+    });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = ui.formValues(form);
+      if (v.next !== v.next2) {
+        ui.showErrors(form, { fields: { next2: 'A két új jelszó nem egyezik.' } });
+        return;
+      }
+      const btn = form.querySelector('[type="submit"]');
+      btn.setAttribute('aria-busy', 'true');
+      try {
+        await FL.api.post('/api/me/password', { current: current || v.current, next: v.next });
+        ui.toast('A jelszavad megváltozott.', 'ok');
+        await start();
+      } catch (err) {
+        if (err.status === 401) { loginShown = true; showLogin('A munkamenet lejárt. Jelentkezz be újra.'); return; }
+        // The password from the login is no longer right (changed elsewhere): ask for it.
+        if (current && err.fields && err.fields.current) { showPasswordChange({ expired }); return; }
+        ui.showErrors(form, err);
+      } finally {
+        btn.removeAttribute('aria-busy');
+      }
+    });
+  }
+
+  function changePassword() {
     return ui.dialog({
-      title: forced ? 'Új jelszó beállítása' : 'Jelszó módosítása',
+      title: 'Jelszó módosítása',
       size: 'narrow',
       submitLabel: 'Jelszó mentése',
       body: html`
-        ${forced ? ui.notice('A folytatáshoz állíts be saját jelszót.', 'info') : ''}
-        ${ui.field({ name: 'current', label: forced ? 'Kapott (ideiglenes) jelszó' : 'Jelenlegi jelszó', type: 'password', required: true, autocomplete: 'current-password' })}
+        ${ui.field({ name: 'current', label: 'Jelenlegi jelszó', type: 'password', required: true, autocomplete: 'current-password' })}
         ${ui.field({ name: 'next', label: 'Új jelszó', type: 'password', required: true, autocomplete: 'new-password', hint: 'Legalább 10 karakter.' })}`,
       onSubmit: async (form) => {
         await FL.api.post('/api/me/password', ui.formValues(form));
         ui.toast('A jelszavad megváltozott.', 'ok');
-        if (forced) await start();
       },
     });
   }
@@ -673,9 +724,10 @@
       authScreen('Hiba', '', ui.notice(err.message, 'danger'));
       return;
     }
+    const u = FL.state.me.user;
+    if (u.must_change_password || u.password_expired) { showPasswordChange({ expired: u.password_expired }); return; }
     FL.state.meta = await FL.api.get('/api/meta');
     renderShell();
-    if (FL.state.me.user.must_change_password) changePassword(true);
     await render();
   }
 
