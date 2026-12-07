@@ -120,7 +120,8 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   zárás) kiválaszt egyet; a rendelés üres rekeszt kap (szkenneléssel), a tételek a helyek bejárási
   sorrendjében jönnek. Tételenként:
   hely szkennelése, termék EAN vagy egységcímke (EAN nélküli cikknél a dedikált hely azonosít),
-  mennyiség beírása, a rendelés rekeszének szkennelése; rossz szkennelésnél hibaüzenet, nem lehet
+  mennyiség beírása, és az áru a rendelés rekeszébe kerül (a rekeszt csak a kiszedés elején kell
+  szkennelni, tételenként nem; a `pick` `tote` mezője elhagyható); rossz szkennelésnél hibaüzenet, nem lehet
   továbblépni. Ha kevesebb van a helyen: hiány, a maradék másik helyről (ha van), a hely a
   műszakvezető Teendői közé kerül, és amíg ellenőrzi, onnan a rendszer nem foglal. A végén a
   rekeszt a raktáros lezárja (Rekesz lezárása gomb, csomagolóhely-szkennelés nélkül), a rendelés a csomagolásra kerül, és jöhet a következő rendelés.

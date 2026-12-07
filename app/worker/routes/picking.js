@@ -10,8 +10,9 @@
 //   POST /api/picking/:id/tote          { order_id, code }      KS5: the order's tote (an empty tote location)
 //   POST /api/picking/:id/items/:item/location { code }         KS2: at the location (without EAN this identifies the article)
 //   POST /api/picking/:id/items/:item/product  { code }         KS2: the article's EAN, or the unit label of a pallet / box
-//   POST /api/picking/:id/items/:item/pick     { qty, tote }    KS2-KS4: the quantity into the order's tote; less than asked
-//                                                       is a shortage: another location if there is one, the location to Teendők
+//   POST /api/picking/:id/items/:item/pick     { qty, tote? }   KS2-KS4: the quantity into the order's tote (scanned once, at
+//                                                       the start; tote: a check, when given); less than asked is a
+//                                                       shortage: another location if there is one, the location to Teendők
 //   POST /api/picking/:id/finish                        KS5: every item in the tote: the picker closes the tote, the
 //                                                       order goes to packing
 //   GET  /api/totes                                     Rekeszek: every tote with the order in it now, picked / missing
@@ -293,7 +294,8 @@ export function register(r) {
     const d = validate(await ctx.body(), { qty: { type: 'int', min: 0, max: it.qty, required: true }, tote: { type: 'str', max: 60, default: '' } });
     const link = await first(db, 'SELECT pto.tote_id, l.code FROM pick_task_orders pto LEFT JOIN locations l ON l.id = pto.tote_id WHERE pto.task_id = ? AND pto.order_id = ?', t.id, it.order_id);
     if (!link.tote_id) throw conflict(`Előbb rendelj rekeszt a(z) ${it.order_number} rendeléshez.`);
-    if (d.qty > 0 && normCode(d.tote).toUpperCase() !== link.code.toUpperCase()) {
+    // the tote was scanned when the picking started: the goods go into it without another scan
+    if (d.qty > 0 && d.tote && normCode(d.tote).toUpperCase() !== link.code.toUpperCase()) {
       throw await scanError(ctx, { step: 'KS5', code: d.tote || '-', message: `Rossz rekesz. A(z) ${it.order_number} rekesze: ${link.code}.` });
     }
     const stock = await first(db, 'SELECT * FROM stock WHERE id = ?', it.stock_id);

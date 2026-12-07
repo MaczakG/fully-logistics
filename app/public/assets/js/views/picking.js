@@ -2,9 +2,9 @@
    Kézi eszköz (#/kezi/kiszedes/...): the orders to pick, only who they go to, their numbers and
    address (KS1); the operator taps one (or goes on with the one in progress); a tote for it (KS5);
    then item by item in walking order: scan the location, the article (EAN or unit label; without
-   EAN the location identifies it, the photo shows it), type the quantity, scan the tote (KS2); less
-   than asked is a shortage: the rest comes from another location (KS3-KS4); at the end the tote
-   goes to the packing station, scanned (KS5).
+   EAN the location identifies it, the photo shows it), type the quantity (KS2): it goes into the
+   order's tote, scanned once at the start (no tote scan per item); less than asked is a shortage:
+   the rest comes from another location (KS3-KS4); at the end the tote is closed for packing (KS5).
    Asztali nézet (#/kiszedes): the komissiók (orders being picked and waiting, in picking order) and
    the pickings in progress. */
 (() => {
@@ -58,20 +58,19 @@
       if (!t.next) return drawFinish();
       const it = t.next;
       const o = orderOf(it.order_id);
-      const stepCode = phase === 'tote' ? 'KS5' : 'KS2';
       root.innerHTML = String(FL.hh.step({
-        code: `${o.number} · ${progress()}`, title: phase === 'location' ? 'Menj a helyre' : phase === 'product' ? 'Szkenneld a terméket' : phase === 'qty' ? 'Mennyiség' : 'Tedd a rekeszbe',
+        code: `${o.number} · ${progress()}`, title: phase === 'location' ? 'Menj a helyre' : phase === 'product' ? 'Szkenneld a terméket' : 'Mennyiség',
         body: html`<div class="hh-card hh-card--target">
-            <div class="hh-row"><span class="muted">Hely</span><span class="muted">${stepCode}</span></div><p class="hh-big">${it.location}</p>
+            <div class="hh-row"><span class="muted">Hely</span><span class="muted">KS2</span></div><p class="hh-big">${it.location}</p>
             <div class="hh-prod">${FL.hh.photo(it.photo_id, it.name)}<span><b>${it.name}</b><span class="muted">${it.sku}${it.lot ? ` · LOT ${it.lot}` : ''}${it.unit ? ` · ${it.unit}` : ''}</span></span></div>
             <div class="hh-row"><span>Kiszedendő</span><b class="hh-big">${fmt.int(it.qty)} db</b></div>
             <div class="hh-row"><span>${o.number}</span><b>Rekesz: ${o.tote}</b></div>
             ${o.again ? html`<small class="muted">A rendelés többi tétele ebben a rekeszben van.</small>` : ''}</div>
           ${phase === 'qty' ? html`<form class="hh-step" data-qty novalidate>
               ${ui.field({ name: 'qty', label: 'Mennyi van a kezedben? (db)', type: 'number', int: true, min: 0, max: it.qty, required: true, attrs: 'inputmode="numeric"' })}
-              <div class="hh-actions"><button class="btn btn--primary" type="submit">${FL.icon('check')}Tovább</button></div></form>`
-            : html`${FL.hh.scan({ id: 'ks-scan', label: 'Szkennelés', placeholder: phase === 'location' ? 'Hely szkennelése' : phase === 'product' ? 'Termék EAN vagy egységcímke' : `Rekesz szkennelése (${o.tote})` })}${FL.hh.msgBox()}`}
-          ${phase === 'tote' && qty < it.qty ? ui.notice(`Hiány: ${fmt.int(it.qty - qty)} db. A rendszer másik helyet keres rá, és ezt a helyet a műszakvezető ellenőrzi.`, 'warn') : ''}
+              ${FL.hh.msgBox()}
+              <div class="hh-actions"><button class="btn btn--primary" type="submit">${FL.icon('check')}A rekeszbe (${o.tote})</button></div></form>`
+            : html`${FL.hh.scan({ id: 'ks-scan', label: 'Szkennelés', placeholder: phase === 'location' ? 'Hely szkennelése' : 'Termék EAN vagy egységcímke' })}${FL.hh.msgBox()}`}
           ${phase !== 'location' ? html`<button class="btn" type="button" data-action="restart">${FL.icon('arrow-left')}Újra a helytől</button>` : ''}
           ${leave()}`,
       }));
@@ -85,9 +84,8 @@
           if (form.qty.value === '' || !Number.isInteger(n) || n < 0 || n > it.qty) { ui.toast(`0 és ${it.qty} közötti számot írj.`, 'error'); return; }
           if (n < it.qty && !(await ui.confirm({ title: 'Hiány', text: `${it.qty} db helyett csak ${n} db van a(z) ${it.location} helyen?`, confirmLabel: 'Igen, hiány' }))) return;
           qty = n;
-          if (n === 0) { await pick(base, ''); return; }
-          phase = 'tote';
-          draw();
+          // into the order's tote, scanned at the start: no tote scan here
+          await pick(base, o.tote);
         });
         return;
       }
@@ -95,12 +93,9 @@
         if (phase === 'location') {
           const r = await api.post(`${base}/location`, { code });
           phase = r.identified ? 'qty' : 'product';
-        } else if (phase === 'product') {
+        } else {
           await api.post(`${base}/product`, { code });
           phase = 'qty';
-        } else {
-          await pick(base, code);
-          return;
         }
         draw();
       });
@@ -108,8 +103,10 @@
 
     const pick = async (base, tote) => {
       try {
+        const n = qty;
         t = await api.post(`${base}/pick`, { qty, tote });
         if (t.short) ui.toast(t.short.replacement ? `Hiány rögzítve. A maradék innen jön: ${t.short.replacement}.` : 'Hiány rögzítve. Másik hely nincs: a rendelés hiányosan megy tovább.', 'info');
+        else if (n) ui.toast(`${fmt.int(n)} db a(z) ${tote} rekeszbe.`, 'ok');
         phase = 'location';
         qty = null;
         draw();
@@ -122,7 +119,7 @@
     const drawTote = () => {
       const o = orderOf(t.totes_missing[0]);
       root.innerHTML = String(FL.hh.step({
-        code: 'KS5', title: 'Rekesz a rendeléshez', sub: 'Vegyél egy üres rekeszt, és szkenneld be. A rendelés összes terméke ebbe kerül.',
+        code: 'KS5', title: 'Rekesz a rendeléshez', sub: 'Vegyél egy üres rekeszt, és szkenneld be. A rendelés összes terméke ebbe kerül; tételenként nem kell újra szkennelni.',
         body: html`<div class="hh-card hh-card--target"><p class="hh-big">${o.customer_name}</p><span class="muted">${o.number} · ${FL.state.meta.carriers[o.carrier] || ''}</span></div>
           ${FL.hh.scan({ id: 'ks-tote', label: 'Rekesz', placeholder: 'Üres rekesz szkennelése' })}${FL.hh.msgBox()}
           ${leave()}`,
