@@ -57,7 +57,7 @@ flowchart LR
 - A gombok feliratában nincs folyamatazonosító (pl. „Lezárás”, nem „Lezárás (ÁT8)”); a lépés kódja csak a képernyő tetején, kis betűvel látszik.
 - LOT / lejárat / sorozatszám bekérése, ha az **ügyfélnél** be van kapcsolva.
 - ÁT7: tételenként „Eltérés” gomb: típus (hiány / többlet / sérült / rossz cikk / egyéb), mennyiség, fotó (sérültnél kötelező), leírás. A sérült mennyiséget a raktáros átárolja a rendszer által kiosztott karantén helyre (lásd Karantén).
-- ÁT8: összesítő, eltérés esetén jegyzőkönyv, aláírás.
+- ÁT8: összesítő, eltérés esetén jegyzőkönyv, aláírás. Tétel nélküli átvétel nem zárható le: ha tévedésből indult (nem rakodtak le semmit), a műszakvezető **archiválja** (Archiválás gomb a listán és az átvétel lapján; tétel és eltérés nélkül). Lekerül a nyitott átvételek közül, a sorszáma megmarad: a Lezártak (Rendeléstörténet) között „Archivált” állapottal látszik. Értesítő, betárolás, díjtétel nem keletkezik, az ügyfélportálon nem jelenik meg.
 - ÁT9: automatikus e-mail az ügyfélnek: tételek, mennyiségek, eltérések, fotók, jegyzőkönyv PDF.
 
 **Jegyzőkönyv**
@@ -126,7 +126,7 @@ flowchart LR
 - Várható visszáruk: a kiszállításokat és a visszáru címkéket a rendszerünk adja át API-n a futárcégnek; a mentett csomagszámok alapján követi a visszáru és a „visszaküldve a feladónak” állapotú csomagokat, és ezekből „Várható visszáru” listát mutat.
 - VR1: a visszáru folyamat **mindig a futárcímke vonalkódjának szkennelésével** indul.
 - VR2: a beolvasott azonosítót a rendszer a rendelésekhez mentett futárcímke-azonosítókkal veti össze → egyezés esetén automatikusan megvan a rendelés és az ügyfél.
-- VR3: nincs egyezés: fotó, és a csomag automatikusan megjelenik a műszakvezető Teendők menüpontjában. A műszakvezető kivizsgálja (pl. rendelésszám a csomagban lévő lapról); ha megtalálja a rendelést → VR4; ha nem, a döntését a teendőnél rögzíti és lezárja.
+- VR3: nincs egyezés: fotó, és a csomag automatikusan megjelenik a műszakvezető Teendők menüpontjában. A műszakvezető kivizsgálja (pl. rendelésszám a csomagban lévő lapról); ha megtalálja a rendelést → VR4; ha nem, a döntését a teendőnél rögzíti és lezárja. A tévedésből indított, tétel nélküli visszárut (nyitott vagy kivizsgálás alatti) a műszakvezető **archiválja**: lekerül a nyitottak közül, a teendője lezárul, a Lezártak között „Archivált” állapottal megmarad; az ügyfél nem látja.
 - VR4: termék azonosítása EAN-nel vagy kereséssel; a rendszer jelez, ha a termék nem szerepelt a rendelésben, vagy több jött vissza, mint amennyit kiszállítottunk.
 - VR5: tételenként: Újra értékesíthető | Nem értékesíthető (sérült, hiányos, bontott); nem értékesíthetőnél fotó kötelező.
 - VR6: az újra értékesíthető tétel a betárolási listára kerül (BT1, egység: Darab).

@@ -234,3 +234,23 @@ test('ÁT6: the delivery note against the units: all full, one broken unit to po
   assert.deepEqual(d.lines.map((l) => l.note_qty), [12, 12], 'the delivery note number is the article\'s');
   assert.deepEqual([check(d, 1101).state, check(d, 1101).full_qty, check(d, 1101).broken.qty], ['broken', 14, 2], 'the lines changed: chosen again');
 });
+
+test('a receipt left without items is archived: off the open lists, kept among the closed, not shown to the client', async () => {
+  const rc = ok(await op.post('/api/receipts', { client_id: 101, delivery_note: 'SZL-EMPTY' }));
+  const d = ok(await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1003, unit_type: 'piece', qty: 2, note_qty: 2, lot: 'X', expiry: '2027-01-31' }));
+  assert.equal((await lead.post(`/api/receipts/${rc.id}/archive`)).status, 409, 'it has an item');
+  ok(await op.del(`/api/receipts/${rc.id}/lines/${d.lines[0].id}`));
+  assert.equal((await op.post(`/api/receipts/${rc.id}/archive`)).status, 403, 'shift lead');
+  const a = ok(await lead.post(`/api/receipts/${rc.id}/archive`));
+  assert.equal(a.status, 'closed');
+  assert.ok(a.archived_at && a.closed_at);
+  assert.ok(a.archived_by_name);
+  assert.equal((await lead.post(`/api/receipts/${rc.id}/archive`)).status, 409, 'once');
+  assert.equal((await op.post(`/api/receipts/${rc.id}/lines`, { product_id: 1003, unit_type: 'piece', qty: 1, note_qty: 1, lot: 'X', expiry: '2027-01-31' })).status, 409, 'closed');
+  assert.equal(ok(await lead.get('/api/receipts?status=open')).items.some((r) => r.id === rc.id), false);
+  assert.equal(ok(await lead.get('/api/receipts')).items.find((r) => r.id === rc.id).status, 'archived');
+  assert.equal(ok(await lead.get('/api/history?type=AT')).items.find((r) => r.id === rc.id).status, 'archived', 'among the closed');
+  assert.equal(ok(await portal.get('/api/receipts')).items.some((r) => r.id === rc.id), false);
+  assert.equal(ok(await portal.get('/api/history')).items.some((r) => r.type === 'AT' && r.id === rc.id), false);
+  assert.equal((await srv.query(`SELECT COUNT(*) AS n FROM audit_log WHERE action = 'archive' AND entity_id = '${rc.id}'`))[0].n, 1);
+});

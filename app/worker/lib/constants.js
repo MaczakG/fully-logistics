@@ -7,6 +7,7 @@ export const STATUSES = {
     open: { label: 'Megnyitva', tone: 'info' },
     receiving: { label: 'Átvétel alatt', tone: 'accent' },
     closed: { label: 'Lezárva', tone: 'ok' },
+    archived: { label: 'Archivált', tone: 'neutral' },
   },
   receipt_line: {
     pending: { label: 'Függőben', tone: 'warn' },
@@ -53,6 +54,7 @@ export const STATUSES = {
     open: { label: 'Feldolgozás alatt', tone: 'info' },
     done: { label: 'Kész', tone: 'ok' },
     closed: { label: 'Lezárva rendelés nélkül', tone: 'neutral' },
+    archived: { label: 'Archivált', tone: 'neutral' },
   },
   transfer: {
     open: { label: 'Nyitott', tone: 'info' },

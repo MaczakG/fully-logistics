@@ -137,7 +137,7 @@ export async function portalOverview(db, clientId, { today = budapestDate() } = 
   };
   const shipped = { today: await shippedIn([today, tomorrow]), month: await shippedIn([month, tomorrow]) };
   const [ma, mb] = span(month, tomorrow);
-  const returns = await first(db, 'SELECT COUNT(*) AS n FROM returns WHERE client_id = ? AND created_at >= ? AND created_at < ?', clientId, ma, mb);
+  const returns = await first(db, 'SELECT COUNT(*) AS n FROM returns WHERE client_id = ? AND archived_at IS NULL AND created_at >= ? AND created_at < ?', clientId, ma, mb);
   const carriers = await all(db, `SELECT carrier, COUNT(*) AS n FROM orders WHERE client_id = ? AND status = 'shipped' AND shipped_at >= ? AND shipped_at < ?
     GROUP BY carrier ORDER BY n DESC`, clientId, ma, mb);
   const pipeline = await all(db, `SELECT status, COUNT(*) AS n FROM orders WHERE client_id = ? AND status IN (${OPEN.map(() => '?').join(', ')}) GROUP BY status`, clientId, ...OPEN);

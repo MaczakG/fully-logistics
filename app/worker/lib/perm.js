@@ -36,14 +36,14 @@ const CRUD = [VIEW, ['create', 'Létrehozás'], ['edit', 'Módosítás'], ['dele
 export const CATALOGUE = [
   { group: 'Folyamatok', key: 'todos', label: 'Teendők', actions: [VIEW, ['close', 'Teendő lezárása']] },
   { group: 'Folyamatok', key: 'receipts', label: 'Átvétel', actions: [VIEW, ['create', 'Rögzítés (indítás, szkennelés, tételek, eltérések)'], ['approve', 'Lezárás'],
-    ['codes', 'Ismeretlen kód hozzárendelése a cikkhez'], ['resolve', 'Függőben lévő tétel cikkhez rendelése']] },
+    ['codes', 'Ismeretlen kód hozzárendelése a cikkhez'], ['resolve', 'Függőben lévő tétel cikkhez rendelése'], ['archive', 'Tétel nélküli átvétel archiválása']] },
   { group: 'Folyamatok', key: 'putaway', label: 'Betárolás', actions: [VIEW, ['work', 'Betárolás végzése (címkék, egységek, helyre tétel)']] },
   { group: 'Folyamatok', key: 'orders', label: 'Rendelések', actions: [VIEW, ['create', 'Új rendelés'], ['allocate', 'Foglalás'], ['cancel', 'Sztornó']] },
   { group: 'Folyamatok', key: 'picking', label: 'Kiszedés és rekeszek', actions: [VIEW, ['work', 'Kiszedés végzése'], ['totes', 'Új rekeszek felvétele']] },
   { group: 'Folyamatok', key: 'packing', label: 'Csomagolás', actions: [VIEW, ['work', 'Csomagolás, címke, feladás']] },
   { group: 'Folyamatok', key: 'handovers', label: 'Átadás a futárnak', actions: [VIEW, ['work', 'Szkennelés és lezárás']] },
   { group: 'Folyamatok', key: 'returns', label: 'Visszáru', actions: [VIEW, ['create', 'Rögzítés'], ['link', 'Rendeléshez kötés, rendelés nélküli'],
-    ['decide', 'Döntés a tételről'], ['execute', 'Döntés végrehajtása']] },
+    ['decide', 'Döntés a tételről'], ['execute', 'Döntés végrehajtása'], ['archive', 'Tétel nélküli visszáru archiválása']] },
   { group: 'Folyamatok', key: 'transfers', label: 'Áttárolás', actions: [VIEW, ['work', 'Áttárolás végzése'], ['reset', 'Feladat visszaállítása'],
     ['free', 'Szabad áttárolás (a felhasználónál is be kell kapcsolni)']] },
   { group: 'Folyamatok', key: 'requests', label: 'Kérések', actions: [VIEW, ['create', 'Új kérés'], ['cancel', 'Visszavonás'], ['close', 'Lezárás']] },
@@ -112,7 +112,7 @@ export const ROUTE_PERMS = {
   'GET /api/receipts': 'receipts.view', 'GET /api/receipts/:id': 'receipts.view', 'POST /api/receipts': 'receipts.create',
   'POST /api/receipts/:id/scan': 'receipts.create', 'POST /api/receipts/:id/lines': 'receipts.create',
   'DELETE /api/receipts/:id/lines/:lineId': 'receipts.create', 'POST /api/receipts/:id/lines/:lineId/broken': 'receipts.create',
-  'POST /api/receipts/:id/issues': 'receipts.create', 'POST /api/receipts/:id/close': 'receipts.approve',
+  'POST /api/receipts/:id/issues': 'receipts.create', 'POST /api/receipts/:id/close': 'receipts.approve', 'POST /api/receipts/:id/archive': 'receipts.archive',
   'POST /api/receipts/:id/codes': 'receipts.codes', 'POST /api/receipt-lines/:id/resolve': 'receipts.resolve',
 
   'GET /api/putaways': 'putaway.view', 'GET /api/putaways/:id': 'putaway.view', 'GET /api/putaway': 'putaway.view', 'GET /api/putaway/:id': 'putaway.view',
@@ -138,7 +138,7 @@ export const ROUTE_PERMS = {
 
   'GET /api/returns': 'returns.view', 'GET /api/returns/:id': 'returns.view', 'POST /api/returns/scan': 'returns.create',
   'POST /api/returns/unmatched': 'returns.create', 'POST /api/returns/:id/lines': 'returns.create', 'DELETE /api/returns/:id/lines/:lineId': 'returns.create',
-  'POST /api/returns/:id/finish': 'returns.create', 'POST /api/returns/:id/link': 'returns.link', 'POST /api/returns/:id/no-order': 'returns.link',
+  'POST /api/returns/:id/finish': 'returns.create', 'POST /api/returns/:id/link': 'returns.link', 'POST /api/returns/:id/no-order': 'returns.link', 'POST /api/returns/:id/archive': 'returns.archive',
   'POST /api/return-lines/:id/decide': 'returns.decide', 'POST /api/return-lines/:id/execute': 'returns.execute',
 
   'GET /api/transfers': 'transfers.view', 'GET /api/transfers/:id': 'transfers.view', 'POST /api/transfers/:id/start': 'transfers.work',

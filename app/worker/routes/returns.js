@@ -9,6 +9,7 @@
 //   POST /api/returns/:id/lines   { code | product_id, qty, sellable, reason, photo_ids }   VR4-VR7
 //   DELETE /api/returns/:id/lines/:lineId              a line recorded by mistake (before it is finished)
 //   POST /api/returns/:id/finish                       VR8: the notice to the client; decisions to the portal
+//   POST /api/returns/:id/archive                      a return without items (scanned by mistake): closed as Archivált
 //   POST /api/return-lines/:id/decide  { choice }      VR7: the client's choice (one of the two buttons)
 //   POST /api/return-lines/:id/execute                 the warehouse carried the decision out: out of quarantine
 //
@@ -48,8 +49,8 @@ async function attach(db, entity, id, photoIds) {
 
 async function loadReturn(ctx, id) {
   const r = await first(ctx.env.DB, `SELECT r.*, c.name AS client_name, c.code AS client_code, o.number AS order_number, o.external_number,
-      o.customer_name, u.name AS created_by_name FROM returns r LEFT JOIN clients c ON c.id = r.client_id LEFT JOIN orders o ON o.id = r.order_id
-      LEFT JOIN users u ON u.id = r.created_by WHERE r.id = ?`, Number(id));
+      o.customer_name, u.name AS created_by_name, ua.name AS archived_by_name FROM returns r LEFT JOIN clients c ON c.id = r.client_id
+      LEFT JOIN orders o ON o.id = r.order_id LEFT JOIN users u ON u.id = r.created_by LEFT JOIN users ua ON ua.id = r.archived_by WHERE r.id = ?`, Number(id));
   if (!r) throw notFound('A visszáru nem található.');
   const scope = clientScope(ctx);
   if (scope && r.client_id !== scope) throw notFound('A visszáru nem található.');
@@ -85,7 +86,8 @@ export function register(r) {
     const where = ['1 = 1'];
     const args = [];
     const scope = clientScope(ctx);
-    if (scope) { where.push('r.client_id = ?'); args.push(scope); }
+    // an archived one (no items) was a mistake of the warehouse: not shown to the client
+    if (scope) { where.push('r.client_id = ? AND r.archived_at IS NULL'); args.push(scope); }
     const status = ctx.query.get('status');
     // open: still being worked on, or a decision of the client still to be made or carried out
     if (status === 'open') where.push(`(r.status IN ('investigating', 'open') OR (r.status = 'done'
@@ -96,7 +98,7 @@ export function register(r) {
     const q = (ctx.query.get('q') || '').trim();
     if (q) { where.push('(r.number LIKE ? OR r.code LIKE ? OR o.number LIKE ? OR o.external_number LIKE ? OR o.customer_name LIKE ?)'); args.push(...Array(5).fill(`%${q}%`)); }
     return {
-      items: await all(ctx.env.DB, `SELECT r.id, r.number, r.code, r.status, r.created_at, r.done_at, c.code AS client_code, c.name AS client_name,
+      items: await all(ctx.env.DB, `SELECT r.id, r.number, r.code, CASE WHEN r.archived_at IS NULL THEN r.status ELSE 'archived' END AS status, r.created_at, r.done_at, c.code AS client_code, c.name AS client_name,
           o.number AS order_number, o.external_number, o.customer_name,
           (SELECT COALESCE(SUM(qty), 0) FROM return_lines WHERE return_id = r.id) AS pieces,
           (SELECT COUNT(*) FROM return_lines WHERE return_id = r.id AND sellable = 0) AS unsellable,
@@ -174,6 +176,25 @@ export function register(r) {
       closeTodosStmt(ctx, { kind: 'return_unmatched', refType: 'return', refId: rt.id, decision }),
     ]);
     await audit(ctx, { module: 'returns', action: 'close', entity: 'return', entityId: rt.id, summary: `${rt.number} lezárva rendelés nélkül: ${decision}` });
+    return returnDetail(ctx, rt.id);
+  }, { roles: LEADS });
+
+  // archive: a return scanned by mistake, nothing recorded on it (open, or still investigated: its
+  // to-do for the shift lead is closed too). Closed as Archivált, its number kept among the closed.
+  r.post('/api/returns/:id/archive', async (ctx) => {
+    const db = ctx.env.DB;
+    const rt = await loadReturn(ctx, ctx.params.id);
+    if (!['investigating', 'open'].includes(rt.status)) throw conflict('Ez a visszáru már le van zárva.');
+    const lines = (await first(db, 'SELECT COUNT(*) AS n FROM return_lines WHERE return_id = ?', rt.id)).n;
+    if (lines) throw conflict(`A(z) ${rt.number} visszárun van tétel: csak tétel nélküli visszáru archiválható.`);
+    const at = nowIso();
+    const [res] = await batch(db, [
+      stmt(db, `UPDATE returns SET status = 'closed', done_at = ?, archived_at = ?, archived_by = ?
+        WHERE id = ? AND status IN ('investigating', 'open') AND NOT EXISTS (SELECT 1 FROM return_lines WHERE return_id = returns.id)`, at, at, ctx.user.id, rt.id),
+      closeTodosStmt(ctx, { kind: 'return_unmatched', refType: 'return', refId: rt.id, decision: 'Archiválva (tétel nélkül)' }),
+    ]);
+    if (!res.meta.changes) throw conflict('Közben megváltozott: nézd meg újra a visszárut.');
+    await audit(ctx, { module: 'returns', action: 'archive', entity: 'return', entityId: rt.id, summary: `${rt.number} archiválva (tétel nélkül): ${rt.code}` });
     return returnDetail(ctx, rt.id);
   }, { roles: LEADS });
 

@@ -16,7 +16,7 @@ export const DOC_TYPES = { AT: 'Átvétel', BT: 'Betárolás', R: 'Rendelés', K
 // One row per document: type, id, number, client, status, closed (0/1), at, ref (the related number
 // or text), article, qty and what it counts (qty_unit), user_name.
 const SOURCES = {
-  AT: `SELECT 'AT' AS type, r.id, r.number, r.client_id, c.name AS client_name, r.status, r.status = 'closed' AS closed, r.created_at AS at,
+  AT: `SELECT 'AT' AS type, r.id, r.number, r.client_id, c.name AS client_name, CASE WHEN r.archived_at IS NULL THEN r.status ELSE 'archived' END AS status, r.status = 'closed' AS closed, r.created_at AS at,
       r.delivery_note AS ref, '' AS article, (SELECT COUNT(*) FROM receipt_lines WHERE receipt_id = r.id) AS qty, 'line' AS qty_unit, u.name AS user_name
     FROM receipts r JOIN clients c ON c.id = r.client_id LEFT JOIN users u ON u.id = r.created_by`,
   BT: `SELECT 'BT', pw.id, pw.number, pw.client_id, c.name, pw.status, pw.status = 'stored', pw.created_at,
@@ -38,7 +38,7 @@ const SOURCES = {
   FA: `SELECT 'FA', h.id, h.number, NULL, '', h.status, h.status = 'closed', h.created_at, h.carrier, '',
       (SELECT COUNT(*) FROM packages WHERE handover_id = h.id), 'package', u.name
     FROM handovers h LEFT JOIN users u ON u.id = h.created_by`,
-  VR: `SELECT 'VR', r.id, r.number, r.client_id, c.name, r.status,
+  VR: `SELECT 'VR', r.id, r.number, r.client_id, c.name, CASE WHEN r.archived_at IS NULL THEN r.status ELSE 'archived' END,
       r.status = 'closed' OR (r.status = 'done' AND NOT EXISTS (SELECT 1 FROM return_lines WHERE return_id = r.id AND sellable = 0 AND executed_at IS NULL)),
       r.created_at, COALESCE(o.external_number, o.number, r.code), '', (SELECT COALESCE(SUM(qty), 0) FROM return_lines WHERE return_id = r.id), 'piece', u.name
     FROM returns r LEFT JOIN clients c ON c.id = r.client_id LEFT JOIN orders o ON o.id = r.order_id LEFT JOIN users u ON u.id = r.created_by`,
@@ -94,6 +94,8 @@ export function register(r) {
     else if (state === 'open') where.push('d.closed = 0');
     const client = scope || Number(ctx.query.get('client_id'));
     if (client > 0) { where.push('d.client_id = ?'); args.push(client); }
+    // a receipt or return archived without items was a mistake of the warehouse: not the client's
+    if (scope) where.push("d.status <> 'archived'");
     const from = ctx.query.get('from');
     if (from) { where.push('d.at >= ?'); args.push(`${from}T00:00:00.000Z`); }
     const q = (ctx.query.get('q') || '').trim();

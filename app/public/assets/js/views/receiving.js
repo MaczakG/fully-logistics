@@ -441,6 +441,9 @@
       { key: 'status', label: 'Állapot', render: (r) => (r.draft ? 'Sorszám nélkül' : FL.status('receipt', r.status)) },
       { key: 'created_at', label: 'Érkezett', render: (r) => fmt.dateTime(r.created_at) },
       ...(portal ? [] : [{ key: 'created_by_name', label: 'Átvevő' }]),
+      // nothing received on it: it can only be archived (no items, no discrepancy)
+      ...(FL.can('receipts.archive') ? [{ key: 'act', label: '', cls: 'w-actions', render: (r) => (!r.draft && !r.lines && !r.issues
+        ? html`<button class="btn btn--sm" type="button" data-action="archive" data-id="${r.id}">${FL.icon('archive')}Archiválás</button>` : '') }] : []),
     ];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Átvételek', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=AT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
@@ -456,11 +459,25 @@
       const f = e.target;
       FL.go(`${BASE}${FL.qs({ q: f.q.value.trim(), client_id: f.client_id ? f.client_id.value : '' })}`);
     });
-    ui.bind(root, { export: () => ui.exportCsv('atvetelek', columns, items) });
+    ui.bind(root, {
+      export: () => ui.exportCsv('atvetelek', columns, items),
+      archive: async (el) => { if (await FL.archiveReceipt(items.find((r) => r.id === Number(el.dataset.id)))) FL.reload(); },
+    });
     const draft = await ui.draftOf(ctx);
     if (draft) FL.actions.newReceipt(draft);
     return null;
   }
+
+  // Archiválás: a receipt with nothing on it leaves the open lists (Rendeléstörténet keeps it).
+  FL.archiveReceipt = async (rc) => {
+    if (!(await ui.confirm({ title: 'Átvétel archiválása', confirmLabel: 'Archiválás',
+      text: `${rc.number} (${rc.client_name}, ${rc.delivery_note}): nincs rajta tétel. Archiválás után lekerül a nyitott átvételek közül; a Lezártak között Archivált állapottal megmarad.` }))) return null;
+    try {
+      const done = await api.post(`/api/receipts/${rc.id}/archive`);
+      ui.toast(`${rc.number} archiválva.`, 'ok');
+      return done;
+    } catch (err) { ui.toast(err.message, 'error'); return null; }
+  };
 
   // The article typed or scanned into a desktop line form when nothing was picked from the list (a
   // scanner sends Enter before the list shows): an exact code first, else a search with one hit.
@@ -662,15 +679,17 @@
       root.innerHTML = String(html`
         ${ui.pageHead({ title: `${rc.number} · ${rc.client_name}`, crumb: { href: BASE, label: 'Átvételek' },
           actions: edit ? html`<button class="btn" type="button" data-action="add-line">${FL.icon('plus')}Tétel rögzítése</button>
-            <button class="btn btn--primary" type="button" data-action="close">${FL.icon('check-circle')}Lezárás</button>` : '' })}
+            ${rc.lines.length || rc.issues.length ? html`<button class="btn btn--primary" type="button" data-action="close">${FL.icon('check-circle')}Lezárás</button>`
+              : FL.can('receipts.archive') ? html`<button class="btn" type="button" data-action="archive">${FL.icon('archive')}Archiválás</button>` : ''}` : '' })}
         <section class="panel">${ui.facts([
-          { label: 'Állapot', value: FL.status('receipt', rc.status) },
+          { label: 'Állapot', value: FL.status('receipt', rc.archived_at ? 'archived' : rc.status) },
           { label: 'Szállítólevél / CMR', value: rc.delivery_note },
           { label: 'Fuvarozó', value: rc.carrier_name || '-' },
           { label: 'Rendszám', value: rc.plate || '-' },
           { label: 'Érkezett', value: fmt.dateTime(rc.created_at) },
           { label: 'Átvevő', value: rc.created_by_name || '-' },
-          { label: 'Lezárva', value: rc.closed_at ? fmt.dateTime(rc.closed_at) : '-' },
+          rc.archived_at ? { label: 'Archiválva', value: `${fmt.dateTime(rc.archived_at)}${rc.archived_by_name ? ` (${rc.archived_by_name})` : ''}` }
+            : { label: 'Lezárva', value: rc.closed_at ? fmt.dateTime(rc.closed_at) : '-' },
           { label: 'Jegyzőkönyv', value: rc.protocol_number ? html`${doc(rc.protocol_id, `${rc.protocol_number} (PDF)`)} ${FL.status('protocol', rc.protocol_status)}` : (edit ? 'Eltérésnél a lezáráskor készül' : 'Nincs (eltérés nélkül)') },
           ...(rc.putaways && rc.putaways.length && FL.role() !== 'client' ? [{ label: 'Betárolás', value: FL.putawayLinks(rc.putaways) }] : []),
           ...(rc.warehouse_signature_id ? [{ label: 'Aláírások', value: html`${doc(rc.warehouse_signature_id, 'Raktáros')}${rc.driver_signature_id ? html`, ${doc(rc.driver_signature_id, 'Sofőr')}` : ', a sofőr megtagadta'}` }] : []),
@@ -843,6 +862,7 @@
 
     ui.bind(root, {
       close: closeReceipt,
+      archive: async () => { const done = await FL.archiveReceipt(rc); if (done) { rc = done; draw(); } },
       check: (el) => {
         const c = (rc.checks || []).find((x) => x.product_id === Number(el.dataset.product));
         if (!c) return;
