@@ -178,6 +178,8 @@
           ${d.waiting.length ? html`<h2 class="hh-sub">Még nincs beszkennelve</h2><div class="hh-list">${d.waiting.map((p) => html`<div class="hh-item hh-item--static">
             <span><b>${p.tracking_number}</b><small>${p.number} · ${p.customer_name} · ${p.location || ''}</small></span></div>`)}</div>` : ''}
           ${d.handover && d.scanned.length ? html`<form class="hh-step" data-close novalidate>
+            ${ui.field({ name: 'driver_name', label: 'A futár neve', required: true, autocomplete: 'off' })}
+            ${ui.field({ name: 'plate', label: 'Rendszám', required: true, autocomplete: 'off', attrs: 'autocapitalize="characters" spellcheck="false"' })}
             <div class="field"><label>A futár aláírása</label><canvas class="hh-sign" data-sign aria-label="A futár aláírása"></canvas>
               <button class="link-btn" type="button" data-clear>Törlés</button></div>
             <button class="btn btn--primary hh-wide" type="submit">${FL.icon('check')}Átadás lezárása (${fmt.int(d.scanned.length)} csomag)</button></form>` : ''}`,
@@ -189,11 +191,17 @@
       form.querySelector('[data-clear]').addEventListener('click', () => pad.clear());
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
+        const v = ui.formValues(form);
+        ui.clearErrors(form);
+        if (!v.driver_name || !v.plate) {
+          ui.showErrors(form, { message: 'Add meg a futár nevét és a rendszámot.', fields: { ...(v.driver_name ? {} : { driver_name: 'Add meg a futár nevét.' }), ...(v.plate ? {} : { plate: 'Add meg a rendszámot.' }) } });
+          return;
+        }
         if (pad.empty) { ui.toast('A futárnak alá kell írnia.', 'error'); return; }
         const btn = form.querySelector('[type="submit"]');
         try {
           btn.disabled = true;
-          const r = await api.post(`/api/handovers/${d.handover.id}/close`, { signature: pad.jpeg() });
+          const r = await api.post(`/api/handovers/${d.handover.id}/close`, { driver_name: v.driver_name, plate: v.plate, signature: pad.jpeg() });
           root.innerHTML = String(FL.hh.step({
             code: 'CS8', title: 'Átadva', sub: `${r.number} · ${fmt.int(r.packages)} csomag, ${fmt.int(r.orders)} rendelés feladva.`,
             body: html`${r.warnings.length ? ui.notice(r.warnings.join(' '), 'warn') : ''}

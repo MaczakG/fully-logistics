@@ -118,6 +118,8 @@
           { label: 'Futár', value: carrier(d.carrier) },
           { label: 'Csomagok', value: fmt.int(s.packages.length) },
           { label: 'Átadta', value: d.user_name || '' },
+          { label: 'Futár neve', value: d.driver_name || '' },
+          { label: 'Rendszám', value: d.plate || '' },
           { label: 'Kezdve', value: when(d.created_at) },
           { label: 'Lezárva', value: when(d.closed_at) },
           { label: 'Átadási lista', value: d.list_id ? html`<a href="${api.documentUrl(d.list_id, true)}" target="_blank" rel="noopener">PDF</a>` : '' },

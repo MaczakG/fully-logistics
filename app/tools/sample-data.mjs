@@ -304,7 +304,7 @@ for (const o of round.orders.filter((x) => x.carrier === 'gls').slice(0, 3)) {
   shipped.push({ order: d, tracking });
 }
 const handover = await op.get('/api/handovers/carrier/gls');
-await op.post(`/api/handovers/${handover.handover.id}/close`, { signature: SIGNATURE });
+await op.post(`/api/handovers/${handover.handover.id}/close`, { driver_name: 'Kovács Gábor', plate: 'GLS-001', signature: SIGNATURE });
 
 /* ------------------------------------------------------------------ returns */
 step('Visszáru');

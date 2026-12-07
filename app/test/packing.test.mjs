@@ -2,7 +2,7 @@
 // from the list), too many or a foreign article stops, a mismatch sends the rest back to picking (same tote, same package),
 // the packaging location scanned, the weight worked out (no weighing) and checked against the
 // courier's limit, the parcel numbers (courier API or typed in), the dispatch location, the
-// handover with the driver's signature: shipped, out of stock. Courier accounts in Beállítások.
+// handover with the driver's name, plate and signature: shipped, out of stock. Courier accounts in Beállítások.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from './helpers.mjs';
@@ -103,8 +103,11 @@ test('CS6-CS8: parcel number, dispatch location, handover with signature', async
   h = ok(await op.post('/api/handovers/scan', { carrier: 'gls', code: 'GLS0001' }));
   assert.deepEqual([h.waiting.length, h.scanned.length], [0, 1]);
   assert.match(h.handover.number, /^FA-\d{4}-\d{5}$/);
-  assert.equal((await op.post(`/api/handovers/${h.handover.id}/close`, {})).status, 400, 'the driver signs');
-  const closed = ok(await op.post(`/api/handovers/${h.handover.id}/close`, { signature: SIG }));
+  assert.equal((await op.post(`/api/handovers/${h.handover.id}/close`, { signature: SIG })).status, 400, 'the driver\'s name and plate');
+  assert.equal((await op.post(`/api/handovers/${h.handover.id}/close`, { driver_name: 'Kiss Péter', plate: 'abc-123' })).status, 400, 'the driver signs');
+  const closed = ok(await op.post(`/api/handovers/${h.handover.id}/close`, { driver_name: 'Kiss Péter', plate: 'abc 123', signature: SIG }));
+  const fa = (await srv.query('SELECT driver_name, plate FROM handovers WHERE id = ?', h.handover.id))[0];
+  assert.deepEqual([fa.driver_name, fa.plate], ['Kiss Péter', 'ABC 123']);
   assert.deepEqual([closed.status, closed.orders, closed.packages], ['closed', 1, 1]);
   const pdf = await op.get(`/api/documents/${closed.list_id}`, { raw: true });
   assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
@@ -161,7 +164,7 @@ test('CS5: one order is one package: it closes with every item in it; over the w
   ok(await op.post(`/api/packing/${o.id}/tracking`, { numbers: ['FOX1'] }));
   ok(await op.post(`/api/packing/${o.id}/dispatch`, { code: 'KIADO-FOXPOST' }));
   const h = ok(await op.post('/api/handovers/scan', { carrier: 'foxpost', code: 'FOX1' }));
-  ok(await op.post(`/api/handovers/${h.handover.id}/close`, { signature: SIG }));
+  ok(await op.post(`/api/handovers/${h.handover.id}/close`, { driver_name: 'Nagy Anna', plate: 'XYZ-987', signature: SIG }));
   assert.equal((await srv.query('SELECT status FROM orders WHERE id = ?', o.id))[0].status, 'shipped');
 });
 

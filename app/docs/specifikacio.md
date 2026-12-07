@@ -196,7 +196,7 @@ flowchart LR
   - Ha mégis van súly nélküli cikk (pl. indulás előtti készlet): a rendelés nem áll meg, a címke a meglevő súlyokkal készül, a csomagoló figyelmeztetést kap, és a cikk a Teendők „Súly hiányzik” listájára kerül.
   - Ha a számolt súly túllépi a futár súlyhatárát: figyelmeztetés (a csomag így is lezárul; a futárváltás a műszakvezető dolga).
 - CS6: futárcímke generálása a futár API-ján a számolt súllyal, és nyomtatása. **A futárcímke azonosítóját (csomagszám) a rendeléshez menteni kell** – erre épül a visszáru azonosítása (VR2). Rendelésenként egy csomag, egy címke.
-- CS7: a csomag a futár szerinti kiadóhelyre kerül; átadáskor a csomagok szkennelése, futáronkénti átadási lista (PDF), aláírás.
+- CS7: a csomag a futár szerinti kiadóhelyre kerül; átadáskor a csomagok szkennelése, futáronkénti átadási lista (PDF), a **futár neve és a jármű rendszáma** (kötelező), aláírás. A név és a rendszám az átadási listán és a Futárátadás (FA) adatlapján is szerepel.
 - CS8: a rendelés „Feladva”; a státusz és a csomagszám automatikusan visszamegy a webshopnak.
 - Webshop visszajelzés csomagoláskor: a kiadóhely szkennelésekor (CS7) a rendelés a webshopban a „csomagolva” állapotot kapja, ha a kapcsolatnál be van állítva. Mit írunk vissza (a köztes állapotok, a feladás, a vásárló értesítése), az ügyfél adatlapján, a Webshop kártyán módosítható. Törölt vagy már feladott rendelés állapotát nem írjuk felül, és olyan állapot nem adható meg, amely a webshopban törölt rendelést jelent.
 - Napi zárás: a 14:00-ig beérkezett rendelés aznap feladásra kerül; a később beérkezettek a következő munkanapra.

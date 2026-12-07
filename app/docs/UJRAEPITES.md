@@ -65,7 +65,7 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
 - **Kiszedés** (`pick_tasks`, `pick_task_orders`, `pick_items`): egy rendelés, egy rekesz (a táblák
   több rendelést is elbírnának, de a raktáros egyszerre egyet választ).
 - **Csomag** (`packages`, `package_items`): csomagolóanyag, számolt súly, futárcímke-azonosító.
-- **Átadás a futárnak** (`handovers`): futáronkénti lista, aláírás.
+- **Átadás a futárnak** (`handovers`): futáronkénti lista, a futár neve és rendszáma (`driver_name`, `plate`, migráció 0024, kötelező a lezáráskor, a PDF-en is), aláírás.
 - **Visszáru** (`returns`, `return_lines`): futárcímke, rendelés, tételenként értékesíthető-e, fotók,
   ügyfél döntése.
 - **Áttár feladat** (`transfer_tasks`): utántöltés (sürgős jelöléssel).
@@ -141,7 +141,7 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   a csomagszám a csomaghoz mentve; ha a futár rendszere nem elérhető, kézzel
   megadható. A kiadóhely szkennelésekor az áru a rekeszből a kiadóhelyre kerül („Csomagolva”, a
   webshop a beállított csomagolás állapotot kapja).
-  Átadáskor a futár csomagjainak szkennelése, aláírás, átadási lista PDF; a rendelések „Feladva”,
+  Átadáskor a futár csomagjainak szkennelése, a futár neve és rendszáma, aláírás, átadási lista PDF; a rendelések „Feladva”,
   az áru kikerül a készletből, a csomagszám visszamegy a webshopba, MPL-nél napi zárás.
   Asztali nézet: Folyamatok > Átadások.
 - [x] **6. Visszáru (VR1–VR8) és karantén:** kézi eszközön (Kézi eszköz > Visszáru). A futárcímke

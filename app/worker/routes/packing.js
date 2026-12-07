@@ -15,7 +15,8 @@
 //   GET  /api/handovers?carrier=&status=                the handovers (desktop)
 //   GET  /api/handovers/carrier/:carrier                the open handover of a courier and the parcels waiting for it
 //   POST /api/handovers/scan     { carrier, code }      CS7: a parcel (its label) onto the open handover
-//   POST /api/handovers/:id/close { signature }         CS7-CS8: the list with the driver's signature; the orders "Feladva",
+//   POST /api/handovers/:id/close { driver_name, plate, signature }  CS7-CS8: the list with the driver's name, plate and
+//                                                       signature; the orders "Feladva",
 //                                                       out of stock, the parcel numbers back to the webshop
 //
 // Package weight (CS5): Σ (article weight × pieces) + box or envelope + filler. No weighing.
@@ -369,6 +370,9 @@ export function register(r) {
     if (!h) throw notFound('Az átadás nem található.');
     if (h.status !== 'open') throw conflict('Ez az átadás már le van zárva.');
     const body = await ctx.body();
+    // the driver who takes the parcels: name and vehicle plate (on the list)
+    const driver = validate(body, { driver_name: { type: 'str', required: true, max: 120 }, plate: { type: 'str', required: true, max: 20 } });
+    const plate = driver.plate.toUpperCase().replace(/\s+/g, ' ').trim();
     const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(body.signature || ''));
     if (!m) throw badRequest('A futárnak alá kell írnia az átadási listát.', { signature: 'Aláírás kell.' });
     const signature = Uint8Array.from(atob(m[1]), (c) => c.charCodeAt(0));
@@ -385,13 +389,15 @@ export function register(r) {
     const { handoverPdf } = await import('../lib/handover.js');
     const pdf = handoverPdf({
       company: company ? JSON.parse(company.value).name : '', number: h.number, carrier: CARRIERS[h.carrier], at, user: ctx.user.name, signature,
+      driver: driver.driver_name, plate,
       packages: pk.map((p, i) => ({ order: p.number, customer: p.customer_name, city: p.city, tracking: p.tracking_number, weight_g: p.weight_g,
         cod: pk.findIndex((x) => x.oid === p.oid) === i ? p.cod_amount : 0 })),
     });
     const sigId = await storeFile(ctx, { kind: 'signature', filename: `${h.number}-futar.jpg`, contentType: 'image/jpeg', body: signature });
     const listId = await storeFile(ctx, { kind: 'handover', filename: `${h.number}.pdf`, contentType: 'application/pdf', body: pdf });
     // CS8: the goods leave the stock (from the dispatch location), the orders are shipped
-    const statements = [stmt(db, "UPDATE handovers SET status = 'closed', closed_at = ?, signature_id = ?, list_id = ? WHERE id = ?", nowIso(), sigId, listId, h.id)];
+    const statements = [stmt(db, "UPDATE handovers SET status = 'closed', closed_at = ?, signature_id = ?, list_id = ?, driver_name = ?, plate = ? WHERE id = ?",
+      nowIso(), sigId, listId, driver.driver_name, plate, h.id)];
     for (const id of orderIds) {
       const loc = pk.find((p) => p.oid === id).location_id;
       const lines = await all(db, 'SELECT product_id, packed_qty FROM order_lines WHERE order_id = ?', id);
@@ -409,10 +415,10 @@ export function register(r) {
       const ord = await first(db, 'SELECT id, client_id, number FROM orders WHERE id = ?', id);
       statements.push(shippedStmt(ctx, ord)); // CS8: the order fee
       statements.push(stmt(db, "UPDATE orders SET status = 'shipped', shipped_at = ?, updated_at = ? WHERE id = ?", nowIso(), nowIso(), id),
-        eventStmt(ctx, id, `Feladva: átadva a futárnak (${CARRIERS[h.carrier]}, ${h.number}).`));
+        eventStmt(ctx, id, `Feladva: átadva a futárnak (${CARRIERS[h.carrier]}, ${h.number}; ${driver.driver_name}, ${plate}).`));
     }
     await batch(db, statements);
-    await audit(ctx, { module: 'handover', action: 'close', entity: 'handover', entityId: h.id, summary: `${h.number}: ${pk.length} csomag átadva (${CARRIERS[h.carrier]})` });
+    await audit(ctx, { module: 'handover', action: 'close', entity: 'handover', entityId: h.id, summary: `${h.number}: ${pk.length} csomag átadva (${CARRIERS[h.carrier]}; ${driver.driver_name}, ${plate})` });
     const warnings = [];
     try {
       const push = await pushFulfillments(ctx.env, orderIds);
