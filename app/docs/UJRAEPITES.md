@@ -91,7 +91,8 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   PDF (`JK-2026-0001`) fotókkal és két aláírással vagy „A sofőr az aláírást megtagadta”, betárolási
   tételek 24 órás határidővel, átvételi értesítő e-mail a kimenő levelek közé. Asztali nézet és
   ügyfélportál: Folyamatok > Átvételek (lista, részletek, fotók, jegyzőkönyv); a műszakvezető itt
-  rendeli a függő tételhez az új cikket, és itt gépről is indíthat és rögzíthet átvételt (Új átvétel az alsó tálcán).
+  rendeli a függő tételhez az új cikket, és itt gépről is indíthat és rögzíthet átvételt (Új átvétel az alsó tálcán;
+  csomagolóanyag-beszállítónál a csomagolóanyag-sorok jönnek, `FL.packagingEntry`, közös az Új betárolással).
 - [x] **2. Betárolás (BT1–BT9):** kézi eszközön (Kézi eszköz > Betárolás), a legsürgősebb elöl,
   a 24 órás határidő kiemelve. Súly nélküli cikknél előbb „Mérd le a terméket” (a súly a
   cikktörzsbe kerül, a „Súly hiányzik” teendő lezárul). Raklap / doboz: egységcímke `E-000123`
@@ -136,7 +137,10 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   (doboz / boríték, töltőanyag) helyének szkennelése csökkenti a készletét; a csomag súlyát a rendszer
   számolja (cikkek + doboz + töltőanyag); súly nélküli cikknél figyelmeztet és a „Súly hiányzik”
   listára teszi; egy rendelés egy csomag: csak minden tétellel zárható le; a futár súlyhatára fölött
-  figyelmeztet, de lezárja.
+  lezárja, de jóváhagyásra vár: `overweight` teendő a `packing.overweight` jogúaknak (migráció 0025,
+  `packages.weight_approved_by/_at`), címke és kézi csomagszám csak `POST /api/packing/:id/approve-weight`
+  után (a teendő ott zárul, kézzel nem); a kézi eszköz várakozó lapja a `fl:live` eseményre (élő adatok)
+  magától továbblép.
   Futárcímke a futár API-ján (GLS, DPD, Foxpost, MPL, DHL; Beállítások > Futárszolgálatok),
   a csomagszám a csomaghoz mentve; ha a futár rendszere nem elérhető, kézzel
   megadható. A kiadóhely szkennelésekor az áru a rekeszből a kiadóhelyre kerül („Csomagolva”, a

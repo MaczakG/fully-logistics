@@ -149,7 +149,7 @@ test('CS4: a missing piece: to-do, the rest is picked again, packing goes on', a
   assert.deepEqual(done.packages.map((p) => p.items.map((i) => i.qty)), [[3]], 'the same package');
 });
 
-test('CS5: one order is one package: it closes with every item in it; over the weight limit a warning', async () => {
+test('CS5: one order is one package: it closes with every item in it; over the weight limit it waits for approval', async () => {
   const o = await pickedOrder(101, 'foxpost', [{ product_id: 1001, qty: 3 }], 'T-001');
   ok(await op.post('/api/packing/open', { code: 'T-001' }));
   for (let i = 0; i < 2; i++) ok(await op.post(`/api/packing/${o.id}/scan`, { code: EAN['KB-1001'] }));
@@ -159,8 +159,32 @@ test('CS5: one order is one package: it closes with every item in it; over the w
   assert.match(early.data.error.message, /egy csomag/);
   ok(await op.post(`/api/packing/${o.id}/scan`, { code: EAN['KB-1001'] }));
   const d = ok(await op.post(`/api/packing/${o.id}/close-package`));
-  assert.match(d.warning, /Foxpost súlyhatára \(25 kg\)/);
+  assert.match(d.warning, /Foxpost súlyhatára \(25 kg\): jóváhagyásra vár/);
   assert.deepEqual(d.packages.map((p) => p.weight_g), [3 * 12100 + 120]);
+  assert.deepEqual([d.approval_pending, d.packages[0].overweight], [true, true]);
+  // no label (nor parcel numbers by hand) before the approval
+  for (const r of [await op.post(`/api/packing/${o.id}/label`), await op.post(`/api/packing/${o.id}/tracking`, { numbers: ['FOX1'] })]) {
+    assert.equal(r.status, 409);
+    assert.match(r.data.error.message, /jóváhagyás után/);
+  }
+  // the to-do: for those with the right packing.overweight; approved with its button, not closed by hand
+  const overweight = async (who) => ok(await who.get('/api/todos?kind=overweight')).items.filter((t) => t.ref_id === o.id);
+  const [todo] = await overweight(lead);
+  assert.match(todo.title, /^Túlsúlyos csomag: .* \(36,42 kg\)$/);
+  assert.equal((await lead.post(`/api/todos/${todo.id}/close`, { decision: 'x' })).status, 409);
+  assert.equal((await op.post(`/api/packing/${o.id}/approve-weight`)).status, 403, 'the handheld level has no such right');
+  await srv.sql(`UPDATE roles SET permissions = json_set(permissions, '$."packing.overweight"', json('false')) WHERE key = 'shift_lead'`);
+  assert.equal((await overweight(lead)).length, 0);
+  assert.equal((await lead.post(`/api/packing/${o.id}/approve-weight`)).status, 403);
+  assert.equal((await overweight(admin)).length, 1, 'the full role sees everything');
+  await srv.sql(`UPDATE roles SET permissions = json_set(permissions, '$."packing.overweight"', json('true')) WHERE key = 'shift_lead'`);
+  const a = ok(await lead.post(`/api/packing/${o.id}/approve-weight`));
+  assert.equal(a.approval_pending, false);
+  assert.ok(a.packages[0].weight_approved_at && a.packages[0].weight_approved_by_name);
+  assert.equal((await lead.post(`/api/packing/${o.id}/approve-weight`)).status, 409, 'once');
+  const [closed] = await srv.query("SELECT status, decision FROM todos WHERE kind = 'overweight' AND ref_id = ?", o.id);
+  assert.equal(closed.status, 'closed');
+  assert.match(closed.decision, /^Jóváhagyva: mehet a futárnak/);
   ok(await op.post(`/api/packing/${o.id}/tracking`, { numbers: ['FOX1'] }));
   ok(await op.post(`/api/packing/${o.id}/dispatch`, { code: 'KIADO-FOXPOST' }));
   const h = ok(await op.post('/api/handovers/scan', { carrier: 'foxpost', code: 'FOX1' }));

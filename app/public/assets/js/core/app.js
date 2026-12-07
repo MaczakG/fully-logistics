@@ -741,7 +741,9 @@
      text selected, an action running, or the browser tab hidden; it refreshes once that ends.
      A tab's own change is already on its screen, so only the counts refresh for it. The
      handheld's steps are left alone (the operator is in the middle of a flow); its home screen
-     refreshes. A view can opt out with [data-live="off"]. */
+     refreshes. A step that waits for someone else (an approval) listens to the 'fl:live' event on
+     the document (another tab's change) and fetches what it waits for. A view can opt out with
+     [data-live="off"]. */
   const FIELDS = 'input, select, textarea';
   const valueOf = (el) => (el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : el.type === 'file' ? String(el.files.length) : el.value);
   // the fields the user touched since the page was drawn, with their value before
@@ -784,7 +786,10 @@
       try { ({ own } = JSON.parse(e.data)); } catch { /* treat as someone else's */ }
       clearTimeout(live.countsTimer);
       live.countsTimer = setTimeout(() => { if (!document.hidden) refreshCounts(true); }, 600);
-      if (!own) liveSoon();
+      if (!own) {
+        liveSoon();
+        document.dispatchEvent(new CustomEvent('fl:live'));
+      }
     });
     es.addEventListener('error', () => {
       if (es.readyState !== EventSource.CLOSED) return; // the browser reconnects by itself

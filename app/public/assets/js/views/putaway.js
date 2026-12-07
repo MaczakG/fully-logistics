@@ -493,19 +493,17 @@
     return null;
   }
 
-  // Új betárolás (the taskbar's button): a partner from the list. A packaging supplier (a partner of
-  // type Csomagolóanyag-beszállító) brings packaging: each row a packaging, how many, and the
-  // packaging location it goes onto (its own place by default, or a free one); the BT is stored at
-  // once and its sheet opens. A client's goods come with a receipt (ÁT): its BT is made by it.
-  FL.actions.newPutaway = () => packagingPutaway();
-  async function packagingPutaway() {
-    const [partners, { items: packs }, locs] = await Promise.all([ui.clientOptions('all'), api.get('/api/packaging'),
-      api.get('/api/lookup/locations', { kind: 'packaging' })]);
-    const supplierOf = (id) => partners.find((o) => String(o.value) === String(id) && o.data.kind === 'packaging');
+  // The packaging rows of a supplier's delivery (Új betárolás, and Új átvétel with a supplier): each
+  // row a packaging, how many, and the packaging location it goes onto (its own place by default, or
+  // a free one). entry.body goes into the form; entry.mount(el) wires the rows in it; entry.post(id)
+  // makes the BT (stored at once), the errors mapped back to the rows shown.
+  FL.packagingEntry = async () => {
+    const [{ items: packs }, locs] = await Promise.all([api.get('/api/packaging'), api.get('/api/lookup/locations', { kind: 'packaging' })]);
     const active = packs.filter((p) => p.active);
     const holder = new Map(packs.flatMap((p) => p.places.map((x) => [x.location_id, p])));
     const blank = () => ({ packaging_id: '', qty: '', location_id: '' });
     const rows = [blank()];
+    let box = null;
     const locOptions = (r) => locs.items.map((l) => {
       const other = holder.get(l.id);
       return [l.id, other && String(other.id) !== String(r.packaging_id) ? `${l.code} (${other.name})` : l.code];
@@ -517,7 +515,61 @@
       <td>${ui.field({ name: `location_id_${i}`, label: 'Hely', type: 'select', placeholder: 'Válassz helyet', options: locOptions(r), value: r.location_id })}</td>
       <td><button class="btn btn--ghost btn--icon" type="button" data-drop="${i}" aria-label="Sor törlése" ${rows.length === 1 ? 'disabled' : ''}>${FL.icon('trash')}</button></td>
     </tr>`;
-    const dlg = ui.dialog({
+    const keep = () => rows.forEach((r, i) => {
+      const el = (n) => box && box.querySelector(`[name="${n}_${i}"]`);
+      if (!el('qty')) return;
+      r.packaging_id = el('packaging_id').value;
+      r.qty = el('qty').value;
+      r.location_id = el('location_id').value;
+    });
+    const draw = (focus) => {
+      box.innerHTML = String(html`<table class="table entry-table"><thead><tr><th class="et-n">#</th><th>Csomagolóanyag</th><th class="num et-qty">Db</th><th class="pk-loc">Hely</th><th class="et-del"></th></tr></thead>
+        <tbody>${rows.map(row)}</tbody></table>`);
+      rows.forEach((r, i) => box.querySelector(`[name="packaging_id_${i}"]`).addEventListener('change', (e) => {
+        keep();
+        // its own place first
+        const p = active.find((x) => String(x.id) === e.target.value);
+        if (p && p.places.length) r.location_id = String(p.places[0].location_id);
+        draw(`[name="qty_${i}"]`);
+      }));
+      box.querySelectorAll('[data-drop]').forEach((b) => b.addEventListener('click', () => { keep(); rows.splice(Number(b.dataset.drop), 1); draw(); }));
+      if (focus) { const el = box.querySelector(focus); if (el) el.focus(); }
+    };
+    return {
+      body: html`<h3>Csomagolóanyagok</h3>
+        <p class="small muted">A beszállító csomagolóanyagot hoz. A hely a csomagolóanyag mostani helye, ha van; másik, üres csomagolóanyag-helyre is tehető. A mennyiség a hely készletéhez adódik.</p>
+        <div class="entry-lines" data-pk-lines></div>
+        <button class="btn" type="button" data-pk-add>${FL.icon('plus')}Új sor</button>`,
+      mount: (el) => {
+        box = el.querySelector('[data-pk-lines]');
+        el.querySelector('[data-pk-add]').addEventListener('click', () => { keep(); rows.push(blank()); draw(`[name="packaging_id_${rows.length - 1}"]`); });
+        draw();
+      },
+      post: async (clientId) => {
+        keep();
+        // the empty rows are skipped; the errors come back on the rows sent: mapped to the rows shown
+        const sent = rows.map((r, i) => [r, i]).filter(([r]) => r.packaging_id || r.qty || r.location_id);
+        try {
+          return await api.post('/api/putaways/packaging', {
+            client_id: Number(clientId) || null,
+            lines: sent.map(([r]) => ({ packaging_id: Number(r.packaging_id) || null, qty: r.qty === '' ? null : Number(r.qty), location_id: Number(r.location_id) || null })),
+          });
+        } catch (err) {
+          if (err.fields) err.fields = Object.fromEntries(Object.entries(err.fields).map(([k, msg]) => [k.replace(/_(\d+)$/, (m, n) => `_${sent[Number(n)] ? sent[Number(n)][1] : n}`), msg]));
+          throw err;
+        }
+      },
+    };
+  };
+
+  // Új betárolás (the taskbar's button): a partner from the list. A packaging supplier (a partner of
+  // type Csomagolóanyag-beszállító) brings packaging: its rows (FL.packagingEntry); the BT is stored
+  // at once and its sheet opens. A client's goods come with a receipt (ÁT): its BT is made by it.
+  FL.actions.newPutaway = () => packagingPutaway();
+  async function packagingPutaway() {
+    const [partners, entry] = await Promise.all([ui.clientOptions('all'), FL.packagingEntry()]);
+    const supplierOf = (id) => partners.find((o) => String(o.value) === String(id) && o.data.kind === 'packaging');
+    ui.dialog({
       title: 'Új betárolás',
       size: 'wide',
       submitLabel: 'Betárolás',
@@ -525,16 +577,10 @@
           ${ui.field({ name: 'client_id', label: 'Partner', type: 'select', required: true, placeholder: 'Válassz', options: partners })}
         </div>
         <p data-client hidden>Az ügyfél áruja átvétellel érkezik: <a href="#/atvetelek">Átvételek</a>, Új átvétel.</p>
-        <div data-supplier hidden>
-          <h3>Csomagolóanyagok</h3>
-          <p class="small muted">A beszállító csomagolóanyagot hoz. A hely a csomagolóanyag mostani helye, ha van; másik, üres csomagolóanyag-helyre is tehető. A mennyiség a hely készletéhez adódik.</p>
-          <div class="entry-lines" data-lines></div>
-          <button class="btn" type="button" data-add>${FL.icon('plus')}Új sor</button>
-        </div>
+        <div data-supplier hidden>${entry.body}</div>
         ${partners.some((o) => o.data.kind === 'packaging') ? '' : html`<p class="small muted">Csomagolóanyag-beszállító még nincs: az <a href="#/torzsadatok/ugyfelek">Ügyfeleknél</a> vedd fel, vagy állítsd a partner típusát Csomagolóanyag-beszállítóra.</p>`}`,
       onOpen: (d) => {
         const form = d.form;
-        const box = form.querySelector('[data-lines]');
         // the partner decides: a supplier's packaging rows, or the note on a client's receipt
         const partner = () => {
           const v = form.client_id.value;
@@ -542,46 +588,13 @@
           form.querySelector('[data-client]').hidden = !v || !!supplierOf(v);
         };
         form.client_id.addEventListener('change', partner);
-        const keep = () => rows.forEach((r, i) => {
-          if (!form.elements[`qty_${i}`]) return;
-          r.packaging_id = form.elements[`packaging_id_${i}`].value;
-          r.qty = form.elements[`qty_${i}`].value;
-          r.location_id = form.elements[`location_id_${i}`].value;
-        });
-        const draw = (focus) => {
-          box.innerHTML = String(html`<table class="table entry-table"><thead><tr><th class="et-n">#</th><th>Csomagolóanyag</th><th class="num et-qty">Db</th><th class="pk-loc">Hely</th><th class="et-del"></th></tr></thead>
-            <tbody>${rows.map(row)}</tbody></table>`);
-          rows.forEach((r, i) => box.querySelector(`[name="packaging_id_${i}"]`).addEventListener('change', (e) => {
-            keep();
-            // its own place first
-            const p = active.find((x) => String(x.id) === e.target.value);
-            if (p && p.places.length) r.location_id = String(p.places[0].location_id);
-            draw(`[name="qty_${i}"]`);
-          }));
-          box.querySelectorAll('[data-drop]').forEach((b) => b.addEventListener('click', () => { keep(); rows.splice(Number(b.dataset.drop), 1); draw(); }));
-          if (focus) { const el = box.querySelector(focus); if (el) el.focus(); }
-        };
-        form.querySelector('[data-add]').addEventListener('click', () => { keep(); rows.push(blank()); draw(`[name="packaging_id_${rows.length - 1}"]`); });
-        d.keep = keep;
-        draw();
+        entry.mount(form.querySelector('[data-supplier]'));
         partner();
       },
       onSubmit: async (form) => {
-        dlg.keep();
         if (!form.client_id.value) throw new FL.ApiError(400, 'bad_request', 'Válassz partnert.', { client_id: 'Válassz partnert.' });
         if (!supplierOf(form.client_id.value)) throw new FL.ApiError(400, 'bad_request', 'Ügyfél áruja átvétellel érkezik.', { client_id: 'Ügyfélnél: Új átvétel az Átvételeknél.' });
-        // the empty rows are skipped; the errors come back on the rows sent: mapped to the rows shown
-        const sent = rows.map((r, i) => [r, i]).filter(([r]) => r.packaging_id || r.qty || r.location_id);
-        let made;
-        try {
-          made = await api.post('/api/putaways/packaging', {
-            client_id: Number(form.client_id.value) || null,
-            lines: sent.map(([r]) => ({ packaging_id: Number(r.packaging_id) || null, qty: r.qty === '' ? null : Number(r.qty), location_id: Number(r.location_id) || null })),
-          });
-        } catch (err) {
-          if (err.fields) err.fields = Object.fromEntries(Object.entries(err.fields).map(([k, msg]) => [k.replace(/_(\d+)$/, (m, n) => `_${sent[Number(n)] ? sent[Number(n)][1] : n}`), msg]));
-          throw err;
-        }
+        const made = await entry.post(form.client_id.value);
         ui.toast(`${made.number} betárolva.`, 'ok');
         FL.go(`#/betarolas/${made.id}`);
       },

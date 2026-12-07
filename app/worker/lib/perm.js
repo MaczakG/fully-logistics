@@ -40,7 +40,8 @@ export const CATALOGUE = [
   { group: 'Folyamatok', key: 'putaway', label: 'Betárolás', actions: [VIEW, ['work', 'Betárolás végzése (címkék, egységek, helyre tétel)']] },
   { group: 'Folyamatok', key: 'orders', label: 'Rendelések', actions: [VIEW, ['create', 'Új rendelés'], ['allocate', 'Foglalás'], ['cancel', 'Sztornó']] },
   { group: 'Folyamatok', key: 'picking', label: 'Kiszedés és rekeszek', actions: [VIEW, ['work', 'Kiszedés végzése'], ['totes', 'Új rekeszek felvétele']] },
-  { group: 'Folyamatok', key: 'packing', label: 'Csomagolás', actions: [VIEW, ['work', 'Csomagolás, címke, feladás']] },
+  { group: 'Folyamatok', key: 'packing', label: 'Csomagolás', actions: [VIEW, ['work', 'Csomagolás, címke, feladás'],
+    ['overweight', 'Túlsúlyos csomag jóváhagyása (teendő; utána mehet a futárnak)']] },
   { group: 'Folyamatok', key: 'handovers', label: 'Átadás a futárnak', actions: [VIEW, ['work', 'Szkennelés és lezárás']] },
   { group: 'Folyamatok', key: 'returns', label: 'Visszáru', actions: [VIEW, ['create', 'Rögzítés'], ['link', 'Rendeléshez kötés, rendelés nélküli'],
     ['decide', 'Döntés a tételről'], ['execute', 'Döntés végrehajtása'], ['archive', 'Tétel nélküli visszáru archiválása']] },
@@ -133,7 +134,7 @@ export const ROUTE_PERMS = {
   'GET /api/packing/:id': 'packing.view', 'POST /api/packing/open': 'packing.work', 'POST /api/packing/:id/scan': 'packing.work',
   'POST /api/packing/:id/choose': 'packing.work', 'POST /api/packing/:id/unscan': 'packing.work', 'POST /api/packing/:id/mismatch': 'packing.work',
   'POST /api/packing/:id/packaging': 'packing.work', 'POST /api/packing/:id/close-package': 'packing.work', 'POST /api/packing/:id/label': 'packing.work',
-  'POST /api/packing/:id/tracking': 'packing.work', 'POST /api/packing/:id/dispatch': 'packing.work',
+  'POST /api/packing/:id/tracking': 'packing.work', 'POST /api/packing/:id/dispatch': 'packing.work', 'POST /api/packing/:id/approve-weight': 'packing.overweight',
   'GET /api/handovers': 'handovers.view', 'GET /api/handovers/carrier/:carrier': 'handovers.view',
   'POST /api/handovers/scan': 'handovers.work', 'POST /api/handovers/:id/close': 'handovers.work',
 
@@ -206,7 +207,7 @@ export function needRight(ctx, perm) {
 }
 
 // To-dos a right is needed to see (kind → right); the others go to every lead.
-export const TODO_KIND_RIGHTS = { packaging_low: 'packaging.order' };
+export const TODO_KIND_RIGHTS = { packaging_low: 'packaging.order', overweight: 'packing.overweight' };
 // The SQL condition that leaves out the to-dos this user has no right to (t: the todos table).
 export function todoRightsSql(ctx) {
   const hidden = Object.entries(TODO_KIND_RIGHTS).filter(([, perm]) => !(ctx.user.rights && ctx.user.rights.has(perm))).map(([kind]) => kind);

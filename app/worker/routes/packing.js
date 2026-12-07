@@ -7,7 +7,9 @@
 //   POST /api/packing/:id/unscan  { product_id }        one piece out of the current package (to split it)
 //   POST /api/packing/:id/mismatch { note }             CS4: something is missing: to-do, the rest is picked again
 //   POST /api/packing/:id/packaging { code }            CS5: the packaging location scanned (box or envelope, filler)
-//   POST /api/packing/:id/close-package                 CS5: every item in it: the weight worked out (one order, one package)
+//   POST /api/packing/:id/close-package                 CS5: every item in it: the weight worked out (one order, one package);
+//                                                       over the courier's limit a to-do (Túlsúlyos csomag)
+//   POST /api/packing/:id/approve-weight                CS5: the overweight package approved (right packing.overweight)
 //   POST /api/packing/:id/label                         CS6: courier labels, one parcel number per package
 //   POST /api/packing/:id/tracking { numbers }          CS6 without the courier API: parcel numbers typed in
 //   POST /api/packing/:id/dispatch { code }             CS7: onto the courier's dispatch location ("Csomagolva")
@@ -20,15 +22,17 @@
 //                                                       out of stock, the parcel numbers back to the webshop
 //
 // Package weight (CS5): Σ (article weight × pieces) + box or envelope + filler. No weighing.
+// Over the courier's limit (CARRIER_MAX_KG) the package waits: a to-do for those with the right
+// packing.overweight, and the label (the parcel handed to the courier) only after their approval.
 
 import { all, batch, first, nextNumber, run, stmt } from '../lib/db.js';
 import { HttpError, badRequest, conflict, notFound } from '../lib/http.js';
 import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
-import { STAFF } from '../lib/perm.js';
+import { LEADS, STAFF } from '../lib/perm.js';
 import { CARRIERS, CARRIER_MAX_KG } from '../lib/constants.js';
 import { storeFile } from '../lib/files.js';
-import { locationByCode, logScan, movementStmt, normCode, openTodo, packagingAlerts, productByCode, scanError, weightTodo } from '../lib/wms.js';
+import { closeTodosStmt, locationByCode, logScan, movementStmt, normCode, openTodo, packagingAlerts, productByCode, scanError, weightTodo } from '../lib/wms.js';
 import { allocate, eventStmt } from '../lib/orders.js';
 import { closeShipments, createLabel } from '../integrations/couriers/index.js';
 import { pushFulfillments, stageReached } from '../integrations/webshops/index.js';
@@ -61,20 +65,23 @@ async function packingDetail(db, id) {
   const lines = await all(db, `SELECT l.id, l.product_id, l.qty, l.picked_qty, l.packed_qty, p.sku, p.name, p.photo_id, p.weight_g,
       EXISTS (SELECT 1 FROM barcodes b WHERE b.product_id = p.id) AS has_barcode
     FROM order_lines l JOIN products p ON p.id = l.product_id WHERE l.order_id = ? ORDER BY l.id`, o.id);
-  const packages = await all(db, `SELECT pk.*, pa.name AS packaging, f.name AS filler, l.code AS location FROM packages pk
+  const packages = await all(db, `SELECT pk.*, pa.name AS packaging, f.name AS filler, l.code AS location, ua.name AS weight_approved_by_name FROM packages pk
     LEFT JOIN packaging pa ON pa.id = pk.packaging_id LEFT JOIN packaging f ON f.id = pk.filler_id LEFT JOIN locations l ON l.id = pk.location_id
-    WHERE pk.order_id = ? ORDER BY pk.seq`, o.id);
+    LEFT JOIN users ua ON ua.id = pk.weight_approved_by WHERE pk.order_id = ? ORDER BY pk.seq`, o.id);
+  const max = CARRIER_MAX_KG[o.carrier] || null;
   const items = await all(db, `SELECT pi.package_id, pi.qty, p.sku, p.name FROM package_items pi JOIN order_lines l ON l.id = pi.order_line_id
     JOIN products p ON p.id = l.product_id WHERE l.order_id = ?`, o.id);
   const dispatch = await first(db, "SELECT code FROM locations WHERE kind = 'dispatch' AND carrier = ? AND active = 1 ORDER BY seq, code LIMIT 1", o.carrier);
   return {
     ...o, totes: (await totesOf(db, o.id)).map((t) => t.code),
     lines: lines.map((l) => ({ ...l, has_barcode: !!l.has_barcode })),
-    packages: packages.map((p) => ({ ...p, items: items.filter((i) => i.package_id === p.id) })),
+    packages: packages.map((p) => ({ ...p, items: items.filter((i) => i.package_id === p.id), overweight: !!(p.closed_at && max && p.weight_g > max * 1000) })),
+    // a closed package over the courier's limit, not approved yet: no label until then
+    approval_pending: packages.some((p) => p.closed_at && max && p.weight_g > max * 1000 && !p.weight_approved_at),
     complete: lines.every((l) => l.packed_qty === l.qty),
     labelled: packages.length > 0 && packages.every((p) => p.tracking_number),
     dispatch_location: dispatch ? dispatch.code : '',
-    max_kg: CARRIER_MAX_KG[o.carrier] || null,
+    max_kg: max,
   };
 }
 
@@ -234,12 +241,17 @@ export function register(r) {
     const filler = pkg.filler_id ? await first(db, 'SELECT weight_g FROM packaging WHERE id = ?', pkg.filler_id) : { weight_g: 0 };
     const weight = items.reduce((s, i) => s + (i.weight_g || 0) * i.qty, 0) + box.weight_g + filler.weight_g;
     const max = CARRIER_MAX_KG[o.carrier];
-    const over = max && weight > max * 1000 ? `A csomag ${kg(weight)}, több, mint ${CARRIERS[o.carrier]} súlyhatára (${max} kg).` : '';
+    const heavy = !!max && weight > max * 1000;
+    const over = heavy ? `A csomag ${kg(weight)}, több, mint ${CARRIERS[o.carrier]} súlyhatára (${max} kg): jóváhagyásra vár, a futárcímke csak utána készül.` : '';
     const noWeight = items.filter((i) => !i.weight_g);
     await batch(db, [
-      stmt(db, 'UPDATE packages SET weight_g = ?, closed_at = ? WHERE id = ?', weight, nowIso(), pkg.id),
-      eventStmt(ctx, o.id, `Csomag kész: ${kg(weight)} (számolt súly).`),
+      stmt(db, 'UPDATE packages SET weight_g = ?, closed_at = ?, weight_approved_by = NULL, weight_approved_at = NULL WHERE id = ?', weight, nowIso(), pkg.id),
+      eventStmt(ctx, o.id, `Csomag kész: ${kg(weight)} (számolt súly).${heavy ? ` Túlsúlyos (${CARRIERS[o.carrier]}: ${max} kg), jóváhagyásra vár.` : ''}`),
     ]);
+    if (heavy) {
+      await openTodo(ctx, { kind: 'overweight', clientId: o.client_id, title: `Túlsúlyos csomag: ${o.number} (${kg(weight)})`, refType: 'order', refId: o.id,
+        details: { text: `A csomag ${kg(weight)}, ${CARRIERS[o.carrier]} súlyhatára ${max} kg. Ha jóváhagyod, elkészülhet a futárcímke, és mehet a futárnak.` } });
+    }
     for (const i of noWeight) await weightTodo(ctx, i.product_id);
     const warning = [over, noWeight.length ? `Súly nélküli cikk: ${noWeight.map((i) => i.sku).join(', ')}. A címke a meglévő súlyokkal készül; a cikk a „Súly hiányzik” listára került.` : '']
       .filter(Boolean).join(' ');
@@ -253,8 +265,28 @@ export function register(r) {
     if (!d.complete) throw conflict('Még nincs meg minden tétel. Szkenneld be, vagy jelezd az eltérést.');
     if (!d.packages.length || d.packages.some((p) => !p.closed_at)) throw conflict('Előbb zárd le a csomagot (csomagolóanyag, súly).');
     if (d.labelled) throw conflict('A csomagoknak már van csomagszáma.');
+    if (d.approval_pending) throw conflict(`A csomag túlsúlyos (${CARRIERS[o.carrier]}: ${d.max_kg} kg): a futárcímke csak a jóváhagyás után készül (Teendők).`);
     return d;
   };
+
+  // The overweight package approved: it may go to the courier (the to-do closes).
+  r.post('/api/packing/:id/approve-weight', async (ctx) => {
+    const db = ctx.env.DB;
+    const o = await orderRow(db, ctx.params.id);
+    atPacking(o);
+    const d = await packingDetail(db, o.id);
+    const waiting = d.packages.filter((p) => p.overweight && !p.weight_approved_at);
+    if (!waiting.length) throw conflict('Nincs jóváhagyásra váró túlsúlyos csomag.');
+    const weights = waiting.map((p) => kg(p.weight_g)).join(', ');
+    await batch(db, [
+      ...waiting.map((p) => stmt(db, 'UPDATE packages SET weight_approved_by = ?, weight_approved_at = ? WHERE id = ?', ctx.user.id, nowIso(), p.id)),
+      eventStmt(ctx, o.id, `Túlsúlyos csomag jóváhagyva (${weights}; ${CARRIERS[o.carrier]}: ${d.max_kg} kg): mehet a futárnak.`),
+      closeTodosStmt(ctx, { kind: 'overweight', refType: 'order', refId: o.id, decision: `Jóváhagyva: mehet a futárnak (${weights}).` }),
+    ]);
+    await audit(ctx, { module: 'packing', action: 'approve_weight', entity: 'order', entityId: o.id,
+      summary: `${o.number}: túlsúlyos csomag jóváhagyva (${weights}; ${CARRIERS[o.carrier]} súlyhatára ${d.max_kg} kg)` });
+    return packingDetail(db, o.id);
+  }, { roles: LEADS });
 
   r.post('/api/packing/:id/label', async (ctx) => {
     const db = ctx.env.DB;

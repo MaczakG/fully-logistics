@@ -51,7 +51,7 @@
       ${l.packed_qty >= l.qty ? FL.icon('check-circle') : !l.has_barcode ? html`<button class="btn btn--sm" type="button" data-action="choose" data-id="${l.product_id}">Ez az</button>` : ''}</div>`)}</div>`;
     const pkgCard = (p) => html`<div class="hh-card ${p.closed_at ? '' : 'hh-card--target'}"><div class="hh-row"><b>${d.packages.length > 1 ? `${p.seq}. csomag` : 'Csomag'}</b>
         <span>${p.closed_at ? kg(p.weight_g) : 'nyitott'}</span></div>
-      <small class="muted">${p.packaging || 'nincs doboz'}${p.filler ? ` + ${p.filler}` : ''}${p.tracking_number ? ` · ${p.tracking_number}` : ''}</small>
+      <small class="muted">${p.packaging || 'nincs doboz'}${p.filler ? ` + ${p.filler}` : ''}${p.tracking_number ? ` · ${p.tracking_number}` : ''}${p.overweight ? ` · túlsúlyos${p.weight_approved_at ? `, jóváhagyta: ${p.weight_approved_by_name || ''}` : ''}` : ''}</small>
       ${p.items.map((i) => html`<div class="hh-row"><span>${i.sku}</span><span>${fmt.int(i.qty)} db
         ${p.closed_at ? '' : html`<button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="unscan" data-sku="${i.sku}" aria-label="Egy darab ki">${FL.icon('minus')}</button>`}</span></div>`)}</div>`;
 
@@ -72,6 +72,14 @@
           ${FL.hh.scan({ id: 'cs-pack', label: 'Csomagolóanyag', placeholder: 'Csomagolóanyag helyének szkennelése' })}${FL.hh.msgBox()}
           <div class="hh-actions"><button class="btn" type="button" data-action="back">Vissza</button>
             <button class="btn btn--primary" type="button" data-action="close" ${p.packaging_id ? '' : 'disabled'}>${FL.icon('check')}Csomag kész</button></div>`;
+      } else if (step === 'label' && d.approval_pending) {
+        // over the courier's limit: the label waits for the approval (a to-do for those with the right)
+        const heavy = d.packages.find((p) => p.overweight && !p.weight_approved_at);
+        body = html`${d.packages.map(pkgCard)}
+          <div class="hh-card hh-card--target"><p class="hh-big">Jóváhagyásra vár</p>
+            <span>A csomag ${kg(heavy.weight_g)}, ${carrierName(d.carrier)} súlyhatára ${d.max_kg} kg. A futárcímke a jóváhagyás után készül: addig tedd félre a csomagot a rekesszel.</span></div>
+          ${FL.can('packing.overweight') ? html`<button class="btn btn--primary hh-wide" type="button" data-action="approve">${FL.icon('check')}Jóváhagyás: mehet a futárnak</button>` : ''}
+          <a class="btn hh-wide" href="${HH}">${FL.icon('package')}Következő rekesz</a>`;
       } else if (step === 'label') {
         body = html`${d.packages.map(pkgCard)}
           <button class="btn btn--primary hh-wide" type="button" data-action="label">${FL.icon('printer')}Futárcímke (${carrierName(d.carrier)})</button>
@@ -122,6 +130,7 @@
       topack: () => { phase = 'packaging'; draw(); },
       back: () => { phase = 'items'; draw(); },
       close: run(async () => { d = await api.post(`/api/packing/${d.id}/close-package`); note = d.warning || ''; phase = 'items'; }),
+      approve: run(async () => { d = await api.post(`/api/packing/${d.id}/approve-weight`); ui.toast('Jóváhagyva: mehet a futárnak.', 'ok'); }),
       label: run(async () => {
         d = await api.post(`/api/packing/${d.id}/label`);
         note = d.warning || '';
@@ -143,8 +152,18 @@
         },
       }),
     });
+    // waiting for the approval of an overweight package: it moves on by itself once given (live data)
+    const onLive = async () => {
+      if (!d.approval_pending || !root.isConnected) return;
+      const fresh = await api.get(`/api/packing/${d.id}`).catch(() => null);
+      if (!fresh || fresh.approval_pending || !root.isConnected || !d.approval_pending) return;
+      d = fresh;
+      ui.toast('Jóváhagyva: mehet a futárnak.', 'ok');
+      draw();
+    };
+    document.addEventListener('fl:live', onLive);
     draw();
-    return null;
+    return { destroy: () => document.removeEventListener('fl:live', onLive) };
   }
 
   FL.hh.process({

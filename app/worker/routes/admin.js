@@ -50,6 +50,7 @@ export function register(r) {
     if (t.kind === 'return_unmatched') throw conflict('A visszáru oldalán rendeld hozzá a rendelést, vagy zárd le rendelés nélkül.');
     if (t.kind === 'return_action') throw conflict('A visszáru oldalán jelöld végrehajtottnak.');
     if (t.kind === 'client_request') throw conflict('A kérés oldalán válaszolj az ügyfélnek: teljesítve vagy elutasítva.');
+    if (t.kind === 'overweight') throw conflict('A Jóváhagyás gombbal hagyd jóvá: utána készülhet a futárcímke.');
     const { decision } = validate(await ctx.body(), { decision: { type: 'text', required: true, max: 2000 } });
     await run(db, "UPDATE todos SET status = 'closed', decision = ?, decided_by = ?, decided_at = ? WHERE id = ?", decision, ctx.user.id, nowIso(), t.id);
     await audit(ctx, { module: 'todos', action: 'close', entity: 'todo', entityId: t.id, summary: `Teendő lezárva: ${t.title}`, details: { decision } });

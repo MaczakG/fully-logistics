@@ -202,6 +202,7 @@ export const TODO_KINDS = {
   return_action: 'Visszáru döntés végrehajtása',
   client_request: 'Ügyfélkérés',
   packaging_low: 'Csomagolóanyag: rendelni kell',
+  overweight: 'Túlsúlyos csomag: jóváhagyás',
 };
 // Kérések from the client portal (routes/requests.js). order: 'required' (an order not sent yet),
 // 'shipped' (a parcel on its way or delivered), 'optional'.

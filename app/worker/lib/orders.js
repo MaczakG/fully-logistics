@@ -202,6 +202,7 @@ export async function cancelOrder(ctx, orderId, reason) {
     stmt(db, "UPDATE orders SET status = 'cancelled', cancelled_at = ?, updated_at = ? WHERE id = ?", nowIso(), nowIso(), o.id),
     eventStmt(ctx, o.id, `Törölve: ${reason}${before ? ' A foglalás felszabadult.' : ' A kiszedett áru visszatárolásra vár.'}`),
     closeTodosStmt(ctx, { kind: 'order_shortage', refType: 'order', refId: o.id, decision: 'A rendelést törölték.' }),
+    closeTodosStmt(ctx, { kind: 'overweight', refType: 'order', refId: o.id, decision: 'A rendelést törölték.' }),
   ]);
   if (!before) {
     const tote = await first(db, `SELECT l.code FROM pick_task_orders pto JOIN locations l ON l.id = pto.tote_id WHERE pto.order_id = ? ORDER BY pto.task_id DESC LIMIT 1`, o.id);
