@@ -590,7 +590,6 @@
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Cikkek', actions: html`${exportBtn}<button class="btn" type="button" data-action="import">${FL.icon('upload-simple')}Importálás</button>
         <button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új cikk</button>` })}
-      ${portal() ? ui.notice('A cikktörzsedet itt adod meg: egyenként (Új cikk) vagy fájlból (Importálás). Csak a cikkszám és a megnevezés kötelező; a vonalkód, a súly, a teli raklap és doboz mennyisége és a méret segíti az átvételt és a betárolást.', 'info') : ''}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="pr-q">Keresés</label><input class="input" id="pr-q" name="q" type="search" value="${q}" placeholder="Cikkszám, név vagy vonalkód" autocomplete="off"></div>
         ${portal() ? '' : ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: clientId, placeholder: 'Mind', options: clientOptions })}
@@ -875,8 +874,6 @@
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Csomagolóanyagok', actions: html`${exportBtn}${FL.can('packaging.edit') ? html`<button class="btn" type="button" data-action="import">${FL.icon('upload-simple')}Importálás</button>` : ''}
         <button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új csomagolóanyag</button>` })}
-      ${ui.notice(html`Az ügyfél a listaár + ${pct(pricing.markup_pct)} felárat fizeti (Ügyfélár). Teli raklap vásárlásakor a listaárból ${pct(pricing.pallet_discount_pct)} kedvezmény jár (Raklapos ár).
-        Mindkettő a ${FL.role() === 'admin' ? html`<a href="#/szamlazas/beallitasok">Számlázás beállításai</a>` : 'Számlázás beállításai'} között állítható.`, 'info')}
       ${ui.table({ caption: 'Csomagolóanyagok', rows: items, columns, empty: 'Még nincs csomagolóanyag.' })}`);
     ui.bind(root, {
       new: () => dialog(null),

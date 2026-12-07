@@ -534,8 +534,7 @@
       submitLabel: 'Véglegesítés',
       footNote: 'Sorszámot (AT-...) a véglegesítéskor kap; addig piszkozatként menthető és törölhető.',
       actions: ui.draftActions({ kind: 'receipt', draft, collect }),
-      body: html`${ui.notice('Egy átvétel = egy ügyfél. Az árut a szállítólevél vagy a CMR alapján vesszük át.', 'info')}
-        <div class="form-grid">
+      body: html`<div class="form-grid">
           ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients, value: draft ? draft.client_id : '' })}
           ${ui.field({ name: 'delivery_note', label: 'Szállítólevél / CMR szám', required: true, value: data.delivery_note || '' })}
           ${ui.field({ name: 'carrier_name', label: 'Fuvarozó', optional: true, value: data.carrier_name || '' })}

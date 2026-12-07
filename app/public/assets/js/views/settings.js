@@ -143,7 +143,6 @@
       root.innerHTML = String(html`
         ${ui.pageHead({ title: 'Jogosultságok', actions: html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>
           <button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új szerepkör</button>` })}
-        ${ui.notice('A szerepkör felülete (asztali, kézi eszköz, ügyfélportál) adja, mit lát a felhasználó és legfeljebb mit kaphat meg; a csíkozott mező azon a felületen nem érhető el. A pipa azonnal ment, és a szerepkör felhasználóinál a következő lépéstől érvényes. Egy terület műveletei csak a Megtekintéssel működnek. A teljes körű szerepkör mindenhez hozzáfér; a saját szerepkörödet nem módosíthatod.', 'info')}
         ${ui.tabPanels([
           { key: 'matrix', label: 'Jogosultság mátrix', body: matrix() },
           { key: 'roles', label: 'Szerepkörök', count: d.items.length, body: ui.table({ caption: 'Szerepkörök', rows: d.items, columns: roleCols }) },
@@ -276,7 +275,6 @@
     ];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Kimenő e-mailek', actions: html`<button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
-      ${ui.notice('Az átvételi és a visszáru értesítők itt gyűlnek. Küldésük akkor indul, amikor a levélküldés be van állítva (AWS SES).', 'info')}
       ${ui.table({ caption: 'Kimenő e-mailek', rows: items, columns, empty: 'Még nincs kimenő e-mail.' })}`);
     ui.bind(root, { export: () => ui.exportCsv('emailek', columns, items) });
   }

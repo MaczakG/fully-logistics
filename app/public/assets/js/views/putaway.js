@@ -524,7 +524,7 @@
       body: html`<div class="form-grid">
           ${ui.field({ name: 'client_id', label: 'Partner', type: 'select', required: true, placeholder: 'Válassz', options: partners })}
         </div>
-        <div data-client hidden>${ui.notice(html`Az ügyfél áruja átvétellel érkezik: az <a href="#/atvetelek">Átvételeknél</a> vedd fel (Új átvétel). Az átvétel lezárása után a betárolása itt, a listában jelenik meg.`, 'info')}</div>
+        <p data-client hidden>Az ügyfél áruja átvétellel érkezik: <a href="#/atvetelek">Átvételek</a>, Új átvétel.</p>
         <div data-supplier hidden>
           <h3>Csomagolóanyagok</h3>
           <p class="small muted">A beszállító csomagolóanyagot hoz. A hely a csomagolóanyag mostani helye, ha van; másik, üres csomagolóanyag-helyre is tehető. A mennyiség a hely készletéhez adódik.</p>

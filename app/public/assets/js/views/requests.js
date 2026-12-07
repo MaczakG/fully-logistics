@@ -43,8 +43,7 @@
       title: 'Új kérés',
       size: 'wide',
       submitLabel: 'Beküldés',
-      body: html`${ui.notice('A kérést a műszakvezető kapja meg teendőként; a válaszát itt, a kérés oldalán látod. Címet, utánvétet és törlést csak a még fel nem adott rendelésnél tudunk módosítani.', 'info')}
-        <div class="form-grid">
+      body: html`<div class="form-grid">
           ${clients ? ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients, value: pre.client_id || '' }) : ''}
           ${ui.field({ name: 'kind', label: 'Mit kérsz?', type: 'select', required: true, placeholder: 'Válassz', options: Object.entries(kinds()).map(([k, d]) => [k, d.label]), value: pre.kind || '' })}
           ${ui.field({ name: 'order', label: 'Rendelés', optional: true, value: pre.order_number || '', attrs: 'autocomplete="off"', hint: 'Rendelésszám (R-...) vagy webshop rendelésszám: a 4. karaktertől listából választhatsz.' })}
@@ -167,7 +166,7 @@
       size: 'narrow',
       submitLabel: status === 'done' ? 'Teljesítve' : 'Elutasítás',
       submitTone: status === 'done' ? undefined : 'danger',
-      body: html`${status === 'done' && effect && q.order_id ? ui.notice(effect, 'info') : ''}
+      body: html`${status === 'done' && effect && q.order_id ? html`<p>${effect}</p>` : ''}
         ${ui.field({ name: 'answer', label: 'Válasz az ügyfélnek', type: 'textarea', rows: 3, required: status === 'rejected', optional: status === 'done',
           hint: status === 'done' ? 'Pl. mit intéztünk a futárral.' : 'Miért nem tudjuk teljesíteni, mi a teendő.' })}`,
       onSubmit: async (form) => {

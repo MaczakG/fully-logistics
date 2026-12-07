@@ -238,7 +238,7 @@
       const waiting = d.waiting.map((w) => `${carrierName(w.carrier)}: ${w.n}`).join(', ');
       root.innerHTML = String(html`
         ${ui.pageHead({ title: 'Átadások', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=FA">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
-        ${ui.notice(waiting ? `Átadásra vár: ${waiting} csomag.` : 'Nincs átadásra váró csomag.', 'info')}
+        <p>${waiting ? `Átadásra vár: ${waiting} csomag.` : 'Nincs átadásra váró csomag.'}</p>
         <form class="toolbar" data-filters role="search">
           ${ui.field({ name: 'carrier', label: 'Futár', type: 'select', value: carrier, placeholder: 'Mind', options: Object.entries(FL.state.meta.carriers) })}
           ${ui.searchButtons(carrier ? { href: '#/atadasok' } : {})}
@@ -297,7 +297,6 @@
     ];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Futárszolgálatok' })}
-      ${ui.notice('A futárcímkék (CS6) ezekkel a fiókokkal készülnek, a csomagszám a rendeléshez mentődik. Kikapcsolt fióknál a csomagoló kézzel adja meg a csomagszámot.', 'info')}
       ${ui.table({ caption: 'Futárszolgálatok', rows: items, columns })}`);
     ui.bind(root, {
       edit: (el) => courierDialog(items.find((c) => c.code === el.dataset.code)),
