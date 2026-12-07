@@ -575,10 +575,35 @@
     btn.setAttribute('href', crumb ? crumb.getAttribute('href') : parts.length > 1 ? `#/${parts.slice(0, -1).join('/')}` : '#/');
   }
 
+  /* ------------------------------------------------------------ release check */
+  // A tab left open across an update keeps running the old scripts against the new server, and a
+  // page whose API changed then fails (an answer without what the old code reads). On a page
+  // change, at most once a minute, and after any page error, ask which release the server serves
+  // (release.txt, written by build.mjs) and load the page afresh when it is a newer one.
+  const RELEASE = document.querySelector('meta[name="fully-release"]')?.content;
+  let releaseAt = Date.now();
+  async function checkRelease(now) {
+    if (!RELEASE || (!now && Date.now() - releaseAt < 60000)) return false;
+    releaseAt = Date.now();
+    let served;
+    try {
+      const res = await fetch('/release.txt', { cache: 'no-store' });
+      served = res.ok ? (await res.text()).trim() : RELEASE;
+    } catch { return false; }
+    // One reload per release: if the page still names the old one after it, a cache in between
+    // holds the old page, and reloading again would not help.
+    let tried;
+    try { tried = sessionStorage.getItem('fl-release'); sessionStorage.setItem('fl-release', served); } catch { return false; }
+    if (served === RELEASE || tried === served) return false;
+    location.reload();
+    return true;
+  }
+
   /* ------------------------------------------------------------ router */
   let current = null;
   async function render() {
     if (!FL.state.me) return;
+    checkRelease();
     const content = document.getElementById('content');
     if (!content) return;
     const { route, params, query, path } = parseHash();
@@ -631,6 +656,7 @@
       }
     } catch (err) {
       if (err instanceof FL.ApiError && err.status === 401) return;
+      if (await checkRelease(true)) return;
       console.error(err);
       section.innerHTML = String(ui.notice(err && err.message ? err.message : 'Hiba történt az oldal betöltésekor.', 'danger'));
     }
