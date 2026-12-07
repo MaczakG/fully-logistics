@@ -59,28 +59,42 @@ test('locations: bulk with preview, dedicated pick face only for a pick face', a
   assert.equal((await admin.del('/api/locations/10')).status, 409, 'it has stock');
 });
 
-test('packaging: kept at packaging locations, moved or given up on its Hely és készlet dialog', async () => {
+test('packaging: places added, moved with their count or given up empty; the count only by BT and packing', async () => {
   const box = ok(await admin.post('/api/packaging', { kind: 'box', name: 'Doboz L', size: '40x30x20', weight_g: 350 }));
   const put = (locations, who = admin) => who.put(`/api/packaging/${box.id}/locations`, { locations });
-  let r = await put([{ location_id: 20, qty: 10 }]);
+  let r = await put([{ location_id: 20 }]);
   assert.equal(r.status, 400);
   assert.match(r.data.error.fields.location_id_0, /Csomagolóanyag-hely/, 'not a packaging location');
-  r = await put([{ location_id: 7, qty: 10 }]);
+  r = await put([{ location_id: 7 }]);
   assert.match(r.data.error.fields.location_id_0, /Doboz S/, 'Doboz S is there');
   ok(await admin.post('/api/locations', { code: 'ANYAG-02', kind: 'packaging' }));
   ok(await admin.post('/api/locations', { code: 'ANYAG-03', kind: 'packaging' }));
-  const [l2, l3] = (await srv.query("SELECT id FROM locations WHERE code IN ('ANYAG-02', 'ANYAG-03') ORDER BY code")).map((x) => x.id);
+  ok(await admin.post('/api/locations', { code: 'ANYAG-04', kind: 'packaging' }));
+  const [l2, l3, l4] = (await srv.query("SELECT id FROM locations WHERE code IN ('ANYAG-02', 'ANYAG-03', 'ANYAG-04') ORDER BY code")).map((x) => x.id);
   const places = async () => ok(await op.get('/api/packaging')).items.find((p) => p.id === box.id);
-  ok(await put([{ location_id: l3, qty: 80 }, { location_id: l2, qty: 5 }]));
+  // a new place is empty: a count sent along is not taken
+  ok(await put([{ location_id: l3, qty: 80 }, { location_id: l2 }]));
   let p = await places();
-  assert.deepEqual([p.places.map((x) => [x.code, x.qty]), p.qty], [[['ANYAG-02', 5], ['ANYAG-03', 80]], 85]);
-  r = await put([{ location_id: l2, qty: 1 }, { location_id: l2, qty: 2 }, { location_id: l3, qty: -1 }]);
-  assert.deepEqual(Object.keys(r.data.error.fields), ['location_id_1', 'qty_2'], 'twice; not a count');
-  // moved: ANYAG-03 is given up, ANYAG-02 holds all of it
-  ok(await put([{ location_id: l2, qty: 80 }]));
+  assert.deepEqual([p.places.map((x) => [x.code, x.qty]), p.qty], [[['ANYAG-02', 0], ['ANYAG-03', 0]], 0]);
+  // the count comes with a BT from the supplier
+  const sup = ok(await admin.post('/api/clients', { code: 'PKSUP', name: 'Doboz Beszállító Kft.', kind: 'packaging' }));
+  ok(await admin.post('/api/putaways/packaging', { client_id: sup.id, lines: [{ packaging_id: box.id, qty: 80, location_id: l3 }] }));
+  r = await put([{ from_location_id: l2, location_id: l2 }, { from_location_id: l2, location_id: l4 }]);
+  assert.deepEqual(Object.keys(r.data.error.fields), ['location_id_1'], 'one place twice');
+  // a place with stock is not given up (its count would be lost)
+  r = await put([{ from_location_id: l2, location_id: l2 }]);
+  assert.equal(r.status, 400);
+  assert.match(r.data.error.message, /ANYAG-03 \(80 db\)/);
+  // moved: ANYAG-03 to ANYAG-04, its 80 pieces with it (a count sent along is not taken); ANYAG-02 (empty) given up
+  ok(await put([{ from_location_id: l3, location_id: l4, qty: 5 }]));
   p = await places();
-  assert.deepEqual([p.locations, p.qty], ['ANYAG-02', 80]);
-  assert.equal((await srv.query(`SELECT COUNT(*) AS n FROM packaging_stock WHERE location_id = ${l3}`))[0].n, 0);
+  assert.deepEqual([p.places.map((x) => [x.code, x.qty]), p.qty], [[['ANYAG-04', 80]], 80]);
+  assert.equal((await srv.query(`SELECT COUNT(*) AS n FROM packaging_stock WHERE location_id IN (${l2}, ${l3})`))[0].n, 0);
+  // and back to ANYAG-02
+  ok(await put([{ from_location_id: l4, location_id: l2 }]));
+  assert.deepEqual((await places()).places.map((x) => [x.code, x.qty]), [['ANYAG-02', 80]]);
+  r = await put([{ from_location_id: l3, location_id: l3 }]);
+  assert.match(r.data.error.fields.location_id_0, /megváltozott/, 'an old place');
   assert.equal((await put([], op)).status, 403);
 });
 
@@ -212,7 +226,9 @@ test('packaging low stock: a to-do "Rendelni kell" for the right holders, closed
   const lead = await srv.userWithRole('shift_lead', 'pk-lead@example.com');
   const box = ok(await admin.post('/api/packaging', { kind: 'box', name: 'Doboz minimum', size: '25x20x10', weight_g: 150 }));
   const loc = ok(await admin.post('/api/locations', { code: 'ANYAG-MIN', kind: 'packaging' }));
-  ok(await admin.put(`/api/packaging/${box.id}/locations`, { locations: [{ location_id: loc.id, qty: 40 }] }));
+  const sup = ok(await admin.post('/api/clients', { code: 'MINSUP', name: 'Minimum Beszállító Kft.', kind: 'packaging' }));
+  const bt = (qty) => admin.post('/api/putaways/packaging', { client_id: sup.id, lines: [{ packaging_id: box.id, qty, location_id: loc.id }] });
+  ok(await bt(40));
   const low = async (who) => ok(await who.get('/api/todos')).items.filter((t) => t.kind === 'packaging_low' && t.ref_id === box.id);
   assert.equal((await low(lead)).length, 0, 'no minimum, no to-do');
 
@@ -237,13 +253,14 @@ test('packaging low stock: a to-do "Rendelni kell" for the right holders, closed
   assert.equal((await low(admin)).length, 1, 'the full role sees everything');
   await srv.sql(`UPDATE roles SET permissions = json_set(permissions, '$."packaging.order"', json('true')) WHERE key = 'shift_lead'`);
 
-  // refilled: at the minimum it closes by itself; under it again: a new one
-  ok(await admin.put(`/api/packaging/${box.id}/locations`, { locations: [{ location_id: loc.id, qty: 50 }] }));
+  // refilled by a BT: at the minimum it closes by itself; under it again (used at packing): a new one
+  ok(await bt(10));
   assert.equal((await low(lead)).length, 0);
   const closed = await srv.query("SELECT status, decision FROM todos WHERE kind = 'packaging_low' AND ref_id = ?", box.id);
   assert.deepEqual(closed.map((t) => t.status), ['closed']);
   assert.match(closed[0].decision, /50 db/);
-  ok(await admin.put(`/api/packaging/${box.id}/locations`, { locations: [{ location_id: loc.id, qty: 10 }] }));
+  await srv.sql(`UPDATE packaging_stock SET qty = 10 WHERE location_id = ${loc.id}`);
+  ok(await lead.patch(`/api/packaging/${box.id}`, { list_price: 98 }));
   assert.equal((await low(lead)).length, 1);
   // the minimum taken off closes it too
   ok(await lead.patch(`/api/packaging/${box.id}`, { alert_qty: null }));

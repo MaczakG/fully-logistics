@@ -7,7 +7,8 @@
 //   POST /api/products/:id/barcodes · DELETE /api/barcodes/:id         (shift lead: new code, ÁT5)
 //   GET /api/products/find?client_id=&code= | &q=                      scan or search (handheld)
 //   GET POST /api/locations · POST /api/locations/bulk · PATCH DELETE /api/locations/:id
-//   GET POST /api/packaging · PATCH /api/packaging/:id · PUT /api/packaging/:id/locations   its places and the count on each
+//   GET POST /api/packaging · PATCH /api/packaging/:id · PUT /api/packaging/:id/locations   its places (added, moved with
+//                                    their count, an empty one given up; the count only by BT and packing)
 //   POST /api/packaging/import       CSV, preview=1 checks, preview=0 saves (new or updated by name)
 //
 // Staff may read; the shift lead and the administrator change master data. The article master
@@ -699,6 +700,9 @@ export function register(r) {
   // The places of a packaging (locations of kind packaging) and how many are on each: the whole
   // list, as the Hely és készlet dialog saves it. A place left out is given up, a new one taken; a
   // place holds one packaging. Errors are per row (location_id_<i>, qty_<i>).
+  // Where a packaging is kept: a place added (empty), or moved (its count goes with it), or an empty
+  // one given up. The count itself changes only by a BT (putaway) and by packing (CS5).
+  // { locations: [{ from_location_id, location_id }] }: from = the place the row was (null: new).
   r.put('/api/packaging/:id/locations', async (ctx) => {
     const db = ctx.env.DB;
     const id = idOf(ctx, 'A csomagolóanyag');
@@ -706,29 +710,37 @@ export function register(r) {
     if (!p) throw notFound('A csomagolóanyag nem található.');
     const rows = (await ctx.body()).locations;
     if (!Array.isArray(rows) || rows.length > 20) throw badRequest('Legfeljebb 20 hely adható meg.');
+    const now = await all(db, 'SELECT s.location_id, s.qty, l.code FROM packaging_stock s JOIN locations l ON l.id = s.location_id WHERE s.packaging_id = ?', id);
+    const have = new Map(now.map((x) => [x.location_id, x]));
     const fields = {};
     const list = [];
     for (const [i, row] of rows.entries()) {
       const loc = Number(row && row.location_id);
-      const qty = row && row.qty !== null && row.qty !== '' ? Number(row.qty) : NaN;
+      const from = Number(row && row.from_location_id) || null;
+      if (from && !have.has(from)) { fields[`location_id_${i}`] = 'Ez a hely közben megváltozott: nyisd meg újra az ablakot.'; continue; }
+      if (from && list.some((x) => x.from === from)) { fields[`location_id_${i}`] = 'Ez a hely már szerepel.'; continue; }
       if (!Number.isInteger(loc) || loc < 1) { fields[`location_id_${i}`] = 'Válassz helyet.'; continue; }
-      if (!Number.isInteger(qty) || qty < 0 || qty > 10000000) { fields[`qty_${i}`] = 'Egész szám, 0 vagy több.'; continue; }
       if (list.some((x) => x.loc === loc)) { fields[`location_id_${i}`] = 'Ez a hely már szerepel.'; continue; }
       const l = await first(db, 'SELECT code, kind FROM locations WHERE id = ?', loc);
       if (!l || l.kind !== 'packaging') { fields[`location_id_${i}`] = 'Csomagolóanyag-hely kell.'; continue; }
       const other = await first(db, 'SELECT p.name FROM packaging_stock s JOIN packaging p ON p.id = s.packaging_id WHERE s.location_id = ? AND s.packaging_id <> ?', loc, id);
       if (other) { fields[`location_id_${i}`] = `Ezen a helyen ${other.name} van.`; continue; }
-      list.push({ loc, qty, code: l.code });
+      list.push({ loc, from, code: l.code, qty: from ? have.get(from).qty : 0 });
     }
     if (Object.keys(fields).length) throw badRequest('Ellenőrizd a megjelölt sorokat.', fields);
-    const keep = list.map((x) => x.loc);
+    // a place with stock is not given up: its count would be lost (moved, it goes with it)
+    const taken = new Set(list.map((x) => x.from).filter(Boolean));
+    const full = now.filter((x) => !taken.has(x.location_id) && x.qty > 0);
+    if (full.length) throw badRequest(`Készletes hely nem szüntethető meg: ${full.map((x) => `${x.code} (${x.qty} db)`).join(', ')}. Áthelyezéshez írd át a helyet.`);
     await batch(db, [
-      stmt(db, `DELETE FROM packaging_stock WHERE packaging_id = ?${keep.length ? ` AND location_id NOT IN (${keep.map(() => '?').join(', ')})` : ''}`, id, ...keep),
-      ...list.map((x) => stmt(db, 'INSERT INTO packaging_stock (location_id, packaging_id, qty) VALUES (?, ?, ?) ON CONFLICT (location_id) DO UPDATE SET qty = excluded.qty', x.loc, id, x.qty)),
+      stmt(db, 'DELETE FROM packaging_stock WHERE packaging_id = ?', id),
+      ...list.map((x) => stmt(db, 'INSERT INTO packaging_stock (location_id, packaging_id, qty) VALUES (?, ?, ?)', x.loc, id, x.qty)),
     ]);
-    await packagingAlerts(ctx, [id]);
-    await audit(ctx, { module: 'packaging', action: 'stock', entity: 'packaging', entityId: id,
-      summary: `${p.name}: ${list.length ? list.map((x) => `${x.code} ${x.qty} db`).join(', ') : 'nincs helye'}` });
+    const moved = list.filter((x) => x.from && x.from !== x.loc).map((x) => `${have.get(x.from).code} → ${x.code} (${x.qty} db)`);
+    const added = list.filter((x) => !x.from).map((x) => x.code);
+    const dropped = now.filter((x) => !taken.has(x.location_id)).map((x) => x.code);
+    await audit(ctx, { module: 'packaging', action: 'places', entity: 'packaging', entityId: id,
+      summary: `${p.name}: ${[moved.length && `áthelyezve ${moved.join(', ')}`, added.length && `új hely ${added.join(', ')}`, dropped.length && `megszüntetve ${dropped.join(', ')}`].filter(Boolean).join('; ') || 'nincs változás'}` });
     return { ok: true };
   }, { roles: LEADS });
 }

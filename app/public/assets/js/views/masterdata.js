@@ -819,11 +819,12 @@
         FL.reload();
       },
     });
-    // where a packaging is kept and how many on each place: rows to add, change or remove;
-    // a place another packaging holds shows its name, the server refuses it
+    // where a packaging is kept: a place added, or moved (its count goes with it), or an empty one
+    // given up. The count is shown only: it changes by a BT (putaway) and by packing (CS5).
+    // A place another packaging holds shows its name, the server refuses it.
     const holder = new Map(items.flatMap((p) => p.places.map((x) => [x.location_id, p])));
     const stockDialog = (p) => {
-      const rows = p.places.length ? p.places.map((x) => ({ location_id: String(x.location_id), qty: String(x.qty) })) : [{ location_id: '', qty: '' }];
+      const rows = p.places.length ? p.places.map((x) => ({ from: x.location_id, location_id: String(x.location_id), qty: x.qty })) : [{ from: null, location_id: '', qty: 0 }];
       const options = locs.items.map((l) => {
         const other = holder.get(l.id);
         return [l.id, other && other.id !== p.id ? `${l.code} (${other.name})` : l.code];
@@ -831,41 +832,39 @@
       const row = (r, i) => html`<tr>
         <td class="num et-n muted">${i + 1}.</td>
         <td>${ui.field({ name: `location_id_${i}`, label: 'Csomagolóanyag-hely', type: 'select', placeholder: 'Válassz helyet', options, value: r.location_id })}</td>
-        <td>${ui.field({ name: `qty_${i}`, label: 'Készlet (db)', type: 'number', int: true, min: 0, value: r.qty })}</td>
-        <td><button class="btn btn--ghost btn--icon" type="button" data-drop="${i}" aria-label="Sor törlése">${FL.icon('trash')}</button></td>
+        <td class="num et-fixed">${fmt.int(r.qty)}</td>
+        <td><button class="btn btn--ghost btn--icon" type="button" data-drop="${i}" aria-label="Sor törlése" ${r.qty > 0 ? FL.raw('disabled title="Készletes hely nem törölhető, csak áthelyezhető."') : ''}>${FL.icon('trash')}</button></td>
       </tr>`;
       const dlg = ui.dialog({
         title: `${p.name}: hely és készlet`,
         size: 'narrow',
         submitLabel: 'Mentés',
-        body: html`<p class="muted">A csomagoló a hely szkennelésével jelzi, melyik anyagot használta (CS5). Áthelyezéshez írd át a helyet; amelyik sort törlöd, az a hely felszabadul.</p>
+        body: html`<p class="muted">A készlet csak betárolással (BT) és a csomagolásnál a felhasználással (CS5) változik. Itt a helyet rendelheted hozzá: áthelyezéshez írd át a helyet, a készlete vele megy; üres hely törölhető.</p>
           ${locs.items.length ? '' : ui.notice('Még nincs csomagolóanyag-hely. A Raktárhelyek között hozz létre egyet Csomagolóanyag típussal.', 'warn')}
           <div class="entry-lines" data-lines></div>
-          <button class="btn" type="button" data-add>${FL.icon('plus')}Új sor</button>`,
+          <button class="btn" type="button" data-add>${FL.icon('plus')}Új hely</button>`,
         onOpen: (d) => {
           const form = d.form;
           const box = form.querySelector('[data-lines]');
           const keep = () => rows.forEach((r, i) => {
-            if (!form.elements[`qty_${i}`]) return;
-            r.location_id = form.elements[`location_id_${i}`].value;
-            r.qty = form.elements[`qty_${i}`].value;
+            if (form.elements[`location_id_${i}`]) r.location_id = form.elements[`location_id_${i}`].value;
           });
           const draw = (focus) => {
-            box.innerHTML = String(html`<table class="table entry-table"><thead><tr><th class="et-n">#</th><th>Hely</th><th class="num et-qty">Db</th><th class="et-del"></th></tr></thead>
+            box.innerHTML = String(html`<table class="table entry-table"><thead><tr><th class="et-n">#</th><th>Hely</th><th class="num et-qty">Készlet (db)</th><th class="et-del"></th></tr></thead>
               <tbody>${rows.map(row)}</tbody></table>`);
             box.querySelectorAll('[data-drop]').forEach((b) => b.addEventListener('click', () => { keep(); rows.splice(Number(b.dataset.drop), 1); draw(); }));
             if (focus) { const el = box.querySelector(focus); if (el) el.focus(); }
           };
-          form.querySelector('[data-add]').addEventListener('click', () => { keep(); rows.push({ location_id: '', qty: '' }); draw(`[name="location_id_${rows.length - 1}"]`); });
+          form.querySelector('[data-add]').addEventListener('click', () => { keep(); rows.push({ from: null, location_id: '', qty: 0 }); draw(`[name="location_id_${rows.length - 1}"]`); });
           d.keep = keep;
           draw();
         },
         onSubmit: async () => {
           dlg.keep();
-          // an empty row is skipped; the errors come back on the rows sent, so map them to the rows shown
-          const sent = rows.map((r, i) => [r, i]).filter(([r]) => r.location_id || r.qty !== '');
+          // an empty new row is skipped; the errors come back on the rows sent, so map them to the rows shown
+          const sent = rows.map((r, i) => [r, i]).filter(([r]) => r.location_id || r.from);
           try {
-            await api.put(`/api/packaging/${p.id}/locations`, { locations: sent.map(([r]) => ({ location_id: Number(r.location_id) || null, qty: r.qty === '' ? null : Number(r.qty) })) });
+            await api.put(`/api/packaging/${p.id}/locations`, { locations: sent.map(([r]) => ({ from_location_id: r.from, location_id: Number(r.location_id) || null })) });
           } catch (err) {
             if (err.fields) err.fields = Object.fromEntries(Object.entries(err.fields).map(([k, msg]) => [k.replace(/_(\d+)$/, (m, n) => `_${sent[Number(n)][1]}`), msg]));
             throw err;

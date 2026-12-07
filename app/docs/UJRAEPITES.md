@@ -71,7 +71,9 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
 - **Áttár feladat** (`transfer_tasks`): utántöltés (sürgős jelöléssel).
 - **Csomagolóanyag** (`packaging`, `packaging_stock`): típus, méret, súly, listaár (ügyfélár: + `clients.packaging_markup_pct`, migráció 0022, ha üres, a `billing` beállítás `packaging_markup_pct`-je; raklapos ár: − `packaging_pallet_discount_pct`), raktárhely, készlet, minimum (`alert_qty`, migráció 0023: alatta `packaging_low` teendő, csak a `packaging.order` jogúaknak, `TODO_KIND_RIGHTS` / `todoRightsSql` a `lib/perm.js`-ben; `packagingAlerts` a `lib/wms.js`-ben minden készletváltozás után);
   CSV import (`POST /api/packaging/import`, előbb ellenőrzés): megnevezés szerint frissít, a hiányzó helyet létrehozza;
-  helyei és készlete a Hely és készlet ablakban (`PUT /api/packaging/:id/locations`); beszerzés a csomagolóanyag BT-vel (`putaway_packaging`).
+  helyei a Hely és készlet ablakban (`PUT /api/packaging/:id/locations` `{ from_location_id, location_id }`: hely hozzáadása
+  üresen, áthelyezés a készlettel, üres hely megszüntetése; a darabszám itt nem írható, csak BT és CS5 változtatja);
+  beszerzés a csomagolóanyag BT-vel (`putaway_packaging`).
 - **Teendő** (`todos`): műszakvezetőnek vagy ügyfélnek; döntéssel zárul.
 - **Napló**: szkennelések (`scans`: felhasználó, időpont, eszköz, kód, hely) és készletmozgások
   (`movements`: forrás, cél, cikk, mennyiség).
