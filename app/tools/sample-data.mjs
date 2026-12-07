@@ -140,9 +140,10 @@ await admin.post('/api/locations/bulk', { prefix: 'A', rack_from: 1, rack_to: 3,
 for (let i = 1; i <= 20; i++) await one(`T-${String(i).padStart(3, '0')}`, 'tote', { zone: 'T' });
 
 step('Csomagolóanyagok');
+// the boxes: 3-layer cardboard at the supplier's net price per piece (Frogpack, 25 a pack, December 2026)
 const packaging = [
-  { kind: 'box', name: 'Doboz S', size: '20x15x10', weight_g: 120, list_price: 140 }, { kind: 'box', name: 'Doboz M', size: '30x20x15', weight_g: 220, list_price: 190 },
-  { kind: 'box', name: 'Doboz L', size: '40x30x20', weight_g: 350, list_price: 260 }, { kind: 'envelope', name: 'Boríték A4', size: '32x23', weight_g: 40, list_price: 70 },
+  { kind: 'box', name: 'Doboz S', size: '20x15x10', weight_g: 63, list_price: 77 }, { kind: 'box', name: 'Doboz M', size: '30x20x15', weight_g: 128, list_price: 133 },
+  { kind: 'box', name: 'Doboz L', size: '40x30x20', weight_g: 258, list_price: 278 }, { kind: 'envelope', name: 'Boríték A4', size: '32x23', weight_g: 40, list_price: 70 },
   { kind: 'filler', name: 'Papír töltőanyag', size: '', weight_g: 30, list_price: 25 },
 ];
 for (const [i, p] of packaging.entries()) {
