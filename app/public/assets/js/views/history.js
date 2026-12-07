@@ -82,7 +82,7 @@
     if (type === 'K') {
       const itemStatus = { open: 'Nyitott', done: 'Kész', short: 'Hiány' };
       s.lines.forEach((l, i) => { l.n = i + 1; });
-      root.innerHTML = String(html`${head(d, type, 'Kiszedési kör')}
+      root.innerHTML = String(html`${head(d, type, 'Kiszedés')}
         <section class="panel">${ui.facts([
           { label: 'Típus', value: 'Kiszedés (K)' },
           { label: 'Állapot', value: FL.status('pick_task', d.status) },

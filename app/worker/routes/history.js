@@ -1,5 +1,5 @@
 // Rendeléstörténet: every document (bizonylat) that moves stock, in one list. A document is what has
-// a number: ÁT (átvétel), BT (betárolás), R (rendelés), K (kiszedési kör), FA (futárátadás),
+// a number: ÁT (átvétel), BT (betárolás), R (rendelés), K (kiszedés), FA (futárátadás),
 // VR (visszáru), ÁTT (áttár feladat). The process lists show the open ones; the closed ones are
 // looked up here (state=closed, the default), or all of them. A client sees its own ÁT and VR.
 //

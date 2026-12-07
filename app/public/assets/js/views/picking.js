@@ -1,11 +1,12 @@
 /* Kiszedés (docs/specifikacio.md 4., KS1-KS5).
-   Kézi eszköz (#/kezi/kiszedes/...): a new round or the one in progress; a tote for every order
-   (KS5); then item by item in walking order: scan the location, the article (EAN or unit label;
-   without EAN the location identifies it, the photo shows it), type the quantity, scan the order's
-   tote (KS2); less than asked is a shortage: the rest comes from another location (KS3-KS4); at the
-   end the totes go to the packing station, scanned (KS5).
+   Kézi eszköz (#/kezi/kiszedes/...): the orders to pick, only who they go to, their numbers and
+   address (KS1); the operator taps one (or goes on with the one in progress); a tote for it (KS5);
+   then item by item in walking order: scan the location, the article (EAN or unit label; without
+   EAN the location identifies it, the photo shows it), type the quantity, scan the tote (KS2); less
+   than asked is a shortage: the rest comes from another location (KS3-KS4); at the end the tote
+   goes to the packing station, scanned (KS5).
    Asztali nézet (#/kiszedes): the komissiók (orders being picked and waiting, in picking order) and
-   the rounds with their progress. */
+   the pickings in progress. */
 (() => {
   'use strict';
   const FL = window.FL;
@@ -14,23 +15,35 @@
   const STAFF = ['admin', 'shift_lead', 'operator'];
   const buzz = () => { if (navigator.vibrate) navigator.vibrate(200); };
 
+  // KS1: the orders to pick, the 14:00 ones first; only the customer, the numbers and the address
   async function hhStart(root) {
     const d = await api.get('/api/picking');
     if (d.active) { FL.go(`${HH}/${d.active.id}`); return null; }
+    const where = (o) => [[o.zip, o.city].filter(Boolean).join(' '), o.address].filter(Boolean).join(', ');
     root.innerHTML = String(FL.hh.step({
-      code: 'KS1', title: 'Kiszedés', sub: 'Egy körben több rendelés, a helyek bejárási sorrendjében. A 14:00-ig beérkezett rendelések elöl.',
-      body: html`<div class="hh-card"><p class="hh-big">${fmt.int(d.waiting)}</p><span class="muted">kiszedhető rendelés vár</span></div>
-        <button class="btn btn--primary hh-wide" type="button" data-action="new" ${d.waiting ? '' : 'disabled'}>${FL.icon('list-checks')}Új kiszedési kör</button>`,
+      code: 'KS1', title: 'Kiszedés', sub: 'Válaszd ki a rendelést. A 14:00-ig beérkezettek vannak elöl.',
+      body: d.pickable.length ? html`<div class="hh-list">${d.pickable.map((o) => html`<button class="hh-item" type="button" data-action="take" data-id="${o.id}">
+          ${FL.icon('package')}<span><b>${o.customer_name}</b><small>${o.number}${o.external_number ? ` · ${o.external_number}` : ''}</small><small>${where(o)}</small></span></button>`)}</div>`
+        : ui.empty('Nincs kiszedhető rendelés.', 'list-checks'),
     }));
     ui.bind(root, {
-      new: (el) => ui.run(el, async () => { const t = await api.post('/api/picking'); FL.go(`${HH}/${t.id}`); }),
+      take: async (el) => {
+        try {
+          el.disabled = true;
+          const t = await api.post('/api/picking', { order_id: Number(el.dataset.id) });
+          FL.go(`${HH}/${t.id}`);
+        } catch (err) {
+          ui.toast(err.message, 'error');
+          FL.reload(); // someone else took it: the list without it
+        }
+      },
     });
     return null;
   }
 
-  // Leaving a round keeps it open: the Kiszedés tile brings the picker back to where they were.
+  // Leaving keeps the picking open: the Kiszedés tile brings the picker back to where they were.
   const leave = () => html`<div class="hh-actions"><a class="btn" href="#/kezi">${FL.icon('sign-out')}Kilépés</a></div>
-    <p class="muted small">A kör nyitva marad: a Kiszedésbe visszalépve innen folytatod.</p>`;
+    <p class="muted small">A kiszedés nyitva marad: a Kiszedésbe visszalépve innen folytatod.</p>`;
 
   async function hhRound(root, id) {
     let t = await api.get(`/api/picking/${id}`);
@@ -47,7 +60,7 @@
       const o = orderOf(it.order_id);
       const stepCode = phase === 'tote' ? 'KS5' : 'KS2';
       root.innerHTML = String(FL.hh.step({
-        code: `${t.number} · ${progress()}`, title: phase === 'location' ? 'Menj a helyre' : phase === 'product' ? 'Szkenneld a terméket' : phase === 'qty' ? 'Mennyiség' : 'Tedd a rekeszbe',
+        code: `${o.number} · ${progress()}`, title: phase === 'location' ? 'Menj a helyre' : phase === 'product' ? 'Szkenneld a terméket' : phase === 'qty' ? 'Mennyiség' : 'Tedd a rekeszbe',
         body: html`<div class="hh-card hh-card--target">
             <div class="hh-row"><span class="muted">Hely</span><span class="muted">${stepCode}</span></div><p class="hh-big">${it.location}</p>
             <div class="hh-prod">${FL.hh.photo(it.photo_id, it.name)}<span><b>${it.name}</b><span class="muted">${it.sku}${it.lot ? ` · LOT ${it.lot}` : ''}${it.unit ? ` · ${it.unit}` : ''}</span></span></div>
@@ -107,10 +120,9 @@
 
     const drawTote = () => {
       const o = orderOf(t.totes_missing[0]);
-      const done = t.orders.length - t.totes_missing.length;
       root.innerHTML = String(FL.hh.step({
-        code: `KS5 · ${done + 1} / ${t.orders.length}`, title: 'Rekesz a rendeléshez', sub: 'Minden rendelés külön rekeszbe kerül. Vegyél egy üres rekeszt, és szkenneld be.',
-        body: html`<div class="hh-card hh-card--target"><p class="hh-big">${o.number}</p><span class="muted">${o.customer_name} · ${FL.state.meta.carriers[o.carrier] || ''}</span></div>
+        code: 'KS5', title: 'Rekesz a rendeléshez', sub: 'Vegyél egy üres rekeszt, és szkenneld be. A rendelés összes terméke ebbe kerül.',
+        body: html`<div class="hh-card hh-card--target"><p class="hh-big">${o.customer_name}</p><span class="muted">${o.number} · ${FL.state.meta.carriers[o.carrier] || ''}</span></div>
           ${FL.hh.scan({ id: 'ks-tote', label: 'Rekesz', placeholder: 'Üres rekesz szkennelése' })}${FL.hh.msgBox()}
           ${leave()}`,
       }));
@@ -122,7 +134,7 @@
 
     const drawFinish = () => {
       root.innerHTML = String(FL.hh.step({
-        code: 'KS5', title: 'Rekeszek a csomagolóhoz', sub: 'Minden tétel kész. Vidd a rekeszeket a csomagolóhelyre, és szkenneld be a csomagolóhely kódját.',
+        code: 'KS5', title: 'Rekesz a csomagolóhoz', sub: 'Minden tétel a rekeszben van. Vidd a rekeszt a csomagolóhelyre, és szkenneld be a csomagolóhely kódját.',
         body: html`<div class="hh-card">${t.orders.map((o) => html`<div class="hh-row"><span>${o.number}${o.status === 'cancelled' ? ' (törölve)' : ''}</span><b>${o.tote || '-'}</b></div>`)}</div>
           ${FL.hh.scan({ id: 'ks-pack', label: 'Csomagolóhely', placeholder: 'Csomagolóhely szkennelése' })}${FL.hh.msgBox()}
           ${leave()}`,
@@ -136,9 +148,9 @@
     const drawDone = () => {
       const short = t.items.filter((i) => i.status === 'short');
       root.innerHTML = String(FL.hh.step({
-        code: t.number, title: 'Kör lezárva', sub: `${t.orders.length} rendelés a csomagolóhoz került.`,
+        code: t.number, title: 'Kiszedés kész', sub: `${t.orders.map((o) => `${o.number} (${o.customer_name})`).join(', ')}: a rekesz a csomagolóhoz került.`,
         body: html`${short.length ? ui.notice(`${short.length} helyen hiány volt; a helyeket a műszakvezető ellenőrzi.`, 'warn') : ''}
-          <div class="hh-actions"><a class="btn" href="#/kezi">Kezdőképernyő</a><a class="btn btn--primary" href="${HH}">${FL.icon('list-checks')}Új kör</a></div>`,
+          <div class="hh-actions"><a class="btn" href="#/kezi">Kezdőképernyő</a><a class="btn btn--primary" href="${HH}">${FL.icon('list-checks')}Következő rendelés</a></div>`,
       }));
     };
 
@@ -155,18 +167,18 @@
     },
   });
 
-  /* ---------------------------------------------------------------- desktop: komissiók, rounds */
-  // Komissiók: the orders being picked (their round, operator, tote, how much is in it) and those
-  // waiting, in the order the next rounds take them (the first ROUND go in the next round).
-  // Kiszedési körök: the rounds in progress. A Nézet choice switches between the two.
+  /* ---------------------------------------------------------------- desktop: komissiók, pickings */
+  // Komissiók: the orders being picked (their picking, operator, tote, how much is in it) and those
+  // waiting, in the order the handheld lists them. Folyamatban: the pickings in progress. A Nézet
+  // choice switches between the two.
   const carrierName = (c) => (c ? FL.state.meta.carriers[c] || c : '');
   /* ---------------------------------------------------------------- desktop: Rekeszek */
-  // Every tote with the order in it now; a tote's page lists what is still missing from it and
-  // what has been picked into it.
+  // Every tote with the order in it now; a tote's page lists the order's lines in one table: still
+  // to pick (and from where) or already in the tote.
   const TOTE_STATES = {
     free: ['Szabad', 'ok'], picking: ['Kiszedés alatt', 'info'], picked: ['Csomagolásra vár', 'warn'], goods: ['Áru van benne, rendelés nélkül', 'danger'],
   };
-  const LINE_STATES = { done: ['Kiszedve', 'ok'], open: ['Még kiszedendő', 'info'], short: ['Hiány', 'danger'] };
+  const LINE_STATES = { done: ['Kiszedve', 'ok'], open: ['Kiszedésre vár', 'info'], short: ['Hiány, nincs készlet', 'danger'] };
   const chip = ([label, tone]) => html`<span class="chip" data-tone="${tone}">${label}</span>`;
   const TOTES = '#/kiszedes/rekeszek';
 
@@ -184,10 +196,10 @@
       { key: 'order_number', label: 'Rendelés', render: (t) => (t.order_id ? html`<a href="#/rendelesek/${t.order_id}">${t.order_number}</a>` : '') },
       { key: 'client_name', label: 'Ügyfél' },
       { key: 'customer_name', label: 'Vásárló' },
-      { key: 'task_number', label: 'Kör', render: (t) => (t.task_id ? html`<a class="mono" href="#/rendelestortenet/k/${t.task_id}">${t.task_number}</a>` : '') },
+      { key: 'task_number', label: 'Kiszedés', render: (t) => (t.task_id ? html`<a class="mono" href="#/rendelestortenet/k/${t.task_id}">${t.task_number}</a>` : '') },
       { key: 'picker', label: 'Raktáros' },
       { key: 'picked', label: 'Kiszedve (db)', align: 'num', render: (t) => (t.order_id ? `${fmt.int(t.picked)} / ${fmt.int(t.ordered)}` : t.on_tote ? fmt.int(t.on_tote) : '') },
-      { key: 'missing', label: 'Hiányzik (db)', align: 'num', render: (t) => (t.missing ? html`<b>${fmt.int(t.missing)}</b>` : '') },
+      { key: 'missing', label: 'Kiszedésre vár (db)', align: 'num', render: (t) => (t.missing ? html`<b>${fmt.int(t.missing)}</b>` : '') },
     ];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Rekeszek', crumb: { href: '#/kiszedes', label: 'Kiszedés' }, actions: html`<button class="btn" type="button" data-action="new">${FL.icon('plus')}Új rekeszek</button>
@@ -195,7 +207,7 @@
       <form class="toolbar" data-filters role="search">
         ${ui.field({ name: 'allapot', label: 'Állapot', type: 'select', value: state, placeholder: `Mind (${d.items.length})`,
           options: Object.entries(TOTE_STATES).map(([k, [label]]) => [k, `${label} (${count(k)})`]) })}
-        <div class="field field--grow"><label for="tote-q">Keresés</label><input class="input" id="tote-q" name="q" type="search" value="${q}" placeholder="Rekesz, rendelés, vásárló, kör, raktáros" autocomplete="off"></div>
+        <div class="field field--grow"><label for="tote-q">Keresés</label><input class="input" id="tote-q" name="q" type="search" value="${q}" placeholder="Rekesz, rendelés, vásárló, kiszedés, raktáros" autocomplete="off"></div>
         ${ui.searchButtons(q || state ? { href: TOTES } : {})}
       </form>
       ${ui.table({ caption: 'Rekeszek', rows, columns: cols, rowHref: (t) => `${TOTES}/${t.id}`,
@@ -229,21 +241,15 @@
 
   async function tote(root, id) {
     const t = await api.get(`/api/totes/${id}`);
-    const missing = t.lines.filter((l) => l.missing > 0);
-    const picked = t.lines.filter((l) => l.picked_qty > 0);
+    // one table: still to pick first, then what is in the tote
+    const lines = [...t.lines].sort((a, b) => (a.state === 'done') - (b.state === 'done'));
     const article = (l) => html`<a href="#/torzsadatok/cikkek/${l.product_id}">${l.sku}</a> ${l.name}`;
-    const missingCols = [
+    const lineCols = [
       { key: 'sku', label: 'Cikk', render: article },
       { key: 'qty', label: 'Rendelt (db)', align: 'num', render: (l) => fmt.int(l.qty) },
       { key: 'picked_qty', label: 'Kiszedve (db)', align: 'num', render: (l) => fmt.int(l.picked_qty) },
-      { key: 'missing', label: 'Hiányzik (db)', align: 'num', render: (l) => html`<b>${fmt.int(l.missing)}</b>` },
+      { key: 'missing', label: 'Kiszedésre vár (db)', align: 'num', render: (l) => (l.missing ? html`<b>${fmt.int(l.missing)}</b>` : '') },
       { key: 'open_from', label: 'Honnan', render: (l) => l.open_from || '' },
-      { key: 'state', label: 'Állapot', render: (l) => chip(LINE_STATES[l.state]) },
-    ];
-    const pickedCols = [
-      { key: 'sku', label: 'Cikk', render: article },
-      { key: 'picked_qty', label: 'Kiszedve (db)', align: 'num', render: (l) => fmt.int(l.picked_qty) },
-      { key: 'qty', label: 'Rendelt (db)', align: 'num', render: (l) => fmt.int(l.qty) },
       { key: 'state', label: 'Állapot', render: (l) => chip(LINE_STATES[l.state]) },
     ];
     const goodsCols = [
@@ -252,14 +258,6 @@
       { key: 'lot', label: 'LOT' },
       { key: 'expiry', label: 'Lejárat', render: (l) => (l.expiry ? fmt.date(l.expiry) : '') },
     ];
-    const beforeCols = [
-      { key: 'order_number', label: 'Rendelés', render: (b) => html`<a href="#/rendelesek/${b.order_id}">${b.order_number}</a>` },
-      { key: 'client_name', label: 'Ügyfél' },
-      { key: 'order_status', label: 'Állapot', render: (b) => FL.status('order', b.order_status) },
-      { key: 'task_number', label: 'Kör', render: (b) => html`<a class="mono" href="#/rendelestortenet/k/${b.task_id}">${b.task_number}</a>` },
-      { key: 'picker', label: 'Raktáros' },
-      { key: 'created_at', label: 'Dátum', render: (b) => fmt.dateTime(b.created_at) },
-    ];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: t.code, crumb: { href: TOTES, label: 'Rekeszek' }, chips: chip(TOTE_STATES[t.state]) })}
       <section class="panel">${ui.facts(t.order_id ? [
@@ -267,21 +265,16 @@
         { label: 'Ügyfél', value: t.client_name },
         { label: 'Vásárló', value: t.customer_name || '-' },
         { label: 'Futár', value: t.carrier ? FL.state.meta.carriers[t.carrier] || t.carrier : '-' },
-        { label: 'Kiszedési kör', value: html`<a class="mono" href="#/rendelestortenet/k/${t.task_id}">${t.task_number}</a>${t.picker ? `, ${t.picker}` : ''}` },
+        { label: 'Kiszedés', value: html`<a class="mono" href="#/rendelestortenet/k/${t.task_id}">${t.task_number}</a>${t.picker ? `, ${t.picker}` : ''}` },
         { label: 'Kiszedve', value: `${fmt.int(t.picked)} / ${fmt.int(t.ordered)} db` },
-        { label: 'Hiányzik', value: t.missing ? html`<b>${fmt.int(t.missing)} db</b>` : 'Semmi' },
+        { label: 'Kiszedésre vár', value: t.missing ? html`<b>${fmt.int(t.missing)} db</b>` : 'Semmi' },
       ] : [
-        { label: 'Rendelés', value: 'Nincs: a rekesz szabad, a következő kiszedési körben használható.' },
+        { label: 'Rendelés', value: 'Nincs: a rekesz szabad, a következő kiszedéshez használható.' },
         ...(t.goods.length ? [{ label: 'Benne lévő áru', value: html`<b>${fmt.int(t.on_tote)} db</b>: ürítsd ki, vagy tárold át, mielőtt újra használjátok.` }] : []),
       ])}</section>
-      ${t.order_id ? html`
-        <section class="panel"><h2>Hiányzik még (${missing.length})</h2>
-          ${ui.table({ caption: 'Hiányzik még', rows: missing, columns: missingCols, empty: 'Minden tétel a rekeszben van.' })}</section>
-        <section class="panel"><h2>Kiszedve (${picked.length})</h2>
-          ${ui.table({ caption: 'Kiszedve', rows: picked, columns: pickedCols, empty: 'Még semmit nem szedtek ki ebbe a rekeszbe.' })}</section>`
-    : t.goods.length ? html`<section class="panel"><h2>A rekeszben lévő áru</h2>${ui.table({ caption: 'A rekeszben lévő áru', rows: t.goods, columns: goodsCols })}</section>` : ''}
-      <section class="panel"><h2>Korábbi rendelések</h2>
-        ${ui.table({ caption: 'Korábbi rendelések', rows: t.before, columns: beforeCols, rowHref: (b) => `#/rendelesek/${b.order_id}`, empty: 'Ebben a rekeszben még nem volt más rendelés.' })}</section>`);
+      ${t.order_id ? html`<section class="panel"><h2>Tételek</h2>
+          ${ui.table({ caption: 'Tételek', rows: lines, columns: lineCols, empty: 'A rendelésnek nincs tétele.' })}</section>`
+    : t.goods.length ? html`<section class="panel"><h2>A rekeszben lévő áru</h2>${ui.table({ caption: 'A rekeszben lévő áru', rows: t.goods, columns: goodsCols })}</section>` : ''}`);
     return null;
   }
 
@@ -308,18 +301,19 @@
         { key: 'lines', label: 'Tétel', align: 'num', render: (o) => fmt.int(o.lines) },
         { key: 'pieces', label: 'Db', align: 'num', render: (o) => fmt.int(o.pieces) },
         { key: 'status', label: 'Állapot', render: (o) => FL.status('order', o.status) },
-        { key: 'task_number', label: 'Kör', render: (o) => (o.task_id ? html`<a class="mono" href="#/rendelestortenet/k/${o.task_id}">${o.task_number}</a>`
-          : o.place && o.place <= d.round ? html`<span class="chip" data-tone="info">Következő kör</span>` : '') },
+        { key: 'task_number', label: 'Kiszedés', render: (o) => (o.task_id ? html`<a class="mono" href="#/rendelestortenet/k/${o.task_id}">${o.task_number}</a>` : '') },
         { key: 'picker', label: 'Raktáros' },
         ...(queue.some((o) => o.tote) ? [{ key: 'tote', label: 'Rekesz', render: (o) => (o.tote ? html`<span class="mono">${o.tote}</span>` : '') }] : []),
         { key: 'picked', label: 'Kiszedve', align: 'num', render: (o) => (o.task_id ? `${fmt.int(o.picked)} / ${fmt.int(o.pieces)}` : '') },
         ...(queue.some((o) => o.short) ? [{ key: 'short', label: 'Hiány', align: 'num', render: (o) => (o.short ? fmt.int(o.short) : '') }] : []),
       ];
       const roundCols = [
-        { key: 'number', label: 'Kör', render: (r) => html`<a class="mono" href="#/rendelestortenet/k/${r.id}">${r.number}</a>` },
+        { key: 'number', label: 'Kiszedés', render: (r) => html`<a class="mono" href="#/rendelestortenet/k/${r.id}">${r.number}</a>` },
+        { key: 'order_number', label: 'Rendelés', render: (r) => (r.order_id ? html`<a href="#/rendelesek/${r.order_id}">${r.order_number}</a>` : '') },
+        { key: 'customer_name', label: 'Vásárló' },
         { key: 'status', label: 'Állapot', render: (r) => FL.status('pick_task', r.status) },
         { key: 'user_name', label: 'Raktáros' },
-        { key: 'orders', label: 'Rendelés', align: 'num' },
+        { key: 'tote', label: 'Rekesz', render: (r) => (r.tote ? html`<span class="mono">${r.tote}</span>` : '') },
         { key: 'items_done', label: 'Tétel kész', align: 'num', render: (r) => `${fmt.int(r.items_done)} / ${fmt.int(r.items)}` },
         { key: 'short', label: 'Hiány', align: 'num', render: (r) => (r.short ? fmt.int(r.short) : '') },
         { key: 'created_at', label: 'Indult', render: (r) => fmt.dateTime(r.created_at) },
@@ -328,14 +322,14 @@
       root.innerHTML = String(html`
         ${ui.pageHead({ title: 'Kiszedés', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=K">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
         <form class="toolbar" data-filters role="search">
-          ${ui.field({ name: 'nezet', label: 'Nézet', type: 'select', value: view, options: [['komissiok', `Komissiók (${d.queue.length})`], ['korok', `Kiszedési körök (${d.rounds.length})`]] })}
-          ${view === 'komissiok' ? html`<div class="field field--grow"><label for="ks-q">Keresés</label><input class="input" id="ks-q" name="q" type="search" value="${q}" placeholder="Rendelés, webshop szám, vásárló, kör, rekesz" autocomplete="off"></div>
+          ${ui.field({ name: 'nezet', label: 'Nézet', type: 'select', value: view, options: [['komissiok', `Komissiók (${d.queue.length})`], ['korok', `Folyamatban lévő kiszedések (${d.rounds.length})`]] })}
+          ${view === 'komissiok' ? html`<div class="field field--grow"><label for="ks-q">Keresés</label><input class="input" id="ks-q" name="q" type="search" value="${q}" placeholder="Rendelés, webshop szám, vásárló, kiszedés, rekesz" autocomplete="off"></div>
             ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: client, placeholder: 'Mind', options: clients })}
             ${ui.searchButtons(q || client ? { href: '#/kiszedes' } : {})}` : ''}
         </form>
         ${view === 'komissiok'
     ? ui.table({ caption: 'Komissiók', rows: queue, columns: orderCols, rowHref: (o) => `#/rendelesek/${o.id}`, empty: 'Nincs kiszedésre váró rendelés.' })
-    : ui.table({ caption: 'Kiszedési körök', rows: d.rounds, columns: roundCols, rowHref: (r) => `#/rendelestortenet/k/${r.id}`, empty: 'Nincs folyamatban kiszedési kör.' })}`);
+    : ui.table({ caption: 'Folyamatban lévő kiszedések', rows: d.rounds, columns: roundCols, rowHref: (r) => `#/rendelestortenet/k/${r.id}`, empty: 'Nincs folyamatban lévő kiszedés.' })}`);
       const form = root.querySelector('[data-filters]');
       form.nezet.addEventListener('change', () => FL.go(`#/kiszedes${FL.qs({ nezet: form.nezet.value === 'korok' ? 'korok' : '' })}`));
       form.addEventListener('submit', (e) => {

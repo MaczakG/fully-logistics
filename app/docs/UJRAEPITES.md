@@ -31,8 +31,8 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
 | Kézi rendelés | A műszakvezető kézzel is rögzíthet rendelést (ha a webshop nem tudja elküldeni); ugyanúgy foglal, mint a webshopos. |
 | Cikktörzs az ügyféltől | Az ügyfél a portálon (Törzsadatok > Cikkek) a saját cikkeit látja, felveszi, szerkeszti és CSV fájlból importálja (sablon letölthető); a műszakvezető is importálhatja az ügyféltől kapott fájlt, ügyfél választásával. Kötelező: Cikkszám és Megnevezés, a többi oszlop üres maradhat. Meglévő cikkszámnál a megnevezés és a kitöltött oszlopok frissülnek; importálás előtt ellenőrzés soronkénti hibákkal. Kódot az ügyfél is felvehet, törölni csak a műszakvezető tud. |
 | Ügyfélválasztó | Mindenhol, ahol ügyfelet kell választani (szűrők, új átvétel, rendelés, cikk, felhasználó, webshop kapcsolat, kézi eszköz): kereshető lista, mint a managementben. Gépelésre szűr név, kód, adószám, irányítószám, város vagy utca szerint; oszlopok: Név, Adószám, Irsz. Helység, Utca. |
-| Kiszedés (asztali nézet) | Nézet választó: Komissiók (alapértelmezett) és Kiszedési körök. A Komissiók listában a kiszedés alatt álló rendelések (kör, raktáros, rekesz, kiszedett / rendelt db, hiány) és a kiszedhetők abban a sorrendben, ahogy a körök viszik őket (Sor; az első 8 „Következő kör”), kereséssel és ügyfélszűrővel; a sorra kattintva a rendelés nyílik. Tájékoztató sáv nincs fölötte. |
-| Rekeszek (asztali nézet) | Folyamatok > Rekeszek: a rekeszek állapota, rendelése, köre, raktárosa, kiszedett / rendelt és hiányzó db. A rekesz oldalán „Hiányzik még” és „Kiszedve” lista, korábbi rendelések; Új rekeszek tartományként. |
+| Kiszedés (asztali nézet) | Nézet választó: Komissiók (alapértelmezett) és Folyamatban lévő kiszedések. A Komissiók listában a kiszedés alatt álló rendelések (kiszedés, raktáros, rekesz, kiszedett / rendelt db, hiány) és a kiszedhetők abban a sorrendben, ahogy a kézi eszköz listázza őket (Sor), kereséssel és ügyfélszűrővel; a sorra kattintva a rendelés nyílik. Tájékoztató sáv nincs fölötte. |
+| Rekeszek (asztali nézet) | Folyamatok > Rekeszek: a rekeszek állapota, rendelése, köre, raktárosa, kiszedett / rendelt és hiányzó db. A rekesz oldalán a rendelés tételei egy táblázatban (kiszedésre vár / kiszedve, honnan); Új rekeszek tartományként. |
 | Piszkozat | A gépen kézzel indított bizonylat (Új átvétel, Kézi rendelés, Új visszáru) ablakában: Mentés piszkozatként (sorszám nélkül, a lista tetején „Piszkozat”), Piszkozat törlése (végleg, megerősítéssel), Véglegesítés (ekkor kap sorszámot, a szokásos ellenőrzésekkel). A piszkozat a listában rákattintva ugyanabban az ablakban nyílik. Csak műszakvezető és adminisztrátor. |
 | Alsó tálca (asztali nézet) | Minden oldal alján, az oldal összes funkciógombja (a keresés kivételével) itt van, oldalanként a megfelelők: bal oldalt az oldal saját új bizonylata (Átvételeknél Új átvétel, Rendeléseknél Új megrendelés, Visszáruknál Új visszáru, Kéréseknél Új kérés; műszakvezető és adminisztrátor, az ügyfélportálon az Új megrendelés és az Új kérés), mellette az oldal műveletei (pl. Lezárás, Készlet újraellenőrzése, Új cikk, Importálás); jobb oldalt a Lezártak és az Exportálás. Más oldal bizonylata innen nem indítható (a betárolásnál nincs megrendelés felvétel). Telefonon a gombok a fejlécben maradnak. Az Új átvétel ablakban a szállítólevél tételei táblázatban vehetők fel (cikk kereséssel vagy vonalkóddal, egység, egységek, szállítólevél szerinti db, db / egység, LOT, lejárat, sorozatszám, ha az ügyfélnél kötelező); az átvétel és a visszáru tételei az oldalukon is beírhatók (ÁT6 ellenőrzés, eltérés fotóval, karantén hely kódja, lezárás aláírással). |
 | Futárok súlyhatára (CS5) | Alapértékek: GLS 40 kg, DPD 31,5 kg, Foxpost 25 kg, MPL 40 kg, DHL 70 kg (worker/lib/constants.js); a szerződések szerint egyeztetendő. |
@@ -55,8 +55,8 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   fuvarozó, rendszám), tételek egységgel (raklap / doboz / darab), eltérések fotóval,
   jegyzőkönyv (`JK-2026-0001`), aláírások.
 - **Rendelés** (`orders`, `order_lines`): webshopból; állapotok a specifikáció 10. pontja szerint.
-- **Kiszedési feladat** (`pick_tasks`, `pick_task_orders`, `pick_items`): több rendelés egy körben,
-  rendelésenként rekesz.
+- **Kiszedés** (`pick_tasks`, `pick_task_orders`, `pick_items`): egy rendelés, egy rekesz (a táblák
+  több rendelést is elbírnának, de a raktáros egyszerre egyet választ).
 - **Csomag** (`packages`, `package_items`): csomagolóanyag, számolt súly, futárcímke-azonosító.
 - **Átadás a futárnak** (`handovers`): futáronkénti lista, aláírás.
 - **Visszáru** (`returns`, `return_lines`): futárcímke, rendelés, tételenként értékesíthető-e, fotók,
@@ -105,15 +105,18 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   betárolás után (BT9) újra ellenőrzi. Feladás napja: 14:00-ig beérkezett rendelés aznap
   (munkanapon), később érkezett a következő munkanapon. Webshopban törölt rendelés: kiszedés előtt
   a foglalás felszabadul, utána teendő a visszatárolásra. Asztali nézet: Folyamatok > Rendelések.
-- [x] **4. Kiszedés (KS1–KS5):** kézi eszközön (Kézi eszköz > Kiszedés). A raktáros új kört kér:
-  legfeljebb 8 kiszedhető rendelés, a legkorábbi feladási nap elöl (14:00-as zárás), a tételek a
-  helyek bejárási sorrendjében. Minden rendelés külön üres rekeszt kap (szkenneléssel). Tételenként:
+- [x] **4. Kiszedés (KS1–KS5):** kézi eszközön (Kézi eszköz > Kiszedés). A raktáros a kiszedhető
+  rendelések listájából (csak vásárló, csomagszám, cím; a legkorábbi feladási nap elöl, 14:00-as
+  zárás) kiválaszt egyet; a rendelés üres rekeszt kap (szkenneléssel), a tételek a helyek bejárási
+  sorrendjében jönnek. Tételenként:
   hely szkennelése, termék EAN vagy egységcímke (EAN nélküli cikknél a dedikált hely azonosít),
   mennyiség beírása, a rendelés rekeszének szkennelése; rossz szkennelésnél hibaüzenet, nem lehet
   továbblépni. Ha kevesebb van a helyen: hiány, a maradék másik helyről (ha van), a hely a
   műszakvezető Teendői közé kerül, és amíg ellenőrzi, onnan a rendszer nem foglal. A végén a
-  Asztali nézet: Folyamatok > Kiszedés (Komissiók: a kiszedés alatt álló és a kiszedhető rendelések sorrendben; Kiszedési körök).
-  Asztali nézet: Folyamatok > Kiszedés (a körök).
+  rekesz a csomagolóhelyre kerül (a csomagolóhely szkennelésével), és jöhet a következő rendelés.
+  Kilépés gomb: a kiszedés nyitva marad. Asztali nézet: Folyamatok > Kiszedés (Komissiók: a
+  kiszedés alatt álló és a kiszedhető rendelések sorrendben; Folyamatban lévő kiszedések) és
+  Folyamatok > Rekeszek.
 - [x] **5. Csomagolás és kiadás (CS1–CS8):** kézi eszközön (Csomagolás, Átadás futárnak). A
   rekesz szkennelése megnyitja a rendelést; minden darabot be kell szkennelni (EAN nélkülit a
   listából, fotóval); többet vagy idegen cikket nem fogad el. Eltérésnél (CS4) teendő a

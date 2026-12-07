@@ -1,6 +1,7 @@
-// Kiszedés (KS1-KS5): a round of several orders in walking order, a tote per order, location then
-// article (or unit label) then quantity into the right tote, wrong scans stop, a shortage moves the
-// rest to another location and puts the location on the shift lead's list, the totes go to packing.
+// Kiszedés (KS1-KS5): the operator sees the orders to pick (customer, numbers, address) and takes
+// one; a tote for it; location then article (or unit label) then quantity into the tote in walking
+// order, wrong scans stop, a shortage moves the rest to another location and puts the location on
+// the shift lead's list, the tote goes to packing. Rekeszek: what each tote holds.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from './helpers.mjs';
@@ -28,51 +29,60 @@ after(async () => { await srv.stop(); });
 const ok = (r) => { assert.ok(r.status >= 200 && r.status < 300, `${r.status} ${JSON.stringify(r.data)}`); return r.data; };
 const stockAt = async (code) => (await srv.query('SELECT p.sku, s.qty FROM stock s JOIN products p ON p.id = s.product_id JOIN locations l ON l.id = s.location_id WHERE l.code = ? AND s.qty > 0 ORDER BY p.sku', code));
 let task;
+const EAN = { 'KB-1001': '5990000010015', 'KB-1003': '5990000010039', 'KG-2002': '5990000020021' };
 
-test('KS1: a round of the waiting orders, items in walking order', async () => {
-  assert.equal(ok(await op.get('/api/picking')).waiting, 3);
+test('KS1: the orders to pick, only customer, numbers and address; the operator takes one', async () => {
+  const d = ok(await op.get('/api/picking'));
+  assert.equal(d.waiting, 3);
+  assert.deepEqual(d.pickable.map((o) => [o.id, o.customer_name, o.zip, o.city, o.address]), [
+    [ids.o1, 'Vevő', '1111', 'Budapest', 'Fő utca 1.'], [ids.o2, 'Vevő', '1111', 'Budapest', 'Fő utca 1.'], [ids.o3, 'Vevő', '1111', 'Budapest', 'Fő utca 1.'],
+  ], 'the earliest first');
+  assert.deepEqual(Object.keys(d.pickable[0]).sort(), ['address', 'city', 'country', 'customer_name', 'external_number', 'id', 'number', 'zip']);
   const queue = ok(await lead.get('/api/picking')).queue;
   assert.deepEqual(queue.map((o) => [o.id, o.status, o.lines, o.pieces, o.task_id]), [
     [ids.o1, 'pickable', 1, 3, null], [ids.o2, 'pickable', 2, 7, null], [ids.o3, 'pickable', 1, 8, null],
-  ], 'komissiók: the queue in the order KS1 takes it');
+  ], 'komissiók: the queue in the order KS1 lists it');
   assert.deepEqual(ok(await op.get('/api/picking')).queue, [], 'for the shift lead');
-  task = ok(await op.post('/api/picking'));
-  const picking = ok(await lead.get('/api/picking')).queue;
-  assert.ok(picking.length === 3 && picking.every((o) => o.status === 'picking' && o.task_number === task.number && o.picker && o.picked === 0), 'being picked: the round and the operator');
+
+  task = ok(await op.post('/api/picking', { order_id: ids.o3 }));
   assert.match(task.number, /^K-\d{4}-\d{5}$/);
-  assert.equal(task.orders.length, 3);
-  assert.deepEqual(task.items.map((i) => [i.location, i.sku, i.qty, i.order_id]), [
-    ['P-01-01', 'KB-1001', 4, ids.o3],
-    ['A-01-01', 'KB-1001', 2, ids.o2], ['A-01-01', 'KB-1001', 4, ids.o3],
-    ['A-01-02', 'KB-1003', 5, ids.o2],
-    ['A-01-03', 'KG-2002', 3, ids.o1],
-  ], 'FEFO reservations, by location sequence');
-  assert.deepEqual((await srv.query(`SELECT DISTINCT status FROM orders WHERE id IN (${Object.values(ids).join(',')})`)), [{ status: 'picking' }]);
-  assert.equal(ok(await op.post('/api/picking')).id, task.id, 'the same round again, not a new one');
-  assert.equal((await op2.post('/api/picking')).status, 409, 'nothing left for another operator');
-  assert.equal((await op2.post(`/api/picking/${task.id}/tote`, { order_id: ids.o1, code: 'T-001' })).status, 403, 'another operator\'s round');
+  assert.deepEqual(task.orders.map((o) => o.order_id), [ids.o3], 'one picking, one order');
+  assert.deepEqual(task.items.map((i) => [i.location, i.sku, i.qty]), [['P-01-01', 'KB-1001', 4], ['A-01-01', 'KB-1001', 4]], 'FEFO reservations, by location sequence');
+  assert.deepEqual((await srv.query(`SELECT id, status FROM orders WHERE id IN (${Object.values(ids).join(',')}) ORDER BY id`)).map((o) => o.status), ['pickable', 'pickable', 'picking']);
+  assert.deepEqual(ok(await op.get('/api/picking')).pickable.map((o) => o.id), [ids.o1, ids.o2], 'taken off the list');
+  const picking = ok(await lead.get('/api/picking')).queue.find((o) => o.id === ids.o3);
+  assert.deepEqual([picking.status, picking.task_number, picking.picked], ['picking', task.number, 0]);
+
+  assert.equal(ok(await op.post('/api/picking', { order_id: ids.o3 })).id, task.id, 'the same picking again');
+  assert.equal(ok(await op.post('/api/picking')).id, task.id, 'the one in progress first');
+  assert.equal((await op.post('/api/picking', { order_id: ids.o1 })).status, 409, 'one at a time');
+  assert.equal((await op2.post('/api/picking', { order_id: ids.o3 })).status, 409, 'another operator has it');
+  assert.equal((await op2.post('/api/picking', { order_id: 999999 })).status, 404);
+  assert.equal((await op2.post(`/api/picking/${task.id}/tote`, { order_id: ids.o3, code: 'T-001' })).status, 403, 'another operator\'s picking');
 });
 
-test('KS5: one empty tote per order', async () => {
+test('KS5: an empty tote for the order', async () => {
   const item = task.items[0];
   assert.equal((await op.post(`/api/picking/${task.id}/items/${item.id}/pick`, { qty: 4, tote: 'T-003' })).status, 409, 'no tote yet');
-  assert.equal((await op.post(`/api/picking/${task.id}/tote`, { order_id: ids.o1, code: 'B-01-01' })).status, 400, 'not a tote');
-  ok(await op.post(`/api/picking/${task.id}/tote`, { order_id: ids.o1, code: 't-001' }));
-  assert.equal((await op.post(`/api/picking/${task.id}/tote`, { order_id: ids.o2, code: 'T-001' })).status, 400, 'taken by another order');
-  ok(await op.post(`/api/picking/${task.id}/tote`, { order_id: ids.o2, code: 'T-002' }));
+  assert.equal((await op.post(`/api/picking/${task.id}/tote`, { order_id: ids.o3, code: 'B-01-01' })).status, 400, 'not a tote');
+  // another operator takes the first in line and its tote
+  const t1 = ok(await op2.post('/api/picking'));
+  assert.deepEqual(t1.orders.map((o) => o.order_id), [ids.o1]);
+  ok(await op2.post(`/api/picking/${t1.id}/tote`, { order_id: ids.o1, code: 't-001' }));
+  assert.equal((await op.post(`/api/picking/${task.id}/tote`, { order_id: ids.o3, code: 'T-001' })).status, 400, 'taken by another order');
   task = ok(await op.post(`/api/picking/${task.id}/tote`, { order_id: ids.o3, code: 'T-003' }));
   assert.deepEqual(task.totes_missing, []);
 });
 
-test('KS2: location, article, quantity into the order\'s tote; wrong scans stop', async () => {
+test('KS2: location, article, quantity into the tote; wrong scans stop', async () => {
   const item = task.next;
   assert.equal(item.location, 'P-01-01');
   const base = `/api/picking/${task.id}/items/${item.id}`;
   assert.equal((await op.post(`${base}/location`, { code: 'P-01-02' })).status, 400);
   assert.deepEqual(ok(await op.post(`${base}/location`, { code: 'P-01-01' })), { ok: true, identified: false });
-  assert.equal((await op.post(`${base}/product`, { code: '5990000010039' })).status, 400, 'another article');
-  ok(await op.post(`${base}/product`, { code: '5990000010015' }));
-  assert.equal((await op.post(`${base}/pick`, { qty: 4, tote: 'T-002' })).status, 400, 'another order\'s tote');
+  assert.equal((await op.post(`${base}/product`, { code: EAN['KB-1003'] })).status, 400, 'another article');
+  ok(await op.post(`${base}/product`, { code: EAN['KB-1001'] }));
+  assert.equal((await op.post(`${base}/pick`, { qty: 4, tote: 'T-001' })).status, 400, 'another order\'s tote');
   assert.equal((await op.post(`${base}/pick`, { qty: 5, tote: 'T-003' })).status, 400, 'more than asked');
   task = ok(await op.post(`${base}/pick`, { qty: 4, tote: 'T-003' }));
   assert.deepEqual(await stockAt('P-01-01'), [{ sku: 'KB-1001', qty: 36 }]);
@@ -88,13 +98,12 @@ test('Rekeszek: the order in each tote, what is picked and what is still missing
   const list = ok(await lead.get('/api/totes')).items;
   const by = Object.fromEntries(list.map((t) => [t.code, t]));
   assert.deepEqual(['T-001', 'T-002', 'T-003'].map((c) => [by[c].state, by[c].order_id, by[c].picked, by[c].ordered, by[c].missing]), [
-    ['picking', ids.o1, 0, 3, 3], ['picking', ids.o2, 0, 7, 7], ['picking', ids.o3, 4, 8, 4],
+    ['picking', ids.o1, 0, 3, 3], ['free', null, 0, 0, 0], ['picking', ids.o3, 4, 8, 4],
   ]);
   const t3 = ok(await lead.get(`/api/totes/${by['T-003'].id}`));
   assert.equal(t3.task_number, task.number);
   assert.deepEqual(t3.lines.map((l) => [l.sku, l.qty, l.picked_qty, l.missing, l.open_from, l.state]), [['KB-1001', 8, 4, 4, 'A-01-01 (4 db)', 'open']]);
   assert.deepEqual(t3.goods.map((g) => [g.sku, g.qty]), [['KB-1001', 4]]);
-  assert.deepEqual(t3.before, []);
   assert.equal((await lead.get('/api/totes/999999')).status, 404);
 
   // new totes: R-001..R-003, an existing code is skipped
@@ -107,21 +116,19 @@ test('Rekeszek: the order in each tote, what is picked and what is still missing
 });
 
 test('KS3-KS4: less on the location: another location, the location to Teendők', async () => {
-  const pickAll = async (item, qty, tote) => {
-    const base = `/api/picking/${task.id}/items/${item.id}`;
-    ok(await op.post(`${base}/location`, { code: item.location }));
-    ok(await op.post(`${base}/product`, { code: '5990000010015' }));
-    return ok(await op.post(`${base}/pick`, { qty, tote }));
-  };
-  task = await pickAll(task.next, 2, 'T-002');
   const shortItem = task.next;
   assert.deepEqual([shortItem.location, shortItem.qty, shortItem.order_id], ['A-01-01', 4, ids.o3]);
-  task = await pickAll(shortItem, 1, 'T-003');
+  const base = `/api/picking/${task.id}/items/${shortItem.id}`;
+  ok(await op.post(`${base}/location`, { code: 'A-01-01' }));
+  ok(await op.post(`${base}/product`, { code: EAN['KB-1001'] }));
+  task = ok(await op.post(`${base}/pick`, { qty: 1, tote: 'T-003' }));
   assert.deepEqual(task.short, { missing: 3, replacement: 'P-01-01' });
   const added = task.items[task.items.length - 1];
   assert.deepEqual([added.location, added.qty, added.status, added.order_id], ['P-01-01', 3, 'open', ids.o3]);
   const todo = await srv.query("SELECT title, status FROM todos WHERE kind = 'location_short'");
   assert.deepEqual(todo, [{ title: 'Hiányos hely: A-01-01 (KB-1001)', status: 'open' }]);
+  const t3 = ok(await lead.get(`/api/totes/${(await srv.query("SELECT id FROM locations WHERE code = 'T-003'"))[0].id}`));
+  assert.deepEqual(t3.lines.map((l) => [l.picked_qty, l.missing, l.open_from]), [[5, 3, 'P-01-01 (3 db)']], 'the rest from the other location');
 
   // a new order is not reserved on the location under review
   const c = { customer_name: 'Más', zip: '1', city: 'B', address: 'C', carrier: 'gls' };
@@ -129,34 +136,35 @@ test('KS3-KS4: less on the location: another location, the location to Teendők'
   assert.deepEqual(o.lines[0].reservations.map((x) => x.location), ['P-01-01']);
 });
 
-test('without EAN the location identifies the article; KS5 the totes to the packing station', async () => {
-  let n = 0;
-  while (task.next) {
-    const it = task.next;
-    const base = `/api/picking/${task.id}/items/${it.id}`;
-    const loc = ok(await op.post(`${base}/location`, { code: it.location }));
-    if (!loc.identified) ok(await op.post(`${base}/product`, { code: { 'KB-1001': '5990000010015', 'KB-1003': '5990000010039', 'KG-2002': '5990000020021' }[it.sku] }));
-    const tote = task.orders.find((o) => o.order_id === it.order_id).tote;
-    task = ok(await op.post(`${base}/pick`, { qty: it.qty, tote }));
-    n++;
-  }
-  assert.equal(n, 3);
+test('KS5: the tote to the packing station; then the next order; without EAN the location identifies the article', async () => {
+  const it = task.next;
+  const base = `/api/picking/${task.id}/items/${it.id}`;
+  ok(await op.post(`${base}/location`, { code: it.location }));
+  ok(await op.post(`${base}/product`, { code: EAN[it.sku] }));
+  task = ok(await op.post(`${base}/pick`, { qty: it.qty, tote: 'T-003' }));
   assert.equal(task.done, true);
   assert.equal((await op.post(`/api/picking/${task.id}/finish`, { code: 'T-001' })).status, 400, 'not a packing station');
   task = ok(await op.post(`/api/picking/${task.id}/finish`, { code: 'CSOMAGOLO-1' }));
   assert.equal(task.status, 'done');
-  const orders = await srv.query(`SELECT id, status FROM orders WHERE id IN (${ids.o1}, ${ids.o2}, ${ids.o3}) ORDER BY id`);
-  assert.deepEqual(orders.map((o) => o.status), ['picked', 'picked', 'picked']);
-  const lines = await srv.query(`SELECT qty, picked_qty FROM order_lines WHERE order_id = ${ids.o3}`);
-  assert.deepEqual(lines, [{ qty: 8, picked_qty: 8 }]);
-  assert.equal((await srv.query(`SELECT COUNT(*) AS n FROM reservations r JOIN order_lines l ON l.id = r.order_line_id WHERE l.order_id IN (${ids.o1}, ${ids.o2}, ${ids.o3})`))[0].n, 0);
+  assert.equal((await srv.query(`SELECT status FROM orders WHERE id = ${ids.o3}`))[0].status, 'picked');
+  assert.deepEqual(await srv.query(`SELECT qty, picked_qty FROM order_lines WHERE order_id = ${ids.o3}`), [{ qty: 8, picked_qty: 8 }]);
+  assert.equal((await srv.query(`SELECT COUNT(*) AS n FROM reservations r JOIN order_lines l ON l.id = r.order_line_id WHERE l.order_id = ${ids.o3}`))[0].n, 0);
+  const tote = ok(await lead.get('/api/totes')).items.find((t) => t.code === 'T-003');
+  assert.deepEqual([tote.state, tote.missing], ['picked', 0], 'waits for packing');
+
+  // the next one: the operator picks again from the list
+  const next = ok(await op.post('/api/picking', { order_id: ids.o2 }));
+  assert.deepEqual(next.items.map((i) => [i.location, i.sku, i.qty]), [['A-01-01', 'KB-1001', 2], ['A-01-02', 'KB-1003', 5]]);
 
   // an article without EAN: the dedicated pick face identifies it
   const c = { customer_name: 'X', zip: '1', city: 'B', address: 'C', carrier: 'gls' };
-  ok(await lead.post('/api/orders', { client_id: 102, ...c, lines: [{ product_id: 1103, qty: 2 }] }));
-  const t2 = ok(await op.post('/api/picking'));
-  const it = t2.items.find((i) => i.sku === 'KG-2003');
-  assert.deepEqual(ok(await op.post(`/api/picking/${t2.id}/items/${it.id}/location`, { code: 'A-01-04' })), { ok: true, identified: true });
+  const x = ok(await lead.post('/api/orders', { client_id: 102, ...c, lines: [{ product_id: 1103, qty: 2 }] }));
+  const t2 = ok(await lead.post('/api/picking', { order_id: x.id }));
+  const item = t2.items.find((i) => i.sku === 'KG-2003');
+  assert.deepEqual(ok(await lead.post(`/api/picking/${t2.id}/items/${item.id}/location`, { code: 'A-01-04' })), { ok: true, identified: true });
   const rounds = ok(await lead.get('/api/picking')).rounds;
-  assert.deepEqual(rounds.map((r) => r.status), ['picking', 'done']);
+  assert.deepEqual(rounds.map((r) => [r.order_number, r.status]).sort(), [
+    [next.orders[0].number, 'picking'], [t2.orders[0].number, 'picking'], [task.orders[0].number, 'done'],
+    [(await srv.query(`SELECT number FROM orders WHERE id = ${ids.o1}`))[0].number, 'picking'],
+  ].sort());
 });

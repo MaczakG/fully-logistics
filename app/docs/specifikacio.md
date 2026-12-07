@@ -142,25 +142,27 @@ flowchart LR
   MR1[MR1 Rendelés a webshopból API-n, automatikusan] --> MR2{MR2 Van elég elérhető készlet?}
   MR2 -- Nem --> MR3[MR3 Készlethiány: rendelés vár,<br/>Teendők, ügyfél értesítése]
   MR2 -- Igen --> MR4[MR4 Készlet lefoglalása konkrét helyekre<br/>FEFO / FIFO]
-  MR4 --> KS1[KS1 Kiszedési feladat: több rendelés egy körben,<br/>bejárási sorrendben]
-  KS1 --> KS2[KS2 Hely szkennelése → termék szkennelése, mennyiség]
+  MR4 --> KS1[KS1 A raktáros kiválaszt egy rendelést:<br/>vásárló, csomagszám, cím]
+  KS1 --> KS1b[Rekesz a rendeléshez]
+  KS1b --> KS2[KS2 Hely szkennelése → termék szkennelése, mennyiség]
   KS2 --> KS3{KS3 Megvan a teljes mennyiség?}
   KS3 -- Nem --> KS4[KS4 Hiány: másik hely javaslata;<br/>a hely a Teendőkbe ellenőrzésre]
   KS4 --> KS5
-  KS3 -- Igen --> KS5[KS5 Rendelésenként külön rekesz,<br/>rekesz a csomagolóhoz]
+  KS3 -- Igen --> KS5[KS5 Minden termék a rekeszben,<br/>rekesz a csomagolóhoz]
 ```
 
 - MR1: a rendelés a webshopból API-n érkezik, automatikusan: ügyfél, rendelésszám, vásárló neve és címe, tételek (cikk, db), szállítási mód / futár, megjegyzés.
 - MR2: elérhető készlet = „Elérhető” állapotú készlet mínusz a már lefoglalt mennyiség; a karantén és a betárolásra váró készlet nem számít.
 - MR3: a rendelés „Készlethiány” állapotba kerül, megjelenik a műszakvezető Teendők menüpontjában, az ügyfél értesítést kap; amikor készlet érkezik (BT9), a rendszer újra ellenőrzi.
 - MR4: foglalás konkrét helyekre (melyik helyről mennyi). Sorrend: **FEFO** (legkorábban lejáró először), ha az ügyfélnél be van kapcsolva a lejárat kezelés; különben **FIFO** (legrégebben beérkezett először). Ehhez a készlet tételenként tárolja a beérkezés dátumát (és a lejáratot, ha van). A rendelés „Kiszedhető” állapotba kerül.
-- KS1: a rendszer kiszedési feladatot képez: egy körben több rendelés, a helyek bejárási sorrendben. A 14:00-ig beérkezett rendelések elsőbbséget kapnak.
+- KS1: a raktáros a kézi eszközön a Kiszedésbe lép, és **csak a kiszedhető rendelések listáját** látja: a vásárló neve, a csomagszám (rendelésszám és webshop szám) és a cím. A 14:00-ig beérkezett rendelések vannak elöl. Rábök az egyikre; azt a rendelést más már nem veheti el. Egyszerre egy rendelést szed; a megkezdettet folytatja.
+- Rekesz: a rendeléshez egy üres rekeszt rendel (szkenneléssel); a rendelés **összes terméke ebbe** kerül. A tételek a helyek bejárási sorrendjében jönnek.
 - KS2: a raktáros a kijelzett helyre megy, beszkenneli a helyet, majd a terméket (EAN), és beírja a mennyiséget. EAN nélküli cikknél a hely szkennelése azonosítja a terméket (dedikált hely), a kijelző fotót mutat. Raklap / doboz kiszedésnél az egységcímke szkennelése is elfogadott.
 - Rossz hely vagy rossz termék szkennelése: hibaüzenet, nem lehet továbblépni.
 - KS3 / KS4: ha a helyen kevesebb van: hiány rögzítése, a rendszer másik helyet javasol, ha van; a hely megjelenik a műszakvezető Teendők menüpontjában ellenőrzésre.
-- KS5: rendelésenként külön rekesz; a rekesz vonalkódja a rendeléshez kapcsolva; a rekesz a csomagolóhelyre kerül.
-- A kör képernyőin **Kilépés** gomb: a kör nyitva marad, a Kiszedésbe visszalépve onnan folytatódik.
-- **Rekeszek** (asztali menü, Folyamatok > Rekeszek): minden rekesz az állapotával (Szabad · Kiszedés alatt · Csomagolásra vár · Áru van benne, rendelés nélkül), a benne lévő rendeléssel, körrel, raktárossal, kiszedett / rendelt és hiányzó darabszámmal. Egy rekeszt megnyitva két lista: **Hiányzik még** (cikk, rendelt, kiszedve, hiányzik, honnan kell még kiszedni, vagy hiány) és **Kiszedve**; alatta a rekesz korábbi rendelései. Új rekeszek tartományként vehetők fel (pl. R-001 … R-020).
+- KS5: minden termék a rekeszben: a rekesz a csomagolóhelyre kerül (a csomagolóhely kódját szkenneli), onnan mehet a csomagolásra. Utána a raktáros a listából a következő rendelést választja.
+- A kiszedés képernyőin **Kilépés** gomb: a kiszedés nyitva marad, a Kiszedésbe visszalépve onnan folytatódik.
+- **Rekeszek** (asztali menü, Folyamatok > Rekeszek): minden rekesz az állapotával (Szabad · Kiszedés alatt · Csomagolásra vár · Áru van benne, rendelés nélkül), a benne lévő rendeléssel, kiszedéssel, raktárossal, kiszedett / rendelt és kiszedésre váró darabszámmal. Egy rekeszt megnyitva a rendelés tételei **egy táblázatban**: cikk, rendelt, kiszedve, kiszedésre vár, honnan kell még kiszedni, állapot (Kiszedésre vár · Kiszedve · Hiány, nincs készlet); elöl a még kiszedésre várók. Új rekeszek tartományként vehetők fel (pl. R-001 … R-020).
 
 ---
 
@@ -298,7 +300,7 @@ Készletmozgás: a foglalás csökkenti az elérhető mennyiséget; kiszedéskor
 | Mi alapján azonosítjuk a visszárut? | Futárcímke (csomagszám) alapján automatikusan, mert a rendszerünk küldi API-n a futárnak |
 | Ki dönt a nem értékesíthető visszáruról? | Az ügyfél, az ügyfélportál Teendők listájában, két gomb közül, megerősítéssel |
 | Hogyan érkeznek a rendelések? | Webshopból API-n, automatikusan |
-| Egy kiszedő körben több rendelés? | Igen, rendelésenként külön rekeszbe |
+| Egy kiszedésben több rendelés? | Nem: a raktáros egyszerre egy rendelést szed, egy rekeszbe |
 | Foglalási sorrend? | FEFO és FIFO |
 | Lehet egy rendelés több csomag? | Igen, csomagonként külön futárcímke |
 | Van súlymérés csomagoláskor? | Nincs: a rendszer számolja a cikktörzs és a doboz súlya alapján |
