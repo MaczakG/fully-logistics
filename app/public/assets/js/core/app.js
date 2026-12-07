@@ -55,6 +55,7 @@
       { key: 'putaway', path: 'betarolas', label: 'Betárolás' },
       { key: 'orders', path: 'rendelesek', label: 'Rendelések' },
       { key: 'picking', path: 'kiszedes', label: 'Kiszedés' },
+      { key: 'picking', path: 'kiszedes/rekeszek', label: 'Rekeszek' },
       { key: 'handovers', path: 'atadasok', label: 'Átadások' },
       { key: 'returns', path: 'visszaruk', label: 'Visszáruk' },
       { key: 'transfers', path: 'attar', label: 'Áttárolás' },

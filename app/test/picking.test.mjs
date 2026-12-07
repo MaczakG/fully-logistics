@@ -83,6 +83,29 @@ test('KS2: location, article, quantity into the order\'s tote; wrong scans stop'
   assert.ok(bad[0].n >= 4, 'wrong scans logged');
 });
 
+test('Rekeszek: the order in each tote, what is picked and what is still missing', async () => {
+  assert.equal((await op.get('/api/totes')).status, 403, 'for the shift lead');
+  const list = ok(await lead.get('/api/totes')).items;
+  const by = Object.fromEntries(list.map((t) => [t.code, t]));
+  assert.deepEqual(['T-001', 'T-002', 'T-003'].map((c) => [by[c].state, by[c].order_id, by[c].picked, by[c].ordered, by[c].missing]), [
+    ['picking', ids.o1, 0, 3, 3], ['picking', ids.o2, 0, 7, 7], ['picking', ids.o3, 4, 8, 4],
+  ]);
+  const t3 = ok(await lead.get(`/api/totes/${by['T-003'].id}`));
+  assert.equal(t3.task_number, task.number);
+  assert.deepEqual(t3.lines.map((l) => [l.sku, l.qty, l.picked_qty, l.missing, l.open_from, l.state]), [['KB-1001', 8, 4, 4, 'A-01-01 (4 db)', 'open']]);
+  assert.deepEqual(t3.goods.map((g) => [g.sku, g.qty]), [['KB-1001', 4]]);
+  assert.deepEqual(t3.before, []);
+  assert.equal((await lead.get('/api/totes/999999')).status, 404);
+
+  // new totes: R-001..R-003, an existing code is skipped
+  assert.equal((await op.post('/api/totes', { prefix: 'r-', from: 1, to: 3 })).status, 403);
+  assert.deepEqual(ok(await lead.post('/api/totes', { prefix: 'r-', from: 1, to: 3 })), { created: 3, skipped: [] });
+  assert.deepEqual(ok(await lead.post('/api/totes', { prefix: 'R-', from: 3, to: 4 })), { created: 1, skipped: ['R-003'] });
+  assert.equal((await lead.post('/api/totes', { prefix: 'R-', from: 5, to: 4 })).status, 400);
+  const fresh = ok(await lead.get('/api/totes')).items.filter((t) => t.code.startsWith('R-'));
+  assert.deepEqual(fresh.map((t) => [t.code, t.state]), [['R-001', 'free'], ['R-002', 'free'], ['R-003', 'free'], ['R-004', 'free']]);
+});
+
 test('KS3-KS4: less on the location: another location, the location to Teendők', async () => {
   const pickAll = async (item, qty, tote) => {
     const base = `/api/picking/${task.id}/items/${item.id}`;

@@ -378,7 +378,9 @@
   const gram = (g) => (g == null ? '' : `${fmt.int(g)} g`);
   const photoUrl = (id) => `/api/documents/${id}?inline=1`;
   const thumb = (p) => (p.photo_id ? html`<span class="thumbs"><img src="${photoUrl(p.photo_id)}" alt="" loading="lazy"></span>` : '');
-  async function productDialog(id, clientOptions) {
+  // A new article for a given client (client: { id, name }) calls onCreated(product) instead of
+  // opening the article's page (Átvétel: an article missing from the master is added there).
+  async function productDialog(id, clientOptions, { client = null, onCreated = null } = {}) {
     const p = id ? await api.get(`/api/products/${id}`) : null;
     const meta = FL.state.meta;
     ui.dialog({
@@ -386,7 +388,7 @@
       size: 'wide',
       submitLabel: 'Mentés',
       body: html`<div class="form-grid">
-        ${portal() ? '' : p ? html`<div class="field"><span class="field__label">Ügyfél</span><p>${p.client_name}</p></div>`
+        ${portal() ? '' : p || client ? html`<div class="field"><span class="field__label">Ügyfél</span><p>${p ? p.client_name : client.name}</p></div>`
           : ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz ügyfelet', options: clientOptions })}
         ${ui.field({ name: 'sku', label: 'Cikkszám', required: true, value: p ? p.sku : '' })}
         ${ui.field({ name: 'name', label: 'Megnevezés', required: true, value: p ? p.name : '', span: 2 })}
@@ -407,15 +409,18 @@
         if (p) { await api.patch(`/api/products/${p.id}`, v); FL.reload(); }
         else {
           if (portal()) delete v.client_id; // the server takes the portal user's client
-          else v.client_id = Number(v.client_id);
+          else v.client_id = client ? client.id : Number(v.client_id);
           if (!v.barcode) delete v.barcode;
           const made = await api.post('/api/products', v);
-          FL.go(`${BASE}/cikkek/${made.id}`);
+          if (onCreated) onCreated(made);
+          else FL.go(`${BASE}/cikkek/${made.id}`);
         }
         ui.toast('Cikk mentve.', 'ok');
       },
     });
   }
+
+  FL.newProduct = (client, onCreated) => productDialog(null, null, { client, onCreated });
 
   // Készletjelzések: the article's low stock threshold and how many days before a batch's expiry the
   // client is told; set only here, on the article's page (the gear beside them). The client gets

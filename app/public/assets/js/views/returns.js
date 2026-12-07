@@ -87,7 +87,7 @@
           ${r.lines.length ? html`<h2 class="hh-sub">Rögzítve</h2><div class="hh-list">${r.lines.map((l) => html`<div class="hh-item hh-item--static">
             <span><b>${l.sku} ${l.name}</b><small>${fmt.int(l.qty)} db · ${lineState(l)}</small></span>
             <button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="del" data-id="${l.id}" aria-label="Törlés">${FL.icon('trash')}</button></div>`)}</div>
-            <button class="btn btn--primary hh-wide" type="button" data-action="finish">${FL.icon('check-circle')}Lezárás, értesítő az ügyfélnek (VR8)</button>` : ''}`,
+            <button class="btn btn--primary hh-wide" type="button" data-action="finish">${FL.icon('check-circle')}Lezárás, értesítő az ügyfélnek</button>` : ''}`,
       }));
       notes = [];
       wire();
@@ -301,7 +301,7 @@
       const edit = editable();
       root.innerHTML = String(html`
         ${ui.pageHead({ title: `${r.number}${r.client_name ? ` · ${r.client_name}` : ''}`, crumb: { href: BASE, label: 'Visszáruk' },
-          actions: edit && r.lines.length ? html`<button class="btn btn--primary" type="button" data-action="finish">${FL.icon('check-circle')}Lezárás (VR8)</button>` : '' })}
+          actions: edit && r.lines.length ? html`<button class="btn btn--primary" type="button" data-action="finish">${FL.icon('check-circle')}Lezárás</button>` : '' })}
         ${r.status === 'investigating' && lead ? html`<section class="panel"><h2>Kivizsgálás (VR3)</h2>${thumbs(r.photos)}
           <form class="toolbar" data-link>${ui.field({ name: 'order_number', label: 'Megvan a rendelés? Rendelésszám vagy webshop szám', required: true })}
             <div class="actions toolbar__buttons"><button class="btn btn--primary" type="submit">${FL.icon('link-simple')}Hozzárendelés</button>

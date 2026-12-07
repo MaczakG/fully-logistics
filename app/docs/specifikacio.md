@@ -53,7 +53,8 @@ flowchart LR
 - Egy cikkhez több sor rögzíthető eltérő egységgel (pl. 3 doboz + 5 darab); ilyenkor a sorok összegét veti össze a szállítólevéllel.
 - Átvételkor **nincs súlymérés** (a sofőrt nem tartjuk fel); a hiányzó súlyt a betárolás elején mérjük.
 - ÁT5 – nincs találat: „Ismeretlen kód” képernyő, cikk keresése, kód hozzárendelése típussal. Csak műszakvezetői jogosultsággal. Utána a rögzítés folytatódik.
-- A cikk nincs a cikktörzsben: a tétel „Függőben” állapotba kerül fotóval. Az ügyfél felveszi a cikket a cikktörzsébe (kötelező: cikkszám és megnevezés; lásd 9.), vagy a műszakvezető veszi fel az ügyféltől kapott adatokkal; utána a tétel a cikkhez rendelhető és rögzíthető.
+- A cikk nincs a cikktörzsben: a raktáros nem veszi fel (a kézi eszközön csak a **Keresés név vagy cikkszám alapján** gomb van). A cikket az asztali felületen veszik fel: az átvétel oldalán az **Új cikk felvétele** gombbal, a Törzsadatok > Cikkek alatt, vagy az ügyfél a portálon (kötelező: cikkszám és megnevezés; lásd 9.); utána a tétel rögzíthető.
+- A gombok feliratában nincs folyamatazonosító (pl. „Lezárás”, nem „Lezárás (ÁT8)”); a lépés kódja csak a képernyő tetején, kis betűvel látszik.
 - LOT / lejárat / sorozatszám bekérése, ha az **ügyfélnél** be van kapcsolva.
 - ÁT7: tételenként „Eltérés” gomb: típus (hiány / többlet / sérült / rossz cikk / egyéb), mennyiség, fotó (sérültnél kötelező), leírás. A sérült mennyiséget a raktáros átárolja a rendszer által kiosztott karantén helyre (lásd Karantén).
 - ÁT8: összesítő, eltérés esetén jegyzőkönyv, aláírás.
@@ -158,6 +159,8 @@ flowchart LR
 - Rossz hely vagy rossz termék szkennelése: hibaüzenet, nem lehet továbblépni.
 - KS3 / KS4: ha a helyen kevesebb van: hiány rögzítése, a rendszer másik helyet javasol, ha van; a hely megjelenik a műszakvezető Teendők menüpontjában ellenőrzésre.
 - KS5: rendelésenként külön rekesz; a rekesz vonalkódja a rendeléshez kapcsolva; a rekesz a csomagolóhelyre kerül.
+- A kör képernyőin **Kilépés** gomb: a kör nyitva marad, a Kiszedésbe visszalépve onnan folytatódik.
+- **Rekeszek** (asztali menü, Folyamatok > Rekeszek): minden rekesz az állapotával (Szabad · Kiszedés alatt · Csomagolásra vár · Áru van benne, rendelés nélkül), a benne lévő rendeléssel, körrel, raktárossal, kiszedett / rendelt és hiányzó darabszámmal. Egy rekeszt megnyitva két lista: **Hiányzik még** (cikk, rendelt, kiszedve, hiányzik, honnan kell még kiszedni, vagy hiány) és **Kiszedve**; alatta a rekesz korábbi rendelései. Új rekeszek tartományként vehetők fel (pl. R-001 … R-020).
 
 ---
 

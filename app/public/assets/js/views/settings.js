@@ -41,7 +41,7 @@
         ${ui.field({ name: 'role', label: 'Szerepkör', type: 'select', required: true, value: u ? u.role : 'operator', options: roleOptions })}
         ${ui.field({ name: 'client_id', label: 'Ügyfél (ügyfélportál felhasználónál)', type: 'select', value: u ? u.client_id : '', placeholder: 'Nincs', options: clients })}
         ${ui.field({ name: 'phone', label: 'Telefon', optional: true, value: u ? u.phone : '' })}
-        ${ui.field({ name: 'free_transfer', label: 'Szabad áttárolás joga (SZ1)', type: 'checkbox', value: u ? u.free_transfer : false, span: 'all' })}
+        ${ui.field({ name: 'free_transfer', label: 'Szabad áttárolás joga', type: 'checkbox', value: u ? u.free_transfer : false, span: 'all' })}
         ${ui.field({ name: 'active', label: 'Aktív', type: 'checkbox', value: u ? u.active : true, span: 'all' })}
       </div>
       ${u ? html`<div class="actions"><button class="btn" type="button" data-reset>${FL.icon('key')}Új ideiglenes jelszó</button></div>` : ''}`,
