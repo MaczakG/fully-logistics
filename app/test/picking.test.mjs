@@ -82,9 +82,10 @@ test('KS2: location, article, quantity into the tote; wrong scans stop', async (
   assert.deepEqual(ok(await op.post(`${base}/location`, { code: 'P-01-01' })), { ok: true, identified: false });
   assert.equal((await op.post(`${base}/product`, { code: EAN['KB-1003'] })).status, 400, 'another article');
   ok(await op.post(`${base}/product`, { code: EAN['KB-1001'] }));
-  assert.equal((await op.post(`${base}/pick`, { qty: 4, tote: 'T-001' })).status, 400, 'another order\'s tote');
-  assert.equal((await op.post(`${base}/pick`, { qty: 5, tote: 'T-003' })).status, 400, 'more than asked');
-  task = ok(await op.post(`${base}/pick`, { qty: 4, tote: 'T-003' }));
+  assert.equal((await op.post(`${base}/pick`, { qty: 4, tote: 'T-001' })).status, 400, 'another order\'s tote, when one is scanned');
+  assert.equal((await op.post(`${base}/pick`, { qty: 5 })).status, 400, 'more than asked');
+  // no tote scan per item: into the order's tote, scanned when the picking started
+  task = ok(await op.post(`${base}/pick`, { qty: 4 }));
   assert.deepEqual(await stockAt('P-01-01'), [{ sku: 'KB-1001', qty: 36 }]);
   assert.deepEqual(await stockAt('T-003'), [{ sku: 'KB-1001', qty: 4 }]);
   const mv = await srv.query("SELECT qty, reason FROM movements WHERE reason = 'pick'");
@@ -143,8 +144,7 @@ test('KS5: the tote to the packing station; then the next order; without EAN the
   ok(await op.post(`${base}/product`, { code: EAN[it.sku] }));
   task = ok(await op.post(`${base}/pick`, { qty: it.qty, tote: 'T-003' }));
   assert.equal(task.done, true);
-  assert.equal((await op.post(`/api/picking/${task.id}/finish`, { code: 'T-001' })).status, 400, 'not a packing station');
-  task = ok(await op.post(`/api/picking/${task.id}/finish`, { code: 'CSOMAGOLO-1' }));
+  task = ok(await op.post(`/api/picking/${task.id}/finish`, {}), 'KS5: the tote closed, no packing station');
   assert.equal(task.status, 'done');
   assert.equal((await srv.query(`SELECT status FROM orders WHERE id = ${ids.o3}`))[0].status, 'picked');
   assert.deepEqual(await srv.query(`SELECT qty, picked_qty FROM order_lines WHERE order_id = ${ids.o3}`), [{ qty: 8, picked_qty: 8 }]);

@@ -1,5 +1,5 @@
 // Törzsadatok: clients, articles with codes (client + code unique, GS1 check digit), the weight
-// measured before putaway, locations (bulk, dedicated pick face), packaging at a location.
+// measured before putaway, locations (bulk, dedicated pick face), packaging at a location, the packaging import.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from './helpers.mjs';
@@ -59,14 +59,43 @@ test('locations: bulk with preview, dedicated pick face only for a pick face', a
   assert.equal((await admin.del('/api/locations/10')).status, 409, 'it has stock');
 });
 
-test('packaging: kept at a packaging location', async () => {
+test('packaging: places added, moved with their count or given up empty; the count only by BT and packing', async () => {
   const box = ok(await admin.post('/api/packaging', { kind: 'box', name: 'Doboz L', size: '40x30x20', weight_g: 350 }));
-  assert.equal((await admin.put(`/api/packaging/${box.id}/stock`, { location_id: 20, qty: 10 })).status, 400, 'not a packaging location');
-  assert.equal((await admin.put(`/api/packaging/${box.id}/stock`, { location_id: 7, qty: 10 })).status, 409, 'Doboz S is there');
+  const put = (locations, who = admin) => who.put(`/api/packaging/${box.id}/locations`, { locations });
+  let r = await put([{ location_id: 20 }]);
+  assert.equal(r.status, 400);
+  assert.match(r.data.error.fields.location_id_0, /Csomagolóanyag-hely/, 'not a packaging location');
+  r = await put([{ location_id: 7 }]);
+  assert.match(r.data.error.fields.location_id_0, /Doboz S/, 'Doboz S is there');
   ok(await admin.post('/api/locations', { code: 'ANYAG-02', kind: 'packaging' }));
-  const loc = (await srv.query("SELECT id FROM locations WHERE code = 'ANYAG-02'"))[0].id;
-  ok(await admin.put(`/api/packaging/${box.id}/stock`, { location_id: loc, qty: 80 }));
-  assert.equal(ok(await op.get('/api/packaging')).items.find((p) => p.id === box.id).qty, 80);
+  ok(await admin.post('/api/locations', { code: 'ANYAG-03', kind: 'packaging' }));
+  ok(await admin.post('/api/locations', { code: 'ANYAG-04', kind: 'packaging' }));
+  const [l2, l3, l4] = (await srv.query("SELECT id FROM locations WHERE code IN ('ANYAG-02', 'ANYAG-03', 'ANYAG-04') ORDER BY code")).map((x) => x.id);
+  const places = async () => ok(await op.get('/api/packaging')).items.find((p) => p.id === box.id);
+  // a new place is empty: a count sent along is not taken
+  ok(await put([{ location_id: l3, qty: 80 }, { location_id: l2 }]));
+  let p = await places();
+  assert.deepEqual([p.places.map((x) => [x.code, x.qty]), p.qty], [[['ANYAG-02', 0], ['ANYAG-03', 0]], 0]);
+  // the count comes with a BT from the supplier
+  const sup = ok(await admin.post('/api/clients', { code: 'PKSUP', name: 'Doboz Beszállító Kft.', kind: 'packaging' }));
+  ok(await admin.post('/api/putaways/packaging', { client_id: sup.id, lines: [{ packaging_id: box.id, qty: 80, location_id: l3 }] }));
+  r = await put([{ from_location_id: l2, location_id: l2 }, { from_location_id: l2, location_id: l4 }]);
+  assert.deepEqual(Object.keys(r.data.error.fields), ['location_id_1'], 'one place twice');
+  // a place with stock is not given up (its count would be lost)
+  r = await put([{ from_location_id: l2, location_id: l2 }]);
+  assert.equal(r.status, 400);
+  assert.match(r.data.error.message, /ANYAG-03 \(80 db\)/);
+  // moved: ANYAG-03 to ANYAG-04, its 80 pieces with it (a count sent along is not taken); ANYAG-02 (empty) given up
+  ok(await put([{ from_location_id: l3, location_id: l4, qty: 5 }]));
+  p = await places();
+  assert.deepEqual([p.places.map((x) => [x.code, x.qty]), p.qty], [[['ANYAG-04', 80]], 80]);
+  assert.equal((await srv.query(`SELECT COUNT(*) AS n FROM packaging_stock WHERE location_id IN (${l2}, ${l3})`))[0].n, 0);
+  // and back to ANYAG-02
+  ok(await put([{ from_location_id: l4, location_id: l2 }]));
+  assert.deepEqual((await places()).places.map((x) => [x.code, x.qty]), [['ANYAG-02', 80]]);
+  r = await put([{ from_location_id: l3, location_id: l3 }]);
+  assert.match(r.data.error.fields.location_id_0, /megváltozott/, 'an old place');
+  assert.equal((await put([], op)).status, 403);
 });
 
 // GS1 check digit, for test codes.
@@ -140,4 +169,99 @@ test('article import: preview, then new and updated articles with their codes', 
   assert.equal((await upload(admin, 'Cikkszám;Megnevezés\r\nX;Y\r\n', { preview: 1 })).status, 400, 'staff must pick the client');
   assert.equal((await upload(admin, 'Név;Ár\r\nX;1\r\n', { preview: 1, client_id: 102 })).status, 400, 'the two required columns');
   assert.equal((await upload(op, 'Cikkszám;Megnevezés\r\nX;Y\r\n', { preview: 1, client_id: 102 })).status, 403);
+});
+
+test('packaging import: a supplier list updates by name, adds new ones with their place, never sets stock', async () => {
+  const pk = (who, text, fields = {}) => {
+    const f = csv(text);
+    for (const [k, v] of Object.entries(fields)) f.append(k, String(v));
+    return who.post('/api/packaging/import', f);
+  };
+  const text = [
+    'Megnevezés;Típus;Méret;Súly (g);Listaár (nettó Ft/db);Raktárhely;Készlet (db)',
+    'doboz s;;;63;77 Ft;;',
+    'Doboz L;;;258;278;ANYAG-02;',
+    'Futártasak S;Boríték, tasak;17,5x25,5;5;18;ANYAG-06;300',
+    'Futártasak M;tasak;22,5x32,5;8;26,5;anyag-07;',
+    'Futártasak XL;;40x50;20;59;;',
+    'Buborékfólia;Fólia;;;;;',
+    'Futártasak L;Boríték;32,5x42,5;15;40;B-01-01;10',
+    'Doboz M;;;;;ANYAG-01;5',
+    ';Doboz;;;;;',
+  ].join('\r\n');
+  const pre = ok(await pk(admin, text, { preview: 1 }));
+  assert.deepEqual([pre.rows, pre.valid, pre.created, pre.updated], [9, 4, 2, 2]);
+  assert.deepEqual(pre.errors.map((e) => e.line), [6, 7, 8, 9, 10]);
+  const msg = pre.errors.map((e) => e.message);
+  assert.match(msg[0], /Futártasak XL: új csomagolóanyagnál a típus kötelező/);
+  assert.match(msg[1], /ismeretlen típus: Fólia/);
+  assert.match(msg[2], /B-01-01 nem csomagolóanyag-hely/);
+  assert.match(msg[3], /ANYAG-01 helyen Doboz S van/);
+  assert.match(msg[4], /Hiányzik a megnevezés/);
+  // an old file with a Készlet column: skipped with a warning, stock comes in by putaway (BT) alone
+  assert.deepEqual(pre.warnings.map((w) => w.message), ['A Készlet oszlopot nem vesszük figyelembe: a készlet csak betárolással (BT) kerül be.', 'Futártasak S: új csomagolóanyag-hely készül (ANYAG-06).', 'Futártasak M: új csomagolóanyag-hely készül (ANYAG-07).']);
+  assert.equal((await srv.query("SELECT COUNT(*) AS n FROM packaging WHERE name LIKE 'Futártasak%'"))[0].n, 0, 'the preview saves nothing');
+
+  assert.equal(ok(await pk(admin, text, { preview: 0 })).imported, 4);
+  let list = ok(await op.get('/api/packaging')).items;
+  const by = (n) => list.find((p) => p.name === n);
+  assert.deepEqual([by('Doboz S').weight_g, by('Doboz S').list_price, by('Doboz S').size, by('Doboz S').qty], [63, 77, '20x15x10', 500], 'only the columns filled in');
+  assert.deepEqual([by('Doboz L').list_price, by('Doboz L').locations, by('Doboz L').qty], [278, 'ANYAG-02', 80], 'its place, the count stays');
+  assert.deepEqual([by('Futártasak S').kind, by('Futártasak S').size, by('Futártasak S').weight_g, by('Futártasak S').locations, by('Futártasak S').qty, by('Futártasak S').active],
+    ['envelope', '17,5x25,5', 5, 'ANYAG-06', 0, true]);
+  assert.deepEqual([by('Futártasak M').list_price, by('Futártasak M').locations, by('Futártasak M').qty], [26.5, 'ANYAG-07', 0]);
+  assert.deepEqual(await srv.query("SELECT code, kind FROM locations WHERE code IN ('ANYAG-06', 'ANYAG-07') ORDER BY code"), [{ code: 'ANYAG-06', kind: 'packaging' }, { code: 'ANYAG-07', kind: 'packaging' }]);
+
+  // again: the state changes, the count does not, nothing is added twice
+  ok(await pk(admin, 'Megnevezés;Raktárhely;Készlet (db);Aktív\r\nFutártasak S;ANYAG-06;250;nem\r\n', { preview: 0 }));
+  list = ok(await op.get('/api/packaging')).items;
+  assert.deepEqual([by('Futártasak S').qty, by('Futártasak S').active, list.filter((p) => p.name === 'Futártasak S').length], [0, false, 1]);
+  // the operator may not import; a file without Megnevezés is refused
+  assert.equal((await op.post('/api/packaging/import', csv('Megnevezés\r\nX\r\n'))).status, 403);
+  assert.equal((await admin.post('/api/packaging/import', csv('Név nélkül;Ár\r\nX;1\r\n'))).status, 400);
+});
+
+test('packaging low stock: a to-do "Rendelni kell" for the right holders, closed by itself once refilled', async () => {
+  const lead = await srv.userWithRole('shift_lead', 'pk-lead@example.com');
+  const box = ok(await admin.post('/api/packaging', { kind: 'box', name: 'Doboz minimum', size: '25x20x10', weight_g: 150 }));
+  const loc = ok(await admin.post('/api/locations', { code: 'ANYAG-MIN', kind: 'packaging' }));
+  const sup = ok(await admin.post('/api/clients', { code: 'MINSUP', name: 'Minimum Beszállító Kft.', kind: 'packaging' }));
+  const bt = (qty) => admin.post('/api/putaways/packaging', { client_id: sup.id, lines: [{ packaging_id: box.id, qty, location_id: loc.id }] });
+  ok(await bt(40));
+  const low = async (who) => ok(await who.get('/api/todos')).items.filter((t) => t.kind === 'packaging_low' && t.ref_id === box.id);
+  assert.equal((await low(lead)).length, 0, 'no minimum, no to-do');
+
+  // the minimum set on the packaging: 40 is below 50
+  assert.equal((await lead.patch(`/api/packaging/${box.id}`, { alert_qty: 0 })).status, 400);
+  ok(await lead.patch(`/api/packaging/${box.id}`, { alert_qty: 50 }));
+  const [todo] = await low(lead);
+  assert.match(todo.title, /^Rendelni kell: Doboz minimum \(25x20x10\)/);
+  assert.match(todo.details.text, /40 db, a minimum 50 db/);
+  assert.equal(todo.link, '#/torzsadatok/csomagoloanyagok');
+  ok(await lead.patch(`/api/packaging/${box.id}`, { list_price: 99 }));
+  assert.equal((await low(lead)).length, 1, 'once only');
+  assert.equal(ok(await op.get('/api/packaging')).items.find((p) => p.id === box.id).alert_qty, 50);
+
+  // the right: a role without it does not see the to-do or count it, nor close it
+  const count = async (who) => ok(await who.get('/api/home')).counts.todos;
+  const before = await count(lead);
+  await srv.sql(`UPDATE roles SET permissions = json_set(permissions, '$."packaging.order"', json('false')) WHERE key = 'shift_lead'`);
+  assert.equal((await low(lead)).length, 0);
+  assert.equal(await count(lead), before - 1);
+  assert.equal((await lead.post(`/api/todos/${todo.id}/close`, { decision: 'x' })).status, 403);
+  assert.equal((await low(admin)).length, 1, 'the full role sees everything');
+  await srv.sql(`UPDATE roles SET permissions = json_set(permissions, '$."packaging.order"', json('true')) WHERE key = 'shift_lead'`);
+
+  // refilled by a BT: at the minimum it closes by itself; under it again (used at packing): a new one
+  ok(await bt(10));
+  assert.equal((await low(lead)).length, 0);
+  const closed = await srv.query("SELECT status, decision FROM todos WHERE kind = 'packaging_low' AND ref_id = ?", box.id);
+  assert.deepEqual(closed.map((t) => t.status), ['closed']);
+  assert.match(closed[0].decision, /50 db/);
+  await srv.sql(`UPDATE packaging_stock SET qty = 10 WHERE location_id = ${loc.id}`);
+  ok(await lead.patch(`/api/packaging/${box.id}`, { list_price: 98 }));
+  assert.equal((await low(lead)).length, 1);
+  // the minimum taken off closes it too
+  ok(await lead.patch(`/api/packaging/${box.id}`, { alert_qty: null }));
+  assert.equal((await low(lead)).length, 0);
 });

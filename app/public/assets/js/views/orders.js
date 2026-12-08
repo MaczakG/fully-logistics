@@ -146,9 +146,7 @@
       submitLabel: 'Véglegesítés',
       footNote: 'Sorszámot (R-...) a véglegesítéskor kap; addig piszkozatként menthető és törölhető.',
       actions: ui.draftActions({ kind: 'order', draft, collect }),
-      body: html`${ui.notice(own ? 'A webshopból érkező rendeléseket nem kell itt felvenni, azok maguktól beérkeznek. Itt a webshopon kívüli rendelést adhatod fel (telefonos, viszonteladói, mintaküldés).'
-        : 'A rendelések a webshopból érkeznek automatikusan. Kézzel csak akkor rögzíts, ha a webshop nem tudja elküldeni.', 'info')}
-        <div class="form-grid">
+      body: html`<div class="form-grid">
           ${own ? '' : ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients, value: clientId })}
           ${ui.field({ name: 'external_number', label: own ? 'Saját rendelésszám' : 'Webshop rendelésszám', optional: true, value: val('external_number') })}
           ${ui.field({ name: 'customer_name', label: 'Vásárló neve', required: true, value: val('customer_name') })}
@@ -397,7 +395,6 @@
     ];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Webshop kapcsolatok', actions: html`<button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új kapcsolat</button>` })}
-      ${ui.notice('A rendelések a webshopokból API-n érkeznek, 10 percenként (MR1). Feladáskor a csomagszám és az állapot visszamegy a webshopba (CS8); ha a kapcsolatnál be van állítva, a kiszedés indulásakor és csomagoláskor is.', 'info')}
       ${ui.table({ caption: 'Webshop kapcsolatok', rows: d.items, columns, empty: 'Még nincs webshop kapcsolat.' })}`);
     const byId = (el) => d.items.find((c) => c.id === Number(el.dataset.id));
     ui.bind(root, {

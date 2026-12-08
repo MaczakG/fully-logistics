@@ -36,14 +36,15 @@ const CRUD = [VIEW, ['create', 'Létrehozás'], ['edit', 'Módosítás'], ['dele
 export const CATALOGUE = [
   { group: 'Folyamatok', key: 'todos', label: 'Teendők', actions: [VIEW, ['close', 'Teendő lezárása']] },
   { group: 'Folyamatok', key: 'receipts', label: 'Átvétel', actions: [VIEW, ['create', 'Rögzítés (indítás, szkennelés, tételek, eltérések)'], ['approve', 'Lezárás'],
-    ['codes', 'Ismeretlen kód hozzárendelése a cikkhez'], ['resolve', 'Függőben lévő tétel cikkhez rendelése']] },
+    ['codes', 'Ismeretlen kód hozzárendelése a cikkhez'], ['resolve', 'Függőben lévő tétel cikkhez rendelése'], ['archive', 'Tétel nélküli átvétel archiválása']] },
   { group: 'Folyamatok', key: 'putaway', label: 'Betárolás', actions: [VIEW, ['work', 'Betárolás végzése (címkék, egységek, helyre tétel)']] },
   { group: 'Folyamatok', key: 'orders', label: 'Rendelések', actions: [VIEW, ['create', 'Új rendelés'], ['allocate', 'Foglalás'], ['cancel', 'Sztornó']] },
   { group: 'Folyamatok', key: 'picking', label: 'Kiszedés és rekeszek', actions: [VIEW, ['work', 'Kiszedés végzése'], ['totes', 'Új rekeszek felvétele']] },
-  { group: 'Folyamatok', key: 'packing', label: 'Csomagolás', actions: [VIEW, ['work', 'Csomagolás, címke, feladás']] },
+  { group: 'Folyamatok', key: 'packing', label: 'Csomagolás', actions: [VIEW, ['work', 'Csomagolás, címke, feladás'],
+    ['overweight', 'Túlsúlyos csomag jóváhagyása (teendő; utána mehet a futárnak)']] },
   { group: 'Folyamatok', key: 'handovers', label: 'Átadás a futárnak', actions: [VIEW, ['work', 'Szkennelés és lezárás']] },
   { group: 'Folyamatok', key: 'returns', label: 'Visszáru', actions: [VIEW, ['create', 'Rögzítés'], ['link', 'Rendeléshez kötés, rendelés nélküli'],
-    ['decide', 'Döntés a tételről'], ['execute', 'Döntés végrehajtása']] },
+    ['decide', 'Döntés a tételről'], ['execute', 'Döntés végrehajtása'], ['archive', 'Tétel nélküli visszáru archiválása']] },
   { group: 'Folyamatok', key: 'transfers', label: 'Áttárolás', actions: [VIEW, ['work', 'Áttárolás végzése'], ['reset', 'Feladat visszaállítása'],
     ['free', 'Szabad áttárolás (a felhasználónál is be kell kapcsolni)']] },
   { group: 'Folyamatok', key: 'requests', label: 'Kérések', actions: [VIEW, ['create', 'Új kérés'], ['cancel', 'Visszavonás'], ['close', 'Lezárás']] },
@@ -57,7 +58,8 @@ export const CATALOGUE = [
     ['barcode', 'Vonalkód felvétele'], ['barcode_delete', 'Vonalkód törlése'], ['import', 'Importálás (CSV, webshop)']] },
   { group: 'Törzsadatok', key: 'locations', label: 'Helyek', actions: CRUD },
   { group: 'Törzsadatok', key: 'location_types', label: 'Helytípusok', actions: CRUD },
-  { group: 'Törzsadatok', key: 'packaging', label: 'Csomagolóanyagok', actions: [VIEW, ['create', 'Létrehozás'], ['edit', 'Módosítás és készlet']] },
+  { group: 'Törzsadatok', key: 'packaging', label: 'Csomagolóanyagok', actions: [VIEW, ['create', 'Létrehozás'], ['edit', 'Módosítás és készlet'],
+    ['order', 'Fogyó készlet teendő (rendelni kell)']] },
   { group: 'Számlázás', key: 'prices', label: 'Díjtábla', actions: [VIEW, ['edit', 'Módosítás']] },
   { group: 'Számlázás', key: 'billing', label: 'Elszámolás', actions: [VIEW, ['entries', 'Tétel rögzítése'], ['entry_delete', 'Tétel törlése'],
     ['approve', 'Jóváhagyás és újranyitás'], ['invoice', 'Számla kiállítása']] },
@@ -99,7 +101,7 @@ export const ROUTE_PERMS = {
   'GET /api/locations': 'locations.view', 'POST /api/locations': 'locations.create', 'POST /api/locations/bulk': 'locations.create',
   'PATCH /api/locations/:id': 'locations.edit', 'DELETE /api/locations/:id': 'locations.delete',
   'GET /api/packaging': 'packaging.view', 'POST /api/packaging': 'packaging.create', 'PATCH /api/packaging/:id': 'packaging.edit',
-  'PUT /api/packaging/:id/stock': 'packaging.edit',
+  'PUT /api/packaging/:id/locations': 'packaging.edit', 'POST /api/packaging/import': 'packaging.edit',
   'GET /api/clients/:id/notifications': 'notifications.view', 'PUT /api/clients/:id/notifications': 'notifications.edit',
   'GET /api/clients/:id/notifications/:kind/sample': 'notifications.send', 'POST /api/clients/:id/notifications/:kind/send': 'notifications.send',
 
@@ -112,13 +114,13 @@ export const ROUTE_PERMS = {
   'GET /api/receipts': 'receipts.view', 'GET /api/receipts/:id': 'receipts.view', 'POST /api/receipts': 'receipts.create',
   'POST /api/receipts/:id/scan': 'receipts.create', 'POST /api/receipts/:id/lines': 'receipts.create',
   'DELETE /api/receipts/:id/lines/:lineId': 'receipts.create', 'POST /api/receipts/:id/lines/:lineId/broken': 'receipts.create',
-  'POST /api/receipts/:id/issues': 'receipts.create', 'POST /api/receipts/:id/close': 'receipts.approve',
+  'POST /api/receipts/:id/issues': 'receipts.create', 'POST /api/receipts/:id/close': 'receipts.approve', 'POST /api/receipts/:id/archive': 'receipts.archive',
   'POST /api/receipts/:id/codes': 'receipts.codes', 'POST /api/receipt-lines/:id/resolve': 'receipts.resolve',
 
   'GET /api/putaways': 'putaway.view', 'GET /api/putaways/:id': 'putaway.view', 'GET /api/putaway': 'putaway.view', 'GET /api/putaway/:id': 'putaway.view',
   'POST /api/putaway/:id/labels': 'putaway.work', 'POST /api/units/:id/broken': 'putaway.work', 'POST /api/putaway/:id/units': 'putaway.work',
   'POST /api/units/scan': 'putaway.work', 'POST /api/units/:id/store': 'putaway.work', 'POST /api/putaway/:id/product': 'putaway.work',
-  'POST /api/putaway/:id/store': 'putaway.work',
+  'POST /api/putaway/:id/store': 'putaway.work', 'POST /api/putaways/packaging': 'putaway.work',
 
   'GET /api/orders': 'orders.view', 'GET /api/orders/:id': 'orders.view', 'POST /api/orders': 'orders.create',
   'POST /api/orders/:id/allocate': 'orders.allocate', 'POST /api/orders/:id/cancel': 'orders.cancel',
@@ -132,13 +134,13 @@ export const ROUTE_PERMS = {
   'GET /api/packing/:id': 'packing.view', 'POST /api/packing/open': 'packing.work', 'POST /api/packing/:id/scan': 'packing.work',
   'POST /api/packing/:id/choose': 'packing.work', 'POST /api/packing/:id/unscan': 'packing.work', 'POST /api/packing/:id/mismatch': 'packing.work',
   'POST /api/packing/:id/packaging': 'packing.work', 'POST /api/packing/:id/close-package': 'packing.work', 'POST /api/packing/:id/label': 'packing.work',
-  'POST /api/packing/:id/tracking': 'packing.work', 'POST /api/packing/:id/dispatch': 'packing.work',
+  'POST /api/packing/:id/tracking': 'packing.work', 'POST /api/packing/:id/dispatch': 'packing.work', 'POST /api/packing/:id/approve-weight': 'packing.overweight',
   'GET /api/handovers': 'handovers.view', 'GET /api/handovers/carrier/:carrier': 'handovers.view',
   'POST /api/handovers/scan': 'handovers.work', 'POST /api/handovers/:id/close': 'handovers.work',
 
   'GET /api/returns': 'returns.view', 'GET /api/returns/:id': 'returns.view', 'POST /api/returns/scan': 'returns.create',
   'POST /api/returns/unmatched': 'returns.create', 'POST /api/returns/:id/lines': 'returns.create', 'DELETE /api/returns/:id/lines/:lineId': 'returns.create',
-  'POST /api/returns/:id/finish': 'returns.create', 'POST /api/returns/:id/link': 'returns.link', 'POST /api/returns/:id/no-order': 'returns.link',
+  'POST /api/returns/:id/finish': 'returns.create', 'POST /api/returns/:id/link': 'returns.link', 'POST /api/returns/:id/no-order': 'returns.link', 'POST /api/returns/:id/archive': 'returns.archive',
   'POST /api/return-lines/:id/decide': 'returns.decide', 'POST /api/return-lines/:id/execute': 'returns.execute',
 
   'GET /api/transfers': 'transfers.view', 'GET /api/transfers/:id': 'transfers.view', 'POST /api/transfers/:id/start': 'transfers.work',
@@ -154,6 +156,7 @@ export const ROUTE_PERMS = {
   'GET /api/couriers': 'couriers.view', 'PUT /api/couriers/:code': 'couriers.edit', 'POST /api/couriers/:code/test': 'couriers.edit',
 
   'GET /api/clients/:id/prices': 'prices.view', 'POST /api/clients/:id/prices': 'prices.edit', 'DELETE /api/prices/:id': 'prices.edit',
+  'PUT /api/clients/:id/packaging-markup': 'prices.edit',
   'GET /api/billing': 'billing.view', 'GET /api/billing/:clientId/:period': 'billing.view', 'POST /api/billing/:clientId/:period/entries': 'billing.entries',
   'DELETE /api/billing-entries/:id': 'billing.entry_delete', 'POST /api/billing/:clientId/:period/approve': 'billing.approve',
   'POST /api/billing/:clientId/:period/reopen': 'billing.approve', 'POST /api/billing/:clientId/:period/invoice': 'billing.invoice',
@@ -163,6 +166,8 @@ export const ROUTE_PERMS = {
 
 // What each level's routes reach: a role on it can have at most these rights.
 const REACH = Object.fromEntries(Object.keys(ROLES).map((k) => [k, new Set()]));
+// Rights no route stands for, with the levels that reach them: who gets a to-do.
+const TODO_RIGHTS = { 'packaging.order': LEADS };
 export const reachOf = (base) => REACH[base] || new Set();
 
 // Gives every route its right (route.perm) and works out what each level reaches.
@@ -177,6 +182,7 @@ export function indexRoutes(routes) {
     route.perm = ROUTE_PERMS[id];
     if (route.perm) for (const role of route.opts.roles || STAFF) if (REACH[role]) REACH[role].add(route.perm);
   }
+  for (const [perm, roles] of Object.entries(TODO_RIGHTS)) for (const role of roles) REACH[role].add(perm);
   return missing;
 }
 
@@ -198,6 +204,14 @@ export function rightsOf(role) {
 // The route's own right, checked after its role list.
 export function needRight(ctx, perm) {
   if (perm && !(ctx.user.rights && ctx.user.rights.has(perm))) throw forbidden(`Ehhez nincs jogosultságod (${permLabel(perm)}).`);
+}
+
+// To-dos a right is needed to see (kind → right); the others go to every lead.
+export const TODO_KIND_RIGHTS = { packaging_low: 'packaging.order', overweight: 'packing.overweight' };
+// The SQL condition that leaves out the to-dos this user has no right to (t: the todos table).
+export function todoRightsSql(ctx) {
+  const hidden = Object.entries(TODO_KIND_RIGHTS).filter(([, perm]) => !(ctx.user.rights && ctx.user.rights.has(perm))).map(([kind]) => kind);
+  return hidden.length ? { sql: ` AND t.kind NOT IN (${hidden.map(() => '?').join(', ')})`, args: hidden } : { sql: '', args: [] };
 }
 
 // The client a portal user is limited to; null for staff (all clients).

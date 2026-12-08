@@ -2,9 +2,9 @@
    Kézi eszköz:
      #/kezi/csomagolas[/<order>]  scan the tote (CS1); every piece (CS2; without EAN chosen from the list
                                   with its photo); a mismatch goes to Teendők and back to picking (CS4); the
-                                  packaging location (CS5), the weight is worked out; more packages when it
-                                  is too heavy; the courier label or parcel numbers typed in (CS6); the
-                                  courier's dispatch location (CS7).
+                                  packaging location (CS5), the weight is worked out; one order is one package,
+                                  closed with every item in it; the courier label or parcel numbers typed in
+                                  (CS6); the courier's dispatch location (CS7).
      #/kezi/atadas[/<courier>]    the parcels scanned at handover, the driver signs (CS7); shipped (CS8).
    Asztali nézet: #/atadasok the handover lists; Beállítások > Futárszolgálatok the courier accounts. */
 (() => {
@@ -49,9 +49,9 @@
     const lineList = () => html`<div class="hh-list">${d.lines.map((l) => html`<div class="hh-item hh-item--static">${FL.hh.photo(l.photo_id, l.name)}
       <span><b>${l.sku} ${l.name}</b><small>${fmt.int(l.packed_qty)} / ${fmt.int(l.qty)} db${l.weight_g ? '' : ' · súly hiányzik'}</small></span>
       ${l.packed_qty >= l.qty ? FL.icon('check-circle') : !l.has_barcode ? html`<button class="btn btn--sm" type="button" data-action="choose" data-id="${l.product_id}">Ez az</button>` : ''}</div>`)}</div>`;
-    const pkgCard = (p) => html`<div class="hh-card ${p.closed_at ? '' : 'hh-card--target'}"><div class="hh-row"><b>${p.seq}. csomag</b>
+    const pkgCard = (p) => html`<div class="hh-card ${p.closed_at ? '' : 'hh-card--target'}"><div class="hh-row"><b>${d.packages.length > 1 ? `${p.seq}. csomag` : 'Csomag'}</b>
         <span>${p.closed_at ? kg(p.weight_g) : 'nyitott'}</span></div>
-      <small class="muted">${p.packaging || 'nincs doboz'}${p.filler ? ` + ${p.filler}` : ''}${p.tracking_number ? ` · ${p.tracking_number}` : ''}</small>
+      <small class="muted">${p.packaging || 'nincs doboz'}${p.filler ? ` + ${p.filler}` : ''}${p.tracking_number ? ` · ${p.tracking_number}` : ''}${p.overweight ? ` · túlsúlyos${p.weight_approved_at ? `, jóváhagyta: ${p.weight_approved_by_name || ''}` : ''}` : ''}</small>
       ${p.items.map((i) => html`<div class="hh-row"><span>${i.sku}</span><span>${fmt.int(i.qty)} db
         ${p.closed_at ? '' : html`<button class="btn btn--sm btn--ghost btn--icon" type="button" data-action="unscan" data-sku="${i.sku}" aria-label="Egy darab ki">${FL.icon('minus')}</button>`}</span></div>`)}</div>`;
 
@@ -65,13 +65,21 @@
           ${lineList()}${d.packages.filter((p) => p.items.length || !p.closed_at).map(pkgCard)}
           <div class="hh-actions">
             <button class="btn" type="button" data-action="mismatch">${FL.icon('warning-circle')}Eltérés</button>
-            <button class="btn btn--primary" type="button" data-action="topack" ${open() && open().items.length ? '' : 'disabled'}>${FL.icon('package')}${d.complete ? 'Csomag lezárása' : 'Csomag lezárása, új csomag'}</button></div>`;
+            <button class="btn btn--primary" type="button" data-action="topack" ${d.complete && open() && open().items.length ? '' : 'disabled'}>${FL.icon('package')}Csomag lezárása</button></div>`;
       } else if (step === 'packaging') {
         const p = open();
         body = html`${pkgCard(p)}<p>Szkenneld be a doboz vagy boríték helyét${p.packaging ? ', ha kell, a töltőanyagét is' : ''}. A súlyt a rendszer számolja.</p>
           ${FL.hh.scan({ id: 'cs-pack', label: 'Csomagolóanyag', placeholder: 'Csomagolóanyag helyének szkennelése' })}${FL.hh.msgBox()}
           <div class="hh-actions"><button class="btn" type="button" data-action="back">Vissza</button>
             <button class="btn btn--primary" type="button" data-action="close" ${p.packaging_id ? '' : 'disabled'}>${FL.icon('check')}Csomag kész</button></div>`;
+      } else if (step === 'label' && d.approval_pending) {
+        // over the courier's limit: the label waits for the approval (a to-do for those with the right)
+        const heavy = d.packages.find((p) => p.overweight && !p.weight_approved_at);
+        body = html`${d.packages.map(pkgCard)}
+          <div class="hh-card hh-card--target"><p class="hh-big">Jóváhagyásra vár</p>
+            <span>A csomag ${kg(heavy.weight_g)}, ${carrierName(d.carrier)} súlyhatára ${d.max_kg} kg. A futárcímke a jóváhagyás után készül: addig tedd félre a csomagot a rekesszel.</span></div>
+          ${FL.can('packing.overweight') ? html`<button class="btn btn--primary hh-wide" type="button" data-action="approve">${FL.icon('check')}Jóváhagyás: mehet a futárnak</button>` : ''}
+          <a class="btn hh-wide" href="${HH}">${FL.icon('package')}Következő rekesz</a>`;
       } else if (step === 'label') {
         body = html`${d.packages.map(pkgCard)}
           <button class="btn btn--primary hh-wide" type="button" data-action="label">${FL.icon('printer')}Futárcímke (${carrierName(d.carrier)})</button>
@@ -122,6 +130,7 @@
       topack: () => { phase = 'packaging'; draw(); },
       back: () => { phase = 'items'; draw(); },
       close: run(async () => { d = await api.post(`/api/packing/${d.id}/close-package`); note = d.warning || ''; phase = 'items'; }),
+      approve: run(async () => { d = await api.post(`/api/packing/${d.id}/approve-weight`); ui.toast('Jóváhagyva: mehet a futárnak.', 'ok'); }),
       label: run(async () => {
         d = await api.post(`/api/packing/${d.id}/label`);
         note = d.warning || '';
@@ -134,7 +143,7 @@
         size: 'narrow',
         submitLabel: 'Eltérés jelzése',
         submitTone: 'danger',
-        body: html`<p>Ami hiányzik, újra kiszedésre kerül, és a műszakvezető teendőt kap. A már beszkennelt tételek maradnak a csomagban.</p>
+        body: html`<p>Ami hiányzik, újra kiszedésre kerül ugyanabba a rekeszbe, és a műszakvezető teendőt kap. A már beszkennelt tételek maradnak a csomagban.</p>
           ${ui.field({ name: 'note', label: 'Mi történt?', type: 'textarea', rows: 2, optional: true })}`,
         onSubmit: async (form) => {
           const r = await api.post(`/api/packing/${d.id}/mismatch`, ui.formValues(form));
@@ -143,8 +152,18 @@
         },
       }),
     });
+    // waiting for the approval of an overweight package: it moves on by itself once given (live data)
+    const onLive = async () => {
+      if (!d.approval_pending || !root.isConnected) return;
+      const fresh = await api.get(`/api/packing/${d.id}`).catch(() => null);
+      if (!fresh || fresh.approval_pending || !root.isConnected || !d.approval_pending) return;
+      d = fresh;
+      ui.toast('Jóváhagyva: mehet a futárnak.', 'ok');
+      draw();
+    };
+    document.addEventListener('fl:live', onLive);
     draw();
-    return null;
+    return { destroy: () => document.removeEventListener('fl:live', onLive) };
   }
 
   FL.hh.process({
@@ -178,6 +197,8 @@
           ${d.waiting.length ? html`<h2 class="hh-sub">Még nincs beszkennelve</h2><div class="hh-list">${d.waiting.map((p) => html`<div class="hh-item hh-item--static">
             <span><b>${p.tracking_number}</b><small>${p.number} · ${p.customer_name} · ${p.location || ''}</small></span></div>`)}</div>` : ''}
           ${d.handover && d.scanned.length ? html`<form class="hh-step" data-close novalidate>
+            ${ui.field({ name: 'driver_name', label: 'A futár neve', required: true, autocomplete: 'off' })}
+            ${ui.field({ name: 'plate', label: 'Rendszám', required: true, autocomplete: 'off', attrs: 'autocapitalize="characters" spellcheck="false"' })}
             <div class="field"><label>A futár aláírása</label><canvas class="hh-sign" data-sign aria-label="A futár aláírása"></canvas>
               <button class="link-btn" type="button" data-clear>Törlés</button></div>
             <button class="btn btn--primary hh-wide" type="submit">${FL.icon('check')}Átadás lezárása (${fmt.int(d.scanned.length)} csomag)</button></form>` : ''}`,
@@ -189,11 +210,17 @@
       form.querySelector('[data-clear]').addEventListener('click', () => pad.clear());
       form.addEventListener('submit', async (e) => {
         e.preventDefault();
+        const v = ui.formValues(form);
+        ui.clearErrors(form);
+        if (!v.driver_name || !v.plate) {
+          ui.showErrors(form, { message: 'Add meg a futár nevét és a rendszámot.', fields: { ...(v.driver_name ? {} : { driver_name: 'Add meg a futár nevét.' }), ...(v.plate ? {} : { plate: 'Add meg a rendszámot.' }) } });
+          return;
+        }
         if (pad.empty) { ui.toast('A futárnak alá kell írnia.', 'error'); return; }
         const btn = form.querySelector('[type="submit"]');
         try {
           btn.disabled = true;
-          const r = await api.post(`/api/handovers/${d.handover.id}/close`, { signature: pad.jpeg() });
+          const r = await api.post(`/api/handovers/${d.handover.id}/close`, { driver_name: v.driver_name, plate: v.plate, signature: pad.jpeg() });
           root.innerHTML = String(FL.hh.step({
             code: 'CS8', title: 'Átadva', sub: `${r.number} · ${fmt.int(r.packages)} csomag, ${fmt.int(r.orders)} rendelés feladva.`,
             body: html`${r.warnings.length ? ui.notice(r.warnings.join(' '), 'warn') : ''}
@@ -238,7 +265,7 @@
       const waiting = d.waiting.map((w) => `${carrierName(w.carrier)}: ${w.n}`).join(', ');
       root.innerHTML = String(html`
         ${ui.pageHead({ title: 'Átadások', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=FA">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
-        ${ui.notice(waiting ? `Átadásra vár: ${waiting} csomag.` : 'Nincs átadásra váró csomag.', 'info')}
+        <p>${waiting ? `Átadásra vár: ${waiting} csomag.` : 'Nincs átadásra váró csomag.'}</p>
         <form class="toolbar" data-filters role="search">
           ${ui.field({ name: 'carrier', label: 'Futár', type: 'select', value: carrier, placeholder: 'Mind', options: Object.entries(FL.state.meta.carriers) })}
           ${ui.searchButtons(carrier ? { href: '#/atadasok' } : {})}
@@ -297,7 +324,6 @@
     ];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Futárszolgálatok' })}
-      ${ui.notice('A futárcímkék (CS6) ezekkel a fiókokkal készülnek, a csomagszám a rendeléshez mentődik. Kikapcsolt fióknál a csomagoló kézzel adja meg a csomagszámot.', 'info')}
       ${ui.table({ caption: 'Futárszolgálatok', rows: items, columns })}`);
     ui.bind(root, {
       edit: (el) => courierDialog(items.find((c) => c.code === el.dataset.code)),

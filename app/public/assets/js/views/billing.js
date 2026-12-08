@@ -100,9 +100,8 @@
       ${ui.pageHead({ title: `${m.client.name} · ${monthLabel(period)}`, crumb: { href: `${BASE}${FL.qs({ period })}`, label: 'Számlázás' }, actions })}
       ${monthPicker(period, href)}
       ${m.missing.length ? ui.notice(html`Nincs ár ezekre: <b>${m.missing.join(', ')}</b>. Add meg az ügyfél <a href="#/torzsadatok/ugyfelek/${clientId}/dijtabla">díjtáblájában</a>; addig a hónap nem hagyható jóvá.`, 'warn') : ''}
-      ${m.status === 'open' && !m.month_over ? ui.notice('A hónap még tart: az összeg menet közben nő, jóváhagyni a hónap vége után lehet.', 'info') : ''}
       ${st && st.invoice_error ? ui.notice(`Billingo: ${st.invoice_error}`, st.status === 'invoiced' ? 'warn' : 'danger') : ''}
-      ${fx.needed && !fx.fixed ? ui.notice(html`Devizás elszámolás: a számla ${fx.invoice_hour}:00 után állítható ki, a kiállítás napi MNB árfolyamával (${fx.label}). Addig az összegek a legutóbbi árfolyammal látszanak${m.lines.some((l) => l.orig) ? ', az átváltott tételek a számlán még változhatnak' : ''}.`, waitRate && m.status === 'approved' ? 'warn' : 'info') : ''}
+      ${fx.needed && !fx.fixed && waitRate && m.status === 'approved' ? ui.notice(html`Devizás elszámolás: a számla ${fx.invoice_hour}:00 után állítható ki, a kiállítás napi MNB árfolyamával (${fx.label}). Addig az összegek a legutóbbi árfolyammal látszanak${m.lines.some((l) => l.orig) ? ', az átváltott tételek a számlán még változhatnak' : ''}.`, 'warn') : ''}
       <section class="panel">${ui.facts([
         { label: 'Állapot', value: state(m.status) },
         { label: 'Nettó összeg', value: html`<b>${money(m.net, m.currency)}</b>` },
@@ -202,7 +201,7 @@
       ${ui.pageHead({ title: 'Számlázás beállításai', crumb: { href: BASE, label: 'Számlázás' }, actions: html`
         <button class="btn" type="button" data-action="test">${FL.icon('plugs-connected')}Kapcsolat tesztje</button>
         <button class="btn btn--primary" type="submit" form="bs-form">${FL.icon('check')}Mentés</button>` })}
-      ${d.configured ? ui.notice('A Billingo kapcsolat be van állítva.', 'ok') : ui.notice('Add meg a Billingo API kulcsot és a számlatömb azonosítót. A kapcsolat tesztje kilistázza a számlatömböket.', 'info')}
+      ${d.configured ? ui.notice('A Billingo kapcsolat be van állítva.', 'ok') : ''}
       <form class="form" id="bs-form" novalidate>
         <section class="panel"><h2>Billingo</h2><div class="form-grid">
           ${ui.field({ name: 'api_key', label: 'API kulcs (v3)', type: 'password', optional: true, placeholder: d.api_key ? `Mentve: ${d.api_key}` : '', hint: d.api_key ? 'Hagyd üresen, ha nem változik.' : 'Billingo: Beállítások > API.', attrs: 'autocomplete="new-password"' })}
@@ -222,6 +221,13 @@
             hint: 'Üresen csak a középárfolyam választható.' })}</div>
           ${ui.table({ caption: 'Legutóbbi MNB árfolyamok', rows: rates.items, columns: rateCols, empty: 'Még nincs lekért árfolyam.' })}
           <div class="actions"><button class="btn" type="button" data-action="fx-refresh">${FL.icon('arrow-clockwise')}Árfolyam lekérése most</button></div>
+        </section>
+        <section class="panel"><h2>Csomagolóanyag</h2>
+          <p class="small muted">A csomagolóanyag ára a beszállító listaárából (Törzsadatok > Csomagolóanyagok). Az ügyfél a listaár és a felár összegét fizeti; ügyfelenként eltérő felár az ügyfél Tarifák fülén adható meg. A csomagoláskor már elszámolt darabok megtartják az árukat. A raklapkedvezmény a teli raklapos vásárlás ára, a Csomagolóanyagok listáján látszik.</p>
+          <div class="form-grid">
+            ${ui.field({ name: 'packaging_markup_pct', label: 'Általános felár a listaárra (%)', type: 'number', min: 0, max: 1000, value: s.packaging_markup_pct ?? 0, hint: 'Annak az ügyfélnek, akinek nincs saját felára. 0: listaáron.' })}
+            ${ui.field({ name: 'packaging_pallet_discount_pct', label: 'Raklapkedvezmény (%)', type: 'number', min: 0, max: 100, value: s.packaging_pallet_discount_pct ?? 10, hint: 'Teli raklap vásárlásakor a listaárból (Frogpack: 10 %).' })}
+          </div>
         </section>
         <section class="panel"><h2>Futár valós költsége (belső)</h2>
           <p class="small muted">Csomagonként, nettó Ft. A futárcímke elkészültekor a csomaghoz rögzül; a havi elszámolásban a rendelés alapdíjjal együtt mutatja a fedezetet. Az ügyfél nem látja.</p>
@@ -284,7 +290,6 @@
       root.innerHTML = String(html`
         ${ui.pageHead({ title: `Költségek: ${monthLabel(period)}` })}
         ${monthPicker(period, '#/koltsegek')}
-        ${d.status === 'open' ? ui.notice('A hónap költsége menet közben, tételesen. A végleges összeg a havi zárás után a számlán szerepel.', 'info') : ''}
         ${ui.tabPanels([
           { key: 'lines', label: 'Összesítő', count: d.lines.length, body: ui.table({ caption: 'Összesítő', rows: d.lines, columns: lineColumns, empty: 'Ebben a hónapban még nincs költség.',
             footer: d.lines.length ? html`<tr><td>Összesen (nettó)</td><td colspan="3"></td><td class="num">${money(d.net, d.currency)}</td></tr>` : '' }) },

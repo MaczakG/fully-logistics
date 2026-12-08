@@ -28,6 +28,7 @@
     const { items } = await api.get('/api/clients', { q });
     const columns = [
       { key: 'name', label: 'Név', render: (c) => html`<a href="${BASE}/ugyfelek/${c.id}">${c.name}</a>` },
+      { key: 'kind', label: 'Típus', render: (c) => FL.state.meta.clientKinds[c.kind] || '' },
       { key: 'email', label: 'Értesítési e-mail' },
       { key: 'track_lot', label: 'LOT', render: (c) => yes(c.track_lot) },
       { key: 'track_expiry', label: 'Lejárat', render: (c) => yes(c.track_expiry) },
@@ -54,6 +55,8 @@
   const clientFields = (c) => html`<div class="form-grid">
     ${ui.field({ name: 'code', label: 'Kód', type: 'code', required: true, value: c ? c.code : '' })}
     ${ui.field({ name: 'name', label: 'Név', required: true, value: c ? c.name : '' })}
+    ${ui.field({ name: 'kind', label: 'Partner típusa', type: 'select', value: c ? c.kind : 'client', options: Object.entries(FL.state.meta.clientKinds),
+    hint: 'A csomagolóanyag-beszállító csak a csomagolóanyag betárolásánál választható; rendelésnél, átvételnél és számlázásnál nem jelenik meg.' })}
     ${ui.field({ name: 'email', label: 'Értesítési e-mail', type: 'email', optional: true, value: c ? c.email : '', hint: 'Ide megy az átvételi és a visszáru értesítő.' })}
     ${ui.field({ name: 'phone', label: 'Telefon', optional: true, value: c ? c.phone : '' })}
     ${ui.field({ name: 'track_lot', label: 'LOT kezelés (átvételkor bekérjük)', type: 'checkbox', value: c ? c.track_lot : false, span: 'all' })}
@@ -88,6 +91,8 @@
     const admin = FL.role() === 'admin';
     const meta = FL.state.meta;
     const F = ui.inline;
+    // a packaging supplier: its data and its BTs; no billing, warehouse settings, webshop or tables
+    const supplier = c.kind === 'packaging';
     const card = (title, body, actions) => html`<section class="card"><div class="card__head"><h2>${title}</h2>${actions || ''}</div>
       <dl class="card__body props">${body}</dl></section>`;
     const statusChip = html`<span class="chip" data-tone="${c.active ? 'ok' : 'neutral'}">${c.active ? 'Aktív' : 'Inaktív'}</span>`;
@@ -107,8 +112,10 @@
           <button class="btn btn--sm btn--danger" type="button" data-action="delete">Végleges törlés</button></span></div>`}
       <div class="masonry" data-masonry>
         ${card('Alapadatok', html`
-          ${F({ name: 'name', label: 'Ügyfél neve', value: c.name, maxlength: 200, placeholder: '' })}
+          ${F({ name: 'name', label: supplier ? 'Beszállító neve' : 'Ügyfél neve', value: c.name, maxlength: 200, placeholder: '' })}
           ${F({ name: 'code', label: 'Kód', value: c.code, maxlength: 20, confirm: 'Biztosan módosítod az ügyfél kódját? A listákban és a keresésnél ezután az új kód azonosítja.' })}
+          ${F({ name: 'kind', label: 'Partner típusa', type: 'select', value: c.kind, options: Object.entries(meta.clientKinds),
+    hint: supplier ? 'Csomagolóanyagot hoz: a Betárolásnál, a Csomagolóanyag betárolása gombbal választható.' : '' })}
           ${F({ name: 'tax_number', label: 'Adószám', value: c.tax_number, maxlength: 30 })}
           ${F({ name: 'eu_vat_number', label: 'Közösségi adószám', value: c.eu_vat_number, maxlength: 30 })}
           ${F({ name: 'country', label: 'Ország', value: c.country, maxlength: 2 })}
@@ -117,10 +124,11 @@
           <datalist id="cl-cities">${c.cities.map((x) => html`<option value="${x}"></option>`)}</datalist>
           ${F({ name: 'address', label: 'Utca', value: c.address, maxlength: 200 })}
           ${F({ name: 'phone', label: 'Telefon', value: c.phone, maxlength: 40, type: 'tel' })}
-          ${F({ name: 'email', label: 'Értesítési e-mail', value: c.email, type: 'email', maxlength: 200, link: 'mailto', hint: 'Ide megy az átvételi és a visszáru értesítő, és ide mennek a jelentések, ha nincs más címzett.' })}
-          <div><dt>Cikkek</dt><dd><a href="${BASE}/cikkek?client_id=${c.id}">${fmt.int(c.products)} cikk</a></dd></div>
+          ${F({ name: 'email', label: 'Értesítési e-mail', value: c.email, type: 'email', maxlength: 200, link: 'mailto', hint: supplier ? '' : 'Ide megy az átvételi és a visszáru értesítő, és ide mennek a jelentések, ha nincs más címzett.' })}
+          ${supplier ? html`<div><dt>Betárolások</dt><dd><a href="#/rendelestortenet${FL.qs({ type: 'BT', client_id: c.id, state: 'all' })}">A beszállító BT-i</a></dd></div>`
+    : html`<div><dt>Cikkek</dt><dd><a href="${BASE}/cikkek?client_id=${c.id}">${fmt.int(c.products)} cikk</a></dd></div>`}
           ${F({ name: 'notes', label: 'Megjegyzés', value: c.notes, type: 'textarea', maxlength: 2000 })}`)}
-        ${card('Számlázás', html`
+        ${supplier ? '' : card('Számlázás', html`
           ${F({ name: 'billing_name', label: 'Számlázási név', value: c.billing_name, maxlength: 200, placeholder: `üresen: ${c.name}` })}
           ${F({ name: 'billing_email', label: 'Számla e-mail (Billingo)', value: c.billing_email, maxlength: 300, link: 'mailto', placeholder: c.email ? `üresen: ${c.email}` : '-',
     hint: 'Erre a címre küldi a Billingo a számlát, ha be van kapcsolva. Több cím vesszővel elválasztva.' })}
@@ -129,23 +137,23 @@
           ${F({ name: 'fx_rate_type', label: 'Árfolyam', type: 'select', value: c.fx_rate_type || 'mid', readonly: !admin, options: Object.entries(meta.fxRateTypes),
     confirm: 'Biztosan módosítod az árfolyam típusát? A következő devizás számla már ezzel készül.',
     hint: `Devizás számlánál: a számla ${meta.fxInvoiceHour}:00 után készül, a kiállítás napi MNB árfolyamával.` })}`)}
-        ${card('Raktárkezelés', html`
+        ${supplier ? '' : card('Raktárkezelés', html`
           ${F({ name: 'track_lot', label: 'LOT kezelés', type: 'checkbox', value: c.track_lot, checkLabel: 'Átvételkor bekérjük' })}
           ${F({ name: 'track_expiry', label: 'Lejárat kezelés', type: 'checkbox', value: c.track_expiry, checkLabel: 'Átvételkor bekérjük, FEFO foglalás' })}
           ${F({ name: 'track_serial', label: 'Sorozatszám kezelés', type: 'checkbox', value: c.track_serial, checkLabel: 'Átvételkor bekérjük' })}`)}
-        ${card(shops.length > 1 ? 'Webshopok' : 'Webshop', shops.length ? shops.map((w) => html`<div><dt>${w.platform_name}</dt><dd>
+        ${supplier ? '' : card(shops.length > 1 ? 'Webshopok' : 'Webshop', shops.length ? shops.map((w) => html`<div><dt>${w.platform_name}</dt><dd>
             <a href="${w.shop_url}" target="_blank" rel="noopener noreferrer">${shopHost(w.shop_url)}</a>${w.active ? '' : html` <span class="chip" data-tone="neutral">kikapcsolva</span>`}
             <p class="small muted">Cikkek: ${w.products_synced_at ? `${fmt.dateTime(w.products_synced_at)}-kor beolvasva` : 'még nem volt import'}</p>
             ${w.products_error ? html`<p class="small field__error">${w.products_error}</p>` : ''}</dd></div>
           ${w.feedback && w.feedback.length ? html`<div class="props__sub"><dt>Visszajelzés a webshopba</dt><dd class="small muted">${w.feedback.some((f) => f.type !== 'checkbox') ? 'Az állapot neve, ahogy a webshopban szerepel; üresen nem küldjük.' : ''}</dd></div>${feedback(w)}` : ''}`)
     : html`<div><dt>Nincs kapcsolat</dt><dd><a href="#/beallitasok/webshopok">Webshop kapcsolat felvétele</a></dd></div>`,
   shops.some((w) => w.active) ? html`<button class="btn btn--sm" type="button" data-action="shop-import" title="Új cikkek felvétele, a meglévők frissítése a webshopból">${FL.icon('arrow-clockwise')}Cikkek importálása</button>` : '')}
-        <div data-wide>${ui.tabPanels([
+        ${supplier ? '' : html`<div data-wide>${ui.tabPanels([
     { key: 'dijtabla', label: 'Díjtábla', count: prices.items.length, href, body: priceTab(c, prices),
       actions: html`<a class="btn btn--sm" href="#/szamlazas/${c.id}">${FL.icon('invoice')}Elszámolás</a>` },
     { key: 'ertesitesek', label: 'Értesítések', count: notes.items.filter((n) => n.enabled).length, href: `${href}/ertesitesek`, body: notificationTab(c, notes),
       actions: html`<button class="btn btn--sm btn--primary" type="submit" form="nt-form">${FL.icon('check')}Mentés</button>` },
-  ], 'Az ügyfél táblái', { active: tab, card: true })}</div>
+  ], 'Az ügyfél táblái', { active: tab, card: true })}</div>`}
       </div>
       <div class="record-foot">
         <p class="meta">Felvéve: ${fmt.dateTime(c.created_at)}<br>Módosítva: <span data-out="updated">${fmt.dateTime(c.updated_at)}</span></p>
@@ -174,7 +182,7 @@
           return;
         }
         // the currency changes the price table: show it anew
-        if (field === 'currency' || field === 'fx_rate_type') { FL.reload(); return; }
+        if (field === 'currency' || field === 'fx_rate_type' || field === 'kind') { FL.reload(); return; }
         out('title').textContent = saved.name;
         out('updated').textContent = fmt.dateTime(saved.updated_at);
         input('billing_name').placeholder = `üresen: ${saved.name}`;
@@ -213,26 +221,31 @@
         FL.reload();
       }),
     });
-    bindPrices(root, c, prices);
-    bindNotifications(root, c, notes);
+    if (!supplier) {
+      bindPrices(root, c, prices);
+      bindNotifications(root, c, notes);
+    }
     return null;
   }
 
   // Díjtábla (12.): every fee item with its unit, the step it comes from, the price valid today and
-  // the next one if set; a new price from a day on (administrator). Packaging is at its list price.
+  // the next one if set; a new price from a day on (administrator). Packaging is at its list price
+  // plus the client's markup (its own, else the general one of the billing settings).
   function priceTab(c, d) {
     const admin = FL.role() === 'admin';
     const money = (p) => (p ? `${fmt.num(p.price, Number.isInteger(p.price) ? 0 : 2)} ${p.currency === 'HUF' ? 'Ft' : p.currency}` : '');
+    const mk = d.packaging_markup;
+    const markup = html`<a href="${BASE}/csomagoloanyagok">listaár</a> + ${fmt.num(mk.pct, Number.isInteger(mk.pct) ? 0 : 2)} %`;
     const cur = d.currency === 'HUF' ? 'forint' : d.currency;
     const columns = [
       { key: 'label', label: 'Díjtétel', render: (f) => html`<b>${f.label}</b>` },
       { key: 'unit', label: 'Egység', render: (f) => f.unit },
       { key: 'step', label: 'Forrás', cls: 'muted', render: (f) => f.step },
-      { key: 'price', label: 'Nettó egységár', align: 'num', render: (f) => (f.listPrice ? html`<a href="${BASE}/csomagoloanyagok">listaáron</a>` : f.current ? money(f.current) : html`<span class="chip" data-tone="warn">nincs ár</span>`) },
-      { key: 'valid', label: 'Érvényes', render: (f) => (f.current ? `${fmt.date(f.current.valid_from)}-tól` : '') },
+      { key: 'price', label: 'Nettó egységár', align: 'num', render: (f) => (f.listPrice ? markup : f.current ? money(f.current) : html`<span class="chip" data-tone="warn">nincs ár</span>`) },
+      { key: 'valid', label: 'Érvényes', render: (f) => (f.listPrice ? (mk.own == null ? 'általános felár' : 'saját felár') : f.current ? `${fmt.date(f.current.valid_from)}-tól` : '') },
       { key: 'next', label: 'Következő', render: (f) => (f.next ? `${money(f.next)}, ${fmt.date(f.next.valid_from)}-tól` : '') },
       { key: 'note', label: 'Megjegyzés', cls: 'muted', render: (f) => f.note || '' },
-      { key: 'act', label: '', cls: 'w-actions', render: (f) => (f.listPrice ? '' : html`<button class="btn btn--sm" type="button" data-action="price" data-item="${f.key}" ${admin ? FL.raw('data-row-open') : ''}>${admin ? 'Új ár' : 'Előzmények'}</button>`) },
+      { key: 'act', label: '', cls: 'w-actions', render: (f) => (f.listPrice ? (admin ? html`<button class="btn btn--sm" type="button" data-action="markup" data-row-open>Felár</button>` : '') : html`<button class="btn btn--sm" type="button" data-action="price" data-item="${f.key}" ${admin ? FL.raw('data-row-open') : ''}>${admin ? 'Új ár' : 'Előzmények'}</button>`) },
     ];
     return html`<p class="small muted">A díjtételek a meglévő szkennelésekből keletkeznek (Számlázás). Egy napra az a nettó egységár érvényes, amelyik legkésőbb attól a naptól érvényes; árat az adminisztrátor állít be.
         Pénznem: <b>${cur}</b>${d.currency === 'HUF' ? '' : html`, árfolyam: ${d.fx_label}`} (fent, a Számlázásnál állítható).</p>
@@ -243,7 +256,22 @@
   function bindPrices(root, c, d) {
     const admin = FL.role() === 'admin';
     const nextMonth = () => { const t = new Date(); return new Date(Date.UTC(t.getFullYear(), t.getMonth() + 1, 1)).toISOString().slice(0, 10); };
+    const mk = d.packaging_markup;
     ui.bind(root, {
+      // the client's own packaging markup; empty: the general one
+      markup: () => ui.dialog({
+        title: 'Csomagolóanyag felára',
+        size: 'narrow',
+        submitLabel: 'Mentés',
+        body: html`<div class="form-grid">${ui.field({ name: 'pct', label: 'Felár a listaárra (%)', type: 'number', min: 0, max: 1000, optional: true, value: mk.own ?? '',
+          placeholder: `${mk.general}`, hint: `Üresen az általános felár (${fmt.num(mk.general, Number.isInteger(mk.general) ? 0 : 2)} %) érvényes. A mentés után csomagolt rendelésekre vonatkozik.`, span: 'all' })}</div>`,
+        onSubmit: async (form) => {
+          const v = ui.formValues(form);
+          await api.put(`/api/clients/${c.id}/packaging-markup`, { pct: v.pct ?? null });
+          ui.toast('Felár mentve.', 'ok');
+          FL.reload();
+        },
+      }),
       price: (el) => {
         const f = d.items.find((x) => x.key === el.dataset.item);
         const history = ui.table({ caption: 'Előzmények', rows: f.history, empty: 'Még nincs ára.', columns: [
@@ -562,7 +590,6 @@
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Cikkek', actions: html`${exportBtn}<button class="btn" type="button" data-action="import">${FL.icon('upload-simple')}Importálás</button>
         <button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új cikk</button>` })}
-      ${portal() ? ui.notice('A cikktörzsedet itt adod meg: egyenként (Új cikk) vagy fájlból (Importálás). Csak a cikkszám és a megnevezés kötelező; a vonalkód, a súly, a teli raklap és doboz mennyisége és a méret segíti az átvételt és a betárolást.', 'info') : ''}
       <form class="toolbar" data-filters role="search">
         <div class="field field--grow"><label for="pr-q">Keresés</label><input class="input" id="pr-q" name="q" type="search" value="${q}" placeholder="Cikkszám, név vagy vonalkód" autocomplete="off"></div>
         ${portal() ? '' : ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', value: clientId, placeholder: 'Mind', options: clientOptions })}
@@ -752,16 +779,22 @@
 
   /* ------------------------------------------------------------ Csomagolóanyagok */
   async function packaging(root) {
-    const [{ items }, locs] = await Promise.all([api.get('/api/packaging'), api.get('/api/lookup/locations', { kind: 'packaging' })]);
+    const [{ items, pricing }, locs] = await Promise.all([api.get('/api/packaging'), api.get('/api/lookup/locations', { kind: 'packaging' })]);
     const kinds = FL.state.meta.packagingKinds;
+    const price = (n) => (n ? `${fmt.num(n, Number.isInteger(n) ? 0 : 2)} Ft` : '');
+    const pct = (n) => `${fmt.num(n, Number.isInteger(n) ? 0 : 2)} %`;
     const columns = [
       { key: 'name', label: 'Megnevezés', render: (p) => html`<button class="link-btn" type="button" data-action="edit" data-id="${p.id}">${p.name}</button>` },
       { key: 'kind', label: 'Típus', render: (p) => kinds[p.kind] },
       { key: 'size', label: 'Méret' },
       { key: 'weight_g', label: 'Súly', align: 'r', cls: 'num', render: (p) => gram(p.weight_g) },
-      { key: 'list_price', label: 'Listaár', align: 'r', cls: 'num', render: (p) => (p.list_price ? `${fmt.num(p.list_price, Number.isInteger(p.list_price) ? 0 : 2)} Ft` : '') },
+      { key: 'list_price', label: 'Listaár', align: 'r', cls: 'num', render: (p) => price(p.list_price) },
+      { key: 'pallet_price', label: `Raklapos ár (-${pct(pricing.pallet_discount_pct)})`, align: 'r', cls: 'num', render: (p) => price(p.pallet_price) },
+      { key: 'client_price', label: `Ügyfélár (+${pct(pricing.markup_pct)})`, align: 'r', cls: 'num', render: (p) => price(p.client_price) },
       { key: 'locations', label: 'Raktárhely', render: (p) => html`<span class="mono">${p.locations || ''}</span>` },
-      { key: 'qty', label: 'Készlet', align: 'r', cls: 'num', render: (p) => fmt.int(p.qty) },
+      { key: 'qty', label: 'Készlet', align: 'r', cls: 'num', render: (p) => (p.alert_qty != null && p.qty < p.alert_qty
+        ? html`<span class="chip" data-tone="warn" title="A minimum ${fmt.int(p.alert_qty)} db: rendelni kell">${fmt.int(p.qty)}</span>` : fmt.int(p.qty)) },
+      { key: 'alert_qty', label: 'Minimum', align: 'r', cls: 'num', render: (p) => (p.alert_qty != null ? fmt.int(p.alert_qty) : '') },
       { key: 'active', label: 'Állapot', render: (p) => (p.active ? 'Aktív' : 'Inaktív') },
       { key: 'act', label: '', cls: 'w-actions', render: (p) => html`<button class="btn btn--sm" type="button" data-action="stock" data-id="${p.id}">${FL.icon('map-pin')}Hely és készlet</button>` },
     ];
@@ -774,7 +807,9 @@
         ${ui.field({ name: 'kind', label: 'Típus', type: 'select', value: p ? p.kind : 'box', options: Object.entries(kinds) })}
         ${ui.field({ name: 'size', label: 'Méret', optional: true, value: p ? p.size : '', placeholder: '30x20x15' })}
         ${ui.field({ name: 'weight_g', label: 'Súly (g)', type: 'number', int: true, min: 0, value: p ? p.weight_g : 0, hint: 'A csomag súlyába beszámít (CS5).' })}
-        ${ui.field({ name: 'list_price', label: 'Listaár (nettó Ft/db)', type: 'number', min: 0, value: p ? p.list_price : 0, hint: 'Ezen az áron kerül az ügyfél elszámolásába (Csomagolóanyag díjtétel).' })}
+        ${ui.field({ name: 'list_price', label: 'Listaár (nettó Ft/db)', type: 'number', min: 0, value: p ? p.list_price : 0, hint: 'A beszállító listaára. Az ügyfél a felárral együtt fizeti (Csomagolóanyag díjtétel), teli raklapnál a raklapkedvezménnyel vesszük.' })}
+        ${ui.field({ name: 'alert_qty', label: 'Fogyó készlet: teendő, ha a készlet ez alá esik (db)', type: 'number', int: true, min: 1, optional: true, value: p ? p.alert_qty ?? '' : '',
+          hint: 'Rendelni kell teendő annak, akinek a szerepkörében be van kapcsolva a „Csomagolóanyagok: Fogyó készlet teendő” jog (Jogosultságok). Üresen nincs jelzés.', span: 'all' })}
         ${ui.field({ name: 'active', label: 'Aktív', type: 'checkbox', value: p ? p.active : true, span: 'all' })}
       </div>`,
       onSubmit: async (form) => {
@@ -784,28 +819,83 @@
         FL.reload();
       },
     });
-    const stockDialog = (p) => ui.dialog({
-      title: `${p.name}: hely és készlet`,
-      size: 'narrow',
-      submitLabel: 'Mentés',
-      body: html`<p class="muted">A csomagoló ennek a helynek a szkennelésével jelzi, melyik anyagot használta (CS5).</p>
-        ${ui.field({ name: 'location_id', label: 'Csomagolóanyag-hely', type: 'select', required: true, placeholder: 'Válassz helyet', options: locs.items.map((l) => [l.id, l.code]) })}
-        ${ui.field({ name: 'qty', label: 'Készlet ezen a helyen (db)', type: 'number', int: true, min: 0, required: true, value: 0 })}`,
-      onSubmit: async (form) => {
-        const v = ui.formValues(form);
-        await api.put(`/api/packaging/${p.id}/stock`, { location_id: Number(v.location_id), qty: v.qty });
-        ui.toast('Mentve.', 'ok');
-        FL.reload();
-      },
-    });
+    // where a packaging is kept: a place added, or moved (its count goes with it), or an empty one
+    // given up. The count is shown only: it changes by a BT (putaway) and by packing (CS5).
+    // The place list is in two columns: the place, and the packaging on it (the server refuses one
+    // another packaging holds).
+    const holder = new Map(items.flatMap((p) => p.places.map((x) => [x.location_id, p])));
+    const stockDialog = (p) => {
+      const rows = p.places.length ? p.places.map((x) => ({ from: x.location_id, location_id: String(x.location_id), qty: x.qty })) : [{ from: null, location_id: '', qty: 0 }];
+      const options = locs.items.map((l) => {
+        const on = holder.get(l.id);
+        return { value: l.id, label: l.code, data: { c0: l.code, c1: on ? on.name : '' } };
+      });
+      const row = (r, i) => html`<tr>
+        <td class="num et-n muted">${i + 1}.</td>
+        <td>${ui.field({ name: `location_id_${i}`, label: 'Csomagolóanyag-hely', type: 'select', placeholder: 'Válassz helyet', options, value: r.location_id, picker: { cols: ['Tárhely', 'Csomagolóanyag'], empty: 'üres' } })}</td>
+        <td class="num et-fixed">${fmt.int(r.qty)}</td>
+        <td><button class="btn btn--ghost btn--icon" type="button" data-drop="${i}" aria-label="Sor törlése" ${r.qty > 0 ? FL.raw('disabled title="Készletes hely nem törölhető, csak áthelyezhető."') : ''}>${FL.icon('trash')}</button></td>
+      </tr>`;
+      const dlg = ui.dialog({
+        title: `${p.name}: hely és készlet`,
+        size: 'narrow',
+        submitLabel: 'Mentés',
+        body: html`<p class="muted">A készlet csak betárolással (BT) és a csomagolásnál a felhasználással (CS5) változik. Itt a helyet rendelheted hozzá: áthelyezéshez írd át a helyet, a készlete vele megy; üres hely törölhető.</p>
+          ${locs.items.length ? '' : ui.notice('Még nincs csomagolóanyag-hely. A Raktárhelyek között hozz létre egyet Csomagolóanyag típussal.', 'warn')}
+          <div class="entry-lines" data-lines></div>
+          <button class="btn" type="button" data-add>${FL.icon('plus')}Új hely</button>`,
+        onOpen: (d) => {
+          const form = d.form;
+          const box = form.querySelector('[data-lines]');
+          const keep = () => rows.forEach((r, i) => {
+            if (form.elements[`location_id_${i}`]) r.location_id = form.elements[`location_id_${i}`].value;
+          });
+          const draw = (focus) => {
+            box.innerHTML = String(html`<table class="table entry-table"><thead><tr><th class="et-n">#</th><th>Hely</th><th class="num et-qty">Készlet (db)</th><th class="et-del"></th></tr></thead>
+              <tbody>${rows.map(row)}</tbody></table>`);
+            box.querySelectorAll('[data-drop]').forEach((b) => b.addEventListener('click', () => { keep(); rows.splice(Number(b.dataset.drop), 1); draw(); }));
+            if (focus) { const el = box.querySelector(focus); if (el) el.focus(); }
+          };
+          form.querySelector('[data-add]').addEventListener('click', () => { keep(); rows.push({ from: null, location_id: '', qty: 0 }); draw(`[name="location_id_${rows.length - 1}"]`); });
+          d.keep = keep;
+          draw();
+        },
+        onSubmit: async () => {
+          dlg.keep();
+          // an empty new row is skipped; the errors come back on the rows sent, so map them to the rows shown
+          const sent = rows.map((r, i) => [r, i]).filter(([r]) => r.location_id || r.from);
+          try {
+            await api.put(`/api/packaging/${p.id}/locations`, { locations: sent.map(([r]) => ({ from_location_id: r.from, location_id: Number(r.location_id) || null })) });
+          } catch (err) {
+            if (err.fields) err.fields = Object.fromEntries(Object.entries(err.fields).map(([k, msg]) => [k.replace(/_(\d+)$/, (m, n) => `_${sent[Number(n)][1]}`), msg]));
+            throw err;
+          }
+          ui.toast(sent.length ? 'Mentve.' : 'A csomagolóanyagnak most nincs helye.', 'ok');
+          FL.reload();
+        },
+      });
+    };
     root.innerHTML = String(html`
-      ${ui.pageHead({ title: 'Csomagolóanyagok', actions: html`${exportBtn}<button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új csomagolóanyag</button>` })}
+      ${ui.pageHead({ title: 'Csomagolóanyagok', actions: html`${exportBtn}${FL.can('packaging.edit') ? html`<button class="btn" type="button" data-action="import">${FL.icon('upload-simple')}Importálás</button>` : ''}
+        <button class="btn btn--primary" type="button" data-action="new">${FL.icon('plus')}Új csomagolóanyag</button>` })}
       ${ui.table({ caption: 'Csomagolóanyagok', rows: items, columns, empty: 'Még nincs csomagolóanyag.' })}`);
     ui.bind(root, {
       new: () => dialog(null),
       edit: (el) => dialog(items.find((p) => p.id === Number(el.dataset.id))),
       stock: (el) => stockDialog(items.find((p) => p.id === Number(el.dataset.id))),
       export: () => ui.exportCsv('csomagoloanyagok', columns, items),
+      // a supplier's price list, say: a known name updates that packaging, a new one is added
+      import: async () => {
+        const res = await ui.csvImport({
+          title: 'Csomagolóanyagok importálása',
+          endpoint: '/api/packaging/import',
+          help: 'Kötelező oszlop: Megnevezés; új csomagolóanyagnál a Típus is (Doboz, Boríték, tasak vagy Töltőanyag). Ha a megnevezés már szerepel a listában, annak a kitöltött oszlopai frissülnek. A Raktárhely egy csomagolóanyag-hely kódja: ha nincs ilyen hely, létrejön; a Készlet az ott lévő darabszám. Excelből: Mentés másként, CSV (pontosvesszővel tagolt).',
+          templateName: 'csomagoloanyag-sablon.csv',
+          templateColumns: FL.state.meta.packagingImportColumns,
+          unit: 'csomagolóanyag',
+        });
+        if (res) FL.reload();
+      },
     });
   }
 

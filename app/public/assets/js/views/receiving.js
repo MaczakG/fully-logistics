@@ -441,6 +441,9 @@
       { key: 'status', label: 'Állapot', render: (r) => (r.draft ? 'Sorszám nélkül' : FL.status('receipt', r.status)) },
       { key: 'created_at', label: 'Érkezett', render: (r) => fmt.dateTime(r.created_at) },
       ...(portal ? [] : [{ key: 'created_by_name', label: 'Átvevő' }]),
+      // nothing received on it: it can only be archived (no items, no discrepancy)
+      ...(FL.can('receipts.archive') ? [{ key: 'act', label: '', cls: 'w-actions', render: (r) => (!r.draft && !r.lines && !r.issues
+        ? html`<button class="btn btn--sm" type="button" data-action="archive" data-id="${r.id}">${FL.icon('archive')}Archiválás</button>` : '') }] : []),
     ];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Átvételek', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=AT">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
@@ -456,11 +459,25 @@
       const f = e.target;
       FL.go(`${BASE}${FL.qs({ q: f.q.value.trim(), client_id: f.client_id ? f.client_id.value : '' })}`);
     });
-    ui.bind(root, { export: () => ui.exportCsv('atvetelek', columns, items) });
+    ui.bind(root, {
+      export: () => ui.exportCsv('atvetelek', columns, items),
+      archive: async (el) => { if (await FL.archiveReceipt(items.find((r) => r.id === Number(el.dataset.id)))) FL.reload(); },
+    });
     const draft = await ui.draftOf(ctx);
     if (draft) FL.actions.newReceipt(draft);
     return null;
   }
+
+  // Archiválás: a receipt with nothing on it leaves the open lists (Rendeléstörténet keeps it).
+  FL.archiveReceipt = async (rc) => {
+    if (!(await ui.confirm({ title: 'Átvétel archiválása', confirmLabel: 'Archiválás',
+      text: `${rc.number} (${rc.client_name}, ${rc.delivery_note}): nincs rajta tétel. Archiválás után lekerül a nyitott átvételek közül; a Lezártak között Archivált állapottal megmarad.` }))) return null;
+    try {
+      const done = await api.post(`/api/receipts/${rc.id}/archive`);
+      ui.toast(`${rc.number} archiválva.`, 'ok');
+      return done;
+    } catch (err) { ui.toast(err.message, 'error'); return null; }
+  };
 
   // The article typed or scanned into a desktop line form when nothing was picked from the list (a
   // scanner sends Enter before the list shows): an exact code first, else a search with one hit.
@@ -478,9 +495,14 @@
   // (a broken unit to point out, a discrepancy to record) and more lines can follow.
   FL.actions = FL.actions || {};
   // A draft (piszkozat) opens in the same dialog: saved without a number, finalized here.
+  // A packaging supplier is in the partner list too (for those who store packaging): its delivery
+  // is packaging, its rows those of Új betárolás (FL.packagingEntry), and the BT is stored at once.
   FL.actions.newReceipt = async (draft = null) => {
     const data = (draft && draft.data) || {};
-    const [clients, draftClient] = await Promise.all([ui.clientOptions(), draft && draft.client_id ? api.get(`/api/clients/${draft.client_id}`).catch(() => null) : null]);
+    const [partners, draftClient] = await Promise.all([ui.clientOptions('all'), draft && draft.client_id ? api.get(`/api/clients/${draft.client_id}`).catch(() => null) : null]);
+    const entry = !draft && FL.can('putaway.work') && partners.some((o) => o.data.kind === 'packaging') ? await FL.packagingEntry().catch(() => null) : null;
+    const clients = entry ? partners : partners.filter((o) => o.data.kind !== 'packaging');
+    const supplierOf = (id) => !!entry && clients.some((o) => String(o.value) === String(id) && o.data.kind === 'packaging');
     const units = Object.entries(FL.state.meta.unitTypes);
     const MODE_UNIT = { pallet: 'pallet', box: 'box', piece: 'piece' };
     const blank = () => ({ product: null, text: '', unit_type: '', qty: '', note_qty: '', unit_size: '', lot: '', expiry: '', serial: '' });
@@ -507,6 +529,7 @@
     </tr>`;
     // the draft's content: the header as typed, the lines with something in them
     const collect = (form) => {
+      if (supplierOf(form.client_id.value)) throw new FL.ApiError(400, 'bad_request', 'Beszállítónál nincs piszkozat: a csomagolóanyag a Betárolással egyből a helyére kerül.', { client_id: 'Beszállító.' });
       if (dlg.keep) dlg.keep();
       const used = lines.filter((l) => l.text.trim() || l.qty || l.note_qty);
       return { client_id: form.client_id.value, data: { delivery_note: form.delivery_note.value.trim(), carrier_name: form.carrier_name.value.trim(), plate: form.plate.value.trim(), lines: used } };
@@ -517,17 +540,19 @@
       submitLabel: 'Véglegesítés',
       footNote: 'Sorszámot (AT-...) a véglegesítéskor kap; addig piszkozatként menthető és törölhető.',
       actions: ui.draftActions({ kind: 'receipt', draft, collect }),
-      body: html`${ui.notice('Egy átvétel = egy ügyfél. Az árut a szállítólevél vagy a CMR alapján vesszük át.', 'info')}
-        <div class="form-grid">
-          ${ui.field({ name: 'client_id', label: 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients, value: draft ? draft.client_id : '' })}
+      body: html`<div class="form-grid">
+          ${ui.field({ name: 'client_id', label: entry ? 'Partner' : 'Ügyfél', type: 'select', required: true, placeholder: 'Válassz', options: clients, value: draft ? draft.client_id : '' })}
           ${ui.field({ name: 'delivery_note', label: 'Szállítólevél / CMR szám', required: true, value: data.delivery_note || '' })}
           ${ui.field({ name: 'carrier_name', label: 'Fuvarozó', optional: true, value: data.carrier_name || '' })}
           ${ui.field({ name: 'plate', label: 'Rendszám', optional: true, value: data.plate || '' })}
         </div>
-        <h3>Tételek</h3>
-        <p class="small muted">A szállítólevél tételei (ÁT4): cikk, egység (raklap, doboz, darab), hány egység jött, és a szállítólevél szerinti darabszám. Üresen is indítható, a tételek az átvétel oldalán is rögzíthetők. Ami nincs a cikktörzsben, azt az átvétel oldalán, fotóval rögzítsd.</p>
-        <div class="entry-lines" data-lines></div>
-        <button class="btn" type="button" data-add>${FL.icon('plus')}Új sor</button>`,
+        <div data-goods>
+          <h3>Tételek</h3>
+          <p class="small muted">A szállítólevél tételei (ÁT4): cikk, egység (raklap, doboz, darab), hány egység jött, és a szállítólevél szerinti darabszám. Üresen is indítható, a tételek az átvétel oldalán is rögzíthetők. Ami nincs a cikktörzsben, azt az átvétel oldalán, fotóval rögzítsd.</p>
+          <div class="entry-lines" data-lines></div>
+          <button class="btn" type="button" data-add>${FL.icon('plus')}Új sor</button>
+        </div>
+        ${entry ? html`<div data-supplier hidden>${entry.body}</div>` : ''}`,
       onOpen: (api2) => {
         const form = api2.form;
         const box = form.querySelector('[data-lines]');
@@ -559,18 +584,35 @@
           box.querySelectorAll('[data-drop]').forEach((b) => b.addEventListener('click', () => { keep(); lines.splice(Number(b.dataset.drop), 1); draw(); }));
           if (focus) { const el = box.querySelector(focus); if (el) el.focus(); }
         };
+        // a supplier: its packaging rows instead of the receipt's header and lines
+        const side = () => {
+          const supplier = supplierOf(form.client_id.value);
+          for (const n of ['delivery_note', 'carrier_name', 'plate']) form.elements[n].closest('.field').hidden = supplier;
+          form.querySelector('[data-goods]').hidden = supplier;
+          if (entry) form.querySelector('[data-supplier]').hidden = !supplier;
+          const submit = form.querySelector('[type="submit"]');
+          if (submit) submit.textContent = supplier ? 'Betárolás' : 'Véglegesítés';
+          for (const b of form.querySelectorAll('[data-dlg-act="draft-save"], .dialog__foot .muted')) b.hidden = supplier;
+        };
         form.client_id.addEventListener('change', async (e) => {
           keep();
-          client = e.target.value ? await api.get(`/api/clients/${e.target.value}`) : null;
+          client = e.target.value && !supplierOf(e.target.value) ? await api.get(`/api/clients/${e.target.value}`) : null;
           lines.forEach((l) => { l.product = null; l.text = ''; l.unit_size = ''; });
           draw();
+          side();
         });
+        if (entry) entry.mount(form.querySelector('[data-supplier]'));
         form.querySelector('[data-add]').addEventListener('click', () => { keep(); lines.push(blank()); draw(`[name="p_${lines.length - 1}"]`); });
         api2.keep = keep;
         draw();
       },
       onSubmit: async (form) => {
         const v = ui.formValues(form);
+        if (supplierOf(v.client_id)) {
+          const made = await entry.post(v.client_id);
+          ui.toast(`${made.number} betárolva.`, 'ok');
+          return { putaway: made.id };
+        }
         if (dlg.keep) dlg.keep();
         // the lines filled in, checked before the receipt is made
         const fields = {};
@@ -613,7 +655,8 @@
     });
     // the page opens once the dialog is gone, so its article field can take the focus
     const rc = await dlg.done;
-    if (rc && rc.draft) ui.afterDraft(BASE);
+    if (rc && rc.putaway) FL.go(`#/betarolas/${rc.putaway}`);
+    else if (rc && rc.draft) ui.afterDraft(BASE);
     else if (rc && rc.id) FL.go(`${BASE}/${rc.id}`);
     else if (draft) history.replaceState(null, '', BASE);
   };
@@ -662,15 +705,17 @@
       root.innerHTML = String(html`
         ${ui.pageHead({ title: `${rc.number} · ${rc.client_name}`, crumb: { href: BASE, label: 'Átvételek' },
           actions: edit ? html`<button class="btn" type="button" data-action="add-line">${FL.icon('plus')}Tétel rögzítése</button>
-            <button class="btn btn--primary" type="button" data-action="close">${FL.icon('check-circle')}Lezárás</button>` : '' })}
+            ${rc.lines.length || rc.issues.length ? html`<button class="btn btn--primary" type="button" data-action="close">${FL.icon('check-circle')}Lezárás</button>`
+              : FL.can('receipts.archive') ? html`<button class="btn" type="button" data-action="archive">${FL.icon('archive')}Archiválás</button>` : ''}` : '' })}
         <section class="panel">${ui.facts([
-          { label: 'Állapot', value: FL.status('receipt', rc.status) },
+          { label: 'Állapot', value: FL.status('receipt', rc.archived_at ? 'archived' : rc.status) },
           { label: 'Szállítólevél / CMR', value: rc.delivery_note },
           { label: 'Fuvarozó', value: rc.carrier_name || '-' },
           { label: 'Rendszám', value: rc.plate || '-' },
           { label: 'Érkezett', value: fmt.dateTime(rc.created_at) },
           { label: 'Átvevő', value: rc.created_by_name || '-' },
-          { label: 'Lezárva', value: rc.closed_at ? fmt.dateTime(rc.closed_at) : '-' },
+          rc.archived_at ? { label: 'Archiválva', value: `${fmt.dateTime(rc.archived_at)}${rc.archived_by_name ? ` (${rc.archived_by_name})` : ''}` }
+            : { label: 'Lezárva', value: rc.closed_at ? fmt.dateTime(rc.closed_at) : '-' },
           { label: 'Jegyzőkönyv', value: rc.protocol_number ? html`${doc(rc.protocol_id, `${rc.protocol_number} (PDF)`)} ${FL.status('protocol', rc.protocol_status)}` : (edit ? 'Eltérésnél a lezáráskor készül' : 'Nincs (eltérés nélkül)') },
           ...(rc.putaways && rc.putaways.length && FL.role() !== 'client' ? [{ label: 'Betárolás', value: FL.putawayLinks(rc.putaways) }] : []),
           ...(rc.warehouse_signature_id ? [{ label: 'Aláírások', value: html`${doc(rc.warehouse_signature_id, 'Raktáros')}${rc.driver_signature_id ? html`, ${doc(rc.driver_signature_id, 'Sofőr')}` : ', a sofőr megtagadta'}` }] : []),
@@ -843,6 +888,7 @@
 
     ui.bind(root, {
       close: closeReceipt,
+      archive: async () => { const done = await FL.archiveReceipt(rc); if (done) { rc = done; draw(); } },
       check: (el) => {
         const c = (rc.checks || []).find((x) => x.product_id === Number(el.dataset.product));
         if (!c) return;

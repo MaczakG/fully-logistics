@@ -1,7 +1,7 @@
 // Shared warehouse helpers: the scan log, stock movements, finding a product by code or a location
 // by its label, to-dos (Teendők) and e-mails. Every step of docs/specifikacio.md uses these.
 
-import { all, first, getSetting, run, stmt } from './db.js';
+import { all, batch, first, getSetting, run, stmt } from './db.js';
 import { badRequest } from './http.js';
 import { budapestDate, nowIso } from './time.js';
 import { notificationSetting } from './notify.js';
@@ -72,6 +72,25 @@ export async function weightTodo(ctx, productId) {
   if (!p || p.weight_g) return null;
   return openTodo(ctx, { kind: 'weight_missing', clientId: p.client_id, title: `Súly hiányzik: ${p.sku} ${p.name}`,
     details: { text: 'Betárolás előtt 1 darabot le kell mérni (a kézi eszköz kéri). Ha lemérték, a teendő magától lezárul.' }, refType: 'product', refId: p.id });
+}
+
+// Csomagolóanyag fogyó készlete: when a packaging's whole stock falls below its minimum (alert_qty),
+// a to-do "Rendelni kell" for those with the right packaging.order; it closes itself once the stock
+// is back at the minimum (the supplier's BT, the stock set by hand) or the minimum is taken off.
+export async function packagingAlerts(ctx, ids) {
+  const db = ctx.env.DB;
+  const list = [...new Set((ids || []).filter(Boolean).map(Number))];
+  if (!list.length) return;
+  const rows = await all(db, `SELECT p.id, p.name, p.size, p.alert_qty, p.active, (SELECT COALESCE(SUM(qty), 0) FROM packaging_stock WHERE packaging_id = p.id) AS qty
+    FROM packaging p WHERE p.id IN (${list.map(() => '?').join(', ')})`, ...list);
+  for (const p of rows) {
+    if (p.active && p.alert_qty != null && p.qty < p.alert_qty) {
+      await openTodo(ctx, { kind: 'packaging_low', title: `Rendelni kell: ${p.name}${p.size ? ` (${p.size})` : ''}`, refType: 'packaging', refId: p.id,
+        details: { text: `A készlet ${p.qty} db, a minimum ${p.alert_qty} db. Ha a beszállítótól megérkezik és betárolják (BT), a teendő magától lezárul.` } });
+    } else {
+      await batch(db, [closeTodosStmt(ctx, { kind: 'packaging_low', refType: 'packaging', refId: p.id, decision: `A készlet ${p.qty} db, nem kevesebb a minimumnál.` })]);
+    }
+  }
 }
 
 export function closeTodosStmt(ctx, { kind, refType, refId, decision }) {

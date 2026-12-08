@@ -28,6 +28,8 @@
             // VR7: the client chooses one of the two buttons
             if (t.kind === 'return_decision') return html`${(t.details.choices || []).map((c) => html`<button class="btn btn--sm" type="button" data-action="decide" data-id="${t.ref_id}" data-choice="${c}">${c}</button> `)}`;
             if (['return_unmatched', 'return_action', 'client_request'].includes(t.kind)) return t.link ? html`<a class="btn btn--sm" href="${t.link}">Megnyitás</a>` : '';
+            // an overweight package goes to the courier once approved
+            if (t.kind === 'overweight') return html`<button class="btn btn--sm" type="button" data-action="approve" data-id="${t.id}">${FL.icon('check')}Jóváhagyás</button>`;
             return html`<button class="btn btn--sm" type="button" data-action="close" data-id="${t.id}" ${t.link ? '' : FL.raw('data-row-open')}>${FL.icon('check')}Lezárás döntéssel</button>`;
           },
         },
@@ -62,6 +64,20 @@
           });
         },
         decide: async (el) => { if (await FL.returnDecision(Number(el.dataset.id), el.dataset.choice)) FL.reload(); },
+        approve: (el) => {
+          const t = items.find((x) => x.id === Number(el.dataset.id));
+          ui.dialog({
+            title: t.title,
+            size: 'narrow',
+            submitLabel: 'Jóváhagyás',
+            body: html`${t.details && t.details.text ? html`<p>${t.details.text}</p>` : ''}`,
+            onSubmit: async () => {
+              await api.post(`/api/packing/${t.ref_id}/approve-weight`);
+              ui.toast('Jóváhagyva: a csomag mehet a futárnak.', 'ok');
+              FL.reload();
+            },
+          });
+        },
         export: () => ui.exportCsv('teendok', columns, items),
       });
       return null;

@@ -229,10 +229,10 @@ export async function dailyReport(db, client, { day = budapestDate() } = {}) {
     WHERE o.client_id = ? AND o.status NOT IN ('shipped', 'cancelled') ORDER BY o.created_at`, client.id);
   const receipts = await all(db, `SELECT r.number, r.delivery_note, (SELECT COUNT(*) FROM receipt_lines WHERE receipt_id = r.id) AS lines,
       (SELECT COUNT(*) FROM receipt_issues WHERE receipt_id = r.id) AS issues
-    FROM receipts r WHERE r.client_id = ? AND r.status = 'closed' AND r.closed_at >= ? AND r.closed_at < ? ORDER BY r.closed_at`, client.id, from, to);
+    FROM receipts r WHERE r.client_id = ? AND r.status = 'closed' AND r.archived_at IS NULL AND r.closed_at >= ? AND r.closed_at < ? ORDER BY r.closed_at`, client.id, from, to);
   const returns = await all(db, `SELECT r.number, r.status, COALESCE(o.external_number, o.number, '') AS order_number,
       (SELECT COALESCE(SUM(qty), 0) FROM return_lines WHERE return_id = r.id) AS pieces
-    FROM returns r LEFT JOIN orders o ON o.id = r.order_id WHERE r.client_id = ? AND r.created_at >= ? AND r.created_at < ? ORDER BY r.created_at`, client.id, from, to);
+    FROM returns r LEFT JOIN orders o ON o.id = r.order_id WHERE r.client_id = ? AND r.archived_at IS NULL AND r.created_at >= ? AND r.created_at < ? ORDER BY r.created_at`, client.id, from, to);
   const shortage = open.filter((o) => o.status === 'shortage');
 
   const st = pdfDoc(company.name, `Napi záró jelentés: ${huDate(day)}`, `${client.name} (${client.code})`);
@@ -307,7 +307,7 @@ export async function monthlySummary(db, client, { period } = {}) {
     at(l.closed_at).inbound += l.qty;
     units[l.unit_type] += l.qty;
   }
-  for (const r of await all(db, 'SELECT created_at FROM returns WHERE client_id = ? AND created_at >= ? AND created_at < ?', client.id, start, end)) at(r.created_at).returns++;
+  for (const r of await all(db, 'SELECT created_at FROM returns WHERE client_id = ? AND archived_at IS NULL AND created_at >= ? AND created_at < ?', client.id, start, end)) at(r.created_at).returns++;
   const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
 
   const st = pdfDoc(company.name, `Havi forgalmi kimutatás: ${monthLabel(period)}`, `${client.name} (${client.code})`);

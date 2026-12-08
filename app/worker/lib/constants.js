@@ -7,6 +7,7 @@ export const STATUSES = {
     open: { label: 'Megnyitva', tone: 'info' },
     receiving: { label: 'Átvétel alatt', tone: 'accent' },
     closed: { label: 'Lezárva', tone: 'ok' },
+    archived: { label: 'Archivált', tone: 'neutral' },
   },
   receipt_line: {
     pending: { label: 'Függőben', tone: 'warn' },
@@ -53,6 +54,7 @@ export const STATUSES = {
     open: { label: 'Feldolgozás alatt', tone: 'info' },
     done: { label: 'Kész', tone: 'ok' },
     closed: { label: 'Lezárva rendelés nélkül', tone: 'neutral' },
+    archived: { label: 'Archivált', tone: 'neutral' },
   },
   transfer: {
     open: { label: 'Nyitott', tone: 'info' },
@@ -104,7 +106,7 @@ export const FEE_ITEMS = [
   { key: 'inbound_piece', label: 'Áruátvétel, darab', unit: 'darab', step: 'ÁT4' },
   { key: 'order_base', label: 'Rendelés alapdíj', unit: 'rendelés', step: 'CS8', note: 'Tartalmazza az első tételt és a futárdíjat.' },
   { key: 'extra_piece', label: 'További darab', unit: 'darab', step: 'CS2', note: 'Az első tétel felett.' },
-  { key: 'packaging', label: 'Csomagolóanyag', unit: 'darab', step: 'CS5', listPrice: true, note: 'Listaáron (Törzsadatok > Csomagolóanyagok).' },
+  { key: 'packaging', label: 'Csomagolóanyag', unit: 'darab', step: 'CS5', listPrice: true, note: 'Listaár (Csomagolóanyagok) + felár: az ügyfél saját felára, ha meg van adva, különben az általános (Számlázás beállításai).' },
   { key: 'return_package', label: 'Visszáru', unit: 'csomag', step: 'VR1' },
   { key: 'return_line', label: 'Visszáru tétel', unit: 'tétel', step: 'VR4' },
   { key: 'return_decision', label: 'Ügyféldöntés végrehajtása', unit: 'eset', step: 'VR7', note: 'Selejt, visszaküldés, B-áru.' },
@@ -162,7 +164,19 @@ export const PRODUCT_IMPORT_COLUMNS = [
   ['height_cm', 'Magasság (cm)', ['magassag']],
 ];
 export const ISSUE_TYPES = { shortage: 'Hiány', surplus: 'Többlet', damaged: 'Sérült', wrong_item: 'Rossz cikk', other: 'Egyéb' };
+// A partner: a client whose goods are stored, or a supplier of packaging (its BT brings packaging).
+export const CLIENT_KINDS = { client: 'Ügyfél', packaging: 'Csomagolóanyag-beszállító' };
 export const PACKAGING_KINDS = { box: 'Doboz', envelope: 'Boríték, tasak', filler: 'Töltőanyag' };
+// The packaging import (Csomagolóanyagok > Importálás): [field, template label, other accepted headers].
+export const PACKAGING_IMPORT_COLUMNS = [
+  ['name', 'Megnevezés', ['nev', 'name', 'termek_megnevezes']],
+  ['kind', 'Típus', ['tipus', 'kind']],
+  ['size', 'Méret', ['meret_cm', 'meret_mm', 'size']],
+  ['weight_g', 'Súly (g)', ['suly', 'suly_g_db', 'weight_g']],
+  ['list_price', 'Listaár (nettó Ft/db)', ['listaar', 'listaar_netto', 'netto_ar_ft_db', 'netto_ar', 'ar', 'list_price']],
+  ['location', 'Raktárhely', ['hely', 'helykod', 'csomagoloanyag_hely', 'location']],
+  ['active', 'Aktív', ['aktiv', 'active']],
+];
 
 export const CARRIERS = { gls: 'GLS', dpd: 'DPD', foxpost: 'Foxpost', mpl: 'MPL (Magyar Posta)', dhl: 'DHL' };
 // The heaviest package a courier takes (kg), for the warning at packing (CS5). Default values:
@@ -186,6 +200,8 @@ export const TODO_KINDS = {
   return_decision: 'Döntés nem értékesíthető visszáruról',
   return_action: 'Visszáru döntés végrehajtása',
   client_request: 'Ügyfélkérés',
+  packaging_low: 'Csomagolóanyag: rendelni kell',
+  overweight: 'Túlsúlyos csomag: jóváhagyás',
 };
 // Kérések from the client portal (routes/requests.js). order: 'required' (an order not sent yet),
 // 'shipped' (a parcel on its way or delivered), 'optional'.

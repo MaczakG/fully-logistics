@@ -21,7 +21,7 @@
       <div class="hh-step__head">${code ? html`<span class="hh-step__code">${code}</span>` : ''}<h1>${title}</h1>${sub ? html`<p class="muted">${sub}</p>` : ''}</div>
       ${body}</div>`,
 
-    // A scan field: hand scanners type the code and press Enter. Keeps the focus for the next scan.
+    // A scan field: a scanned code goes by itself (no Enter needed), a typed one with Enter. Keeps the focus for the next scan.
     scan: ({ id = 'hh-scan', label = 'Szkenneld be', placeholder = 'Olvasd be a vonalkódot, vagy írd be' } = {}) => ui.scan({ id, label, placeholder }),
     bindScan(root, id, onScan) {
       ui.bindScan(root, id, async (code) => {

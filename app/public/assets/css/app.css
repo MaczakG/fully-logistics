@@ -307,6 +307,7 @@ img, svg { max-width: 100%; }
 .table.entry-table .rc-size { width: 5.75rem; }
 .table.entry-table .rc-lot, .table.entry-table .rc-serial { width: 8rem; }
 .table.entry-table .rc-expiry { width: 9.5rem; }
+.table.entry-table .pk-loc { width: 15rem; }
 @media (max-width: 640px) { .entry-lines { overflow-x: auto; } .entry-table { min-width: 40rem; } }
 /* photo thumbnails in a single-line table row */
 .thumbs { display: inline-flex; gap: 0.25rem; vertical-align: middle; }
@@ -314,6 +315,8 @@ img, svg { max-width: 100%; }
 .empty { display: grid; justify-items: center; gap: 0.5rem; padding: 2.5rem 1rem; text-align: center; color: var(--text-2); }
 .empty .icon { width: 1.5rem; height: 1.5rem; color: var(--text-3); }
 .loading { padding: 1rem 0; color: var(--text-2); }
+/* live data (core/app.js): the view drawn again out of sight, then swapped in place */
+.live-stage { position: fixed; top: 0; left: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
 .tabs { display: flex; flex-wrap: wrap; gap: 0 1.5rem; border-bottom: 1px solid var(--line); }
 .tab { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.625rem 0 0.5rem; margin-bottom: -1px; color: var(--text-2); border-bottom: 2px solid transparent; }
 .tab:hover { color: var(--text); text-decoration: none; }
@@ -447,7 +450,8 @@ legend { padding: 0; }
 .cp-row[role="option"]:hover, .cp-row.is-active { background: var(--hover); }
 .cp-row[aria-selected="true"] .cp-name { font-weight: 700; }
 .cp-name { color: var(--text); }
-.cp-tax, .cp-place, .cp-street { color: var(--text-2); }
+.cp-tax, .cp-place, .cp-street, .cp-sub { color: var(--text-2); }
+.cp--cols-2 .cp-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); } /* Tárhely, Csomagolóanyag */
 .cp-dim { color: var(--text-3) !important; }
 .cp-none { grid-template-columns: 1fr; color: var(--text-2); }
 .cp-nothing { margin: 0; padding: 10px; color: var(--text-3); }

@@ -137,3 +137,25 @@ test('Számlázás: the return, its lines and the decision carried out leave the
   assert.equal(rows.filter((r) => r.item === 'return_decision').length, done);
   assert.ok(done > 0);
 });
+
+test('a return left without items is archived: an open one, an investigated one with its to-do; one with items is not', async () => {
+  await srv.sql(`INSERT INTO orders (id, number, client_id, source, external_number, customer_name, status, ship_date, carrier)
+      VALUES (501, 'R-2026-000501', 101, 'shopify', '#2002', 'Vevő Vilma', 'shipped', '2026-11-28', 'gls');
+    INSERT INTO order_lines (order_id, product_id, qty, picked_qty, packed_qty) VALUES (501, 1001, 1, 1, 1);
+    INSERT INTO packages (order_id, seq, carrier, tracking_number, weight_g) VALUES (501, 1, 'gls', 'GLS888', 1200)`);
+  const r = ok(await op.post('/api/returns/scan', { code: 'GLS888' }));
+  assert.equal((await op.post(`/api/returns/${r.id}/archive`)).status, 403, 'shift lead');
+  const a = ok(await lead.post(`/api/returns/${r.id}/archive`));
+  assert.deepEqual([a.status, !!a.archived_at, !!a.archived_by_name], ['closed', true, true]);
+  assert.equal((await lead.post(`/api/returns/${r.id}/archive`)).status, 409, 'once');
+  assert.equal(ok(await lead.get('/api/returns?status=open')).items.some((x) => x.id === r.id), false);
+  assert.equal(ok(await lead.get('/api/history?type=VR')).items.find((x) => x.id === r.id).status, 'archived');
+  assert.equal(ok(await portal.get('/api/history')).items.some((x) => x.type === 'VR' && x.id === r.id), false, 'not the client\'s');
+  assert.notEqual(ok(await op.post('/api/returns/scan', { code: 'GLS888' })).id, r.id, 'the label again: a new return');
+
+  const inv = ok(await op.post('/api/returns/unmatched', { code: 'XYZ-2', photo_ids: [await photo()] }));
+  ok(await lead.post(`/api/returns/${inv.id}/archive`));
+  assert.deepEqual(await srv.query(`SELECT status, decision FROM todos WHERE kind = 'return_unmatched' AND ref_id = ${inv.id}`), [{ status: 'closed', decision: 'Archiválva (tétel nélkül)' }]);
+
+  assert.equal((await lead.post(`/api/returns/${ret.id}/archive`)).status, 409, 'it has items');
+});

@@ -10,9 +10,11 @@
 //   POST /api/picking/:id/tote          { order_id, code }      KS5: the order's tote (an empty tote location)
 //   POST /api/picking/:id/items/:item/location { code }         KS2: at the location (without EAN this identifies the article)
 //   POST /api/picking/:id/items/:item/product  { code }         KS2: the article's EAN, or the unit label of a pallet / box
-//   POST /api/picking/:id/items/:item/pick     { qty, tote }    KS2-KS4: the quantity into the order's tote; less than asked
-//                                                       is a shortage: another location if there is one, the location to Teendők
-//   POST /api/picking/:id/finish        { code }        KS5: the totes at the packing station (its code scanned)
+//   POST /api/picking/:id/items/:item/pick     { qty, tote? }   KS2-KS4: the quantity into the order's tote (scanned once, at
+//                                                       the start; tote: a check, when given); less than asked is a
+//                                                       shortage: another location if there is one, the location to Teendők
+//   POST /api/picking/:id/finish                        KS5: every item in the tote: the picker closes the tote, the
+//                                                       order goes to packing
 //   GET  /api/totes                                     Rekeszek: every tote with the order in it now, picked / missing
 //   GET  /api/totes/:id                                 a tote: its order's lines (ordered, picked, missing, where from),
 //                                                       the goods on it
@@ -66,8 +68,10 @@ const mine = (ctx, t) => {
 async function taskDetail(ctx, id) {
   const db = ctx.env.DB;
   const t = await loadTask(ctx, id);
-  const orders = await all(db, `SELECT pto.order_id, pto.tote_id, l.code AS tote, o.number, o.status, o.customer_name, o.ship_date, o.carrier
-    FROM pick_task_orders pto JOIN orders o ON o.id = pto.order_id LEFT JOIN locations l ON l.id = pto.tote_id WHERE pto.task_id = ? ORDER BY pto.rowid`, t.id);
+  const orders = (await all(db, `SELECT pto.order_id, pto.tote_id, l.code AS tote, o.number, o.status, o.customer_name, o.ship_date, o.carrier,
+      EXISTS (SELECT 1 FROM pick_task_orders x WHERE x.order_id = pto.order_id AND x.task_id < pto.task_id) AS again
+    FROM pick_task_orders pto JOIN orders o ON o.id = pto.order_id LEFT JOIN locations l ON l.id = pto.tote_id WHERE pto.task_id = ? ORDER BY pto.rowid`, t.id))
+    .map((o) => ({ ...o, again: !!o.again }));
   const items = (await all(db, `${ITEM_SQL} WHERE pi.task_id = ? ORDER BY pi.seq, pi.id`, t.id)).map((i) => ({ ...i, has_barcode: !!i.has_barcode }));
   const live = items.filter((i) => i.order_status !== 'cancelled');
   const next = live.find((i) => i.status === 'open') || null;
@@ -206,11 +210,18 @@ export function register(r) {
     const items = await all(db, `SELECT r.qty, r.stock_id, ol.id AS line_id, ol.order_id, ol.product_id, s.location_id
       FROM reservations r JOIN order_lines ol ON ol.id = r.order_line_id JOIN stock s ON s.id = r.stock_id JOIN locations l ON l.id = s.location_id
       WHERE ol.order_id = ? ORDER BY l.seq, l.code, ol.id`, order.id);
+    // Picked again (after a packing discrepancy): into the tote the rest of the order is in, without
+    // a tote scan, unless another order holds that tote meanwhile. One order, one tote, one package.
+    const prev = await first(db, `SELECT pto.tote_id, l.code FROM pick_task_orders pto JOIN locations l ON l.id = pto.tote_id
+      WHERE pto.order_id = ? AND pto.tote_id IS NOT NULL ORDER BY pto.task_id DESC LIMIT 1`, order.id);
+    const taken = prev && await first(db, `SELECT 1 FROM pick_task_orders pto JOIN orders o ON o.id = pto.order_id
+      WHERE pto.tote_id = ? AND pto.order_id <> ? AND o.status IN ('picking', 'picked', 'packing') LIMIT 1`, prev.tote_id, order.id);
+    const tote = prev && !taken ? prev : null;
     await batch(db, [
-      stmt(db, 'INSERT INTO pick_task_orders (task_id, order_id) VALUES (?, ?)', taskId, order.id),
+      stmt(db, 'INSERT INTO pick_task_orders (task_id, order_id, tote_id) VALUES (?, ?, ?)', taskId, order.id, tote ? tote.tote_id : null),
       ...items.map((x, i) => stmt(db, `INSERT INTO pick_items (task_id, order_id, order_line_id, product_id, location_id, stock_id, qty, seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         taskId, x.order_id, x.line_id, x.product_id, x.location_id, x.stock_id, x.qty, i + 1)),
-      eventStmt(ctx, order.id, `Kiszedés alatt: ${number} (${ctx.user.name}).`),
+      eventStmt(ctx, order.id, `Kiszedés alatt: ${number} (${ctx.user.name})${tote ? `, a rendelés rekeszébe (${tote.code})` : ''}.`),
     ]);
     await audit(ctx, { module: 'picking', action: 'create', entity: 'pick_task', entityId: taskId, summary: `${number}: ${order.number}` });
     await stageReached(ctx, [order.id], 'picking'); // the shop's status, if the connection sends it
@@ -230,9 +241,11 @@ export function register(r) {
     const tote = await locationByCode(db, d.code);
     if (!tote || tote.kind !== 'tote') throw await scanError(ctx, { step: 'KS5', code: d.code, message: 'Ez nem rekesz.' });
     const busy = await first(db, `SELECT o.number FROM pick_task_orders pto JOIN orders o ON o.id = pto.order_id
-      WHERE pto.tote_id = ? AND o.status IN ('picking', 'picked', 'packing') AND NOT (pto.task_id = ? AND pto.order_id = ?) LIMIT 1`, tote.id, t.id, d.order_id);
+      WHERE pto.tote_id = ? AND o.status IN ('picking', 'picked', 'packing') AND pto.order_id <> ? LIMIT 1`, tote.id, d.order_id);
     if (busy) throw await scanError(ctx, { step: 'KS5', code: d.code, locationId: tote.id, message: `A(z) ${tote.code} rekesz foglalt: ${busy.number}.` });
-    if (await first(db, 'SELECT id FROM stock WHERE location_id = ? AND qty > 0 LIMIT 1', tote.id)) {
+    // goods in it are fine when they are this order's (it was in this tote before)
+    const ours = await first(db, 'SELECT 1 FROM pick_task_orders WHERE tote_id = ? AND order_id = ? AND task_id <> ? LIMIT 1', tote.id, d.order_id, t.id);
+    if (!ours && await first(db, 'SELECT id FROM stock WHERE location_id = ? AND qty > 0 LIMIT 1', tote.id)) {
       throw await scanError(ctx, { step: 'KS5', code: d.code, locationId: tote.id, message: `A(z) ${tote.code} rekeszben áru van. Válassz üres rekeszt.` });
     }
     await run(db, 'UPDATE pick_task_orders SET tote_id = ? WHERE task_id = ? AND order_id = ?', tote.id, t.id, d.order_id);
@@ -281,7 +294,8 @@ export function register(r) {
     const d = validate(await ctx.body(), { qty: { type: 'int', min: 0, max: it.qty, required: true }, tote: { type: 'str', max: 60, default: '' } });
     const link = await first(db, 'SELECT pto.tote_id, l.code FROM pick_task_orders pto LEFT JOIN locations l ON l.id = pto.tote_id WHERE pto.task_id = ? AND pto.order_id = ?', t.id, it.order_id);
     if (!link.tote_id) throw conflict(`Előbb rendelj rekeszt a(z) ${it.order_number} rendeléshez.`);
-    if (d.qty > 0 && normCode(d.tote).toUpperCase() !== link.code.toUpperCase()) {
+    // the tote was scanned when the picking started: the goods go into it without another scan
+    if (d.qty > 0 && d.tote && normCode(d.tote).toUpperCase() !== link.code.toUpperCase()) {
       throw await scanError(ctx, { step: 'KS5', code: d.tote || '-', message: `Rossz rekesz. A(z) ${it.order_number} rekesze: ${link.code}.` });
     }
     const stock = await first(db, 'SELECT * FROM stock WHERE id = ?', it.stock_id);
@@ -343,16 +357,12 @@ export function register(r) {
     mine(ctx, t);
     const detail = await taskDetail(ctx, t.id);
     if (detail.next) throw conflict('Még van kiszedendő tétel.');
-    const { code } = validate(await ctx.body(), { code: { type: 'str', required: true, max: 60 } });
-    const loc = await locationByCode(db, code);
-    if (!loc || loc.kind !== 'packing') throw await scanError(ctx, { step: 'KS5', code, message: 'Ez nem csomagolóhely. Szkenneld be a csomagolóhely kódját.' });
     const live = detail.orders.filter((o) => o.status === 'picking');
     await batch(db, [
       stmt(db, "UPDATE pick_tasks SET status = 'done', done_at = ? WHERE id = ?", nowIso(), t.id),
       ...live.map((o) => stmt(db, "UPDATE orders SET status = 'picked', updated_at = ? WHERE id = ? AND status = 'picking'", nowIso(), o.order_id)),
-      ...live.map((o) => eventStmt(ctx, o.order_id, `Kiszedve, rekesz: ${o.tote} → ${loc.code}.`)),
+      ...live.map((o) => eventStmt(ctx, o.order_id, `Kiszedve, a rekesz (${o.tote}) lezárva.`)),
     ]);
-    await logScan(ctx, { step: 'KS5', code, locationId: loc.id, message: t.number });
     return taskDetail(ctx, t.id);
   }, { roles: STAFF });
 }

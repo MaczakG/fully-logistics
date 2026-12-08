@@ -12,6 +12,7 @@
 //   POST /api/receipts/:id/lines/:lineId/broken { no }   ÁT6: the broken unit is this line's no-th one (confirmed)
 //   POST /api/receipts/:id/issues     { line_id, type, qty, description, photo_ids }   ÁT7
 //   POST /api/receipts/:id/close      { warehouse_signature, driver_signature | driver_refused }   ÁT8-ÁT9
+//   POST /api/receipts/:id/archive                  a receipt without items (no line, no discrepancy): closed as Archivált
 //   POST /api/receipt-lines/:id/resolve { product_id }   a pending line gets its new article (shift lead)
 //   POST /api/photos (multipart: file, entity, entity_id)  a photo (JPEG) for a line, a discrepancy, a return ...
 //   POST /api/stock/:id/quarantine   { code }        the goods are on the assigned quarantine location (Karantén)
@@ -45,7 +46,8 @@ const idOf = (v, what) => {
 
 async function loadReceipt(ctx, id) {
   const r = await first(ctx.env.DB, `SELECT r.*, c.code AS client_code, c.name AS client_name, c.track_lot, c.track_expiry, c.track_serial,
-      u.name AS created_by_name FROM receipts r JOIN clients c ON c.id = r.client_id LEFT JOIN users u ON u.id = r.created_by WHERE r.id = ?`, id);
+      u.name AS created_by_name, ua.name AS archived_by_name FROM receipts r JOIN clients c ON c.id = r.client_id LEFT JOIN users u ON u.id = r.created_by
+      LEFT JOIN users ua ON ua.id = r.archived_by WHERE r.id = ?`, id);
   if (!r) throw notFound('Az átvétel nem található.');
   const scope = clientScope(ctx);
   if (scope && r.client_id !== scope) throw notFound('Az átvétel nem található.');
@@ -122,7 +124,8 @@ export function register(r) {
     const where = ['1 = 1'];
     const args = [];
     const scope = clientScope(ctx);
-    if (scope) { where.push('r.client_id = ?'); args.push(scope); }
+    // an archived one (no items) was a mistake of the warehouse: not shown to the client
+    if (scope) { where.push('r.client_id = ? AND r.archived_at IS NULL'); args.push(scope); }
     const status = ctx.query.get('status');
     if (status === 'open') where.push("r.status <> 'closed'");
     else if (status) { where.push('r.status = ?'); args.push(status); }
@@ -131,7 +134,7 @@ export function register(r) {
     const q = (ctx.query.get('q') || '').trim();
     if (q) { where.push('(r.number LIKE ? OR r.delivery_note LIKE ? OR r.plate LIKE ? OR r.carrier_name LIKE ?)'); args.push(...Array(4).fill(`%${q}%`)); }
     return {
-      items: await all(ctx.env.DB, `SELECT r.id, r.number, r.status, r.delivery_note, r.carrier_name, r.plate, r.protocol_number, r.protocol_status, r.protocol_id,
+      items: await all(ctx.env.DB, `SELECT r.id, r.number, CASE WHEN r.archived_at IS NULL THEN r.status ELSE 'archived' END AS status, r.delivery_note, r.carrier_name, r.plate, r.protocol_number, r.protocol_status, r.protocol_id,
           r.created_at, r.closed_at, c.code AS client_code, c.name AS client_name, u.name AS created_by_name,
           (SELECT COUNT(*) FROM receipt_lines WHERE receipt_id = r.id) AS lines,
           (SELECT COUNT(*) FROM receipt_lines WHERE receipt_id = r.id AND status = 'pending') AS pending,
@@ -424,6 +427,21 @@ export function register(r) {
     await audit(ctx, { module: 'receiving', action: 'close', entity: 'receipt', entityId: rc.id, summary: `${rc.number} lezárva${protocol.number ? `, jegyzőkönyv: ${protocol.number}` : ''}` });
     return detail(ctx, rc.id);
   });
+
+  /* ---------------- archive: a receipt started by mistake, nothing received on it */
+  // It cannot be closed (no items), so it would stay on the open lists: closed as Archivált, with
+  // its number kept among the closed ones. No notice, no putaway, nothing billed.
+  r.post('/api/receipts/:id/archive', async (ctx) => {
+    const rc = await loadReceipt(ctx, idOf(ctx.params.id, 'Az átvétel'));
+    open(rc);
+    const at = nowIso();
+    const res = await run(ctx.env.DB, `UPDATE receipts SET status = 'closed', closed_at = ?, closed_by = ?, archived_at = ?, archived_by = ?
+      WHERE id = ? AND status <> 'closed' AND NOT EXISTS (SELECT 1 FROM receipt_lines WHERE receipt_id = receipts.id)
+        AND NOT EXISTS (SELECT 1 FROM receipt_issues WHERE receipt_id = receipts.id)`, at, ctx.user.id, at, ctx.user.id, rc.id);
+    if (!res.meta.changes) throw conflict(`A(z) ${rc.number} átvételen van tétel: csak tétel nélküli átvétel archiválható.`);
+    await audit(ctx, { module: 'receiving', action: 'archive', entity: 'receipt', entityId: rc.id, summary: `${rc.number} archiválva (tétel nélkül): ${rc.client_name}, ${rc.delivery_note}` });
+    return detail(ctx, rc.id);
+  }, { roles: LEADS });
 
   /* ---------------- a pending line gets its article */
   r.post('/api/receipt-lines/:id/resolve', async (ctx) => {

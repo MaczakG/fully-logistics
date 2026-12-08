@@ -6,7 +6,7 @@ import { Pdf, PAGE } from './pdf.js';
 const M = 40;
 const R = PAGE.width - M;
 
-// data: { company, number, carrier, at (Date), user, packages: [{ order, external, customer, city, tracking, weight_g, cod }],
+// data: { company, number, carrier, at (Date), user, driver, plate, packages: [{ order, external, customer, city, tracking, weight_g, cod }],
 //         signature: jpeg }
 export function handoverPdf(data) {
   const pdf = new Pdf();
@@ -20,7 +20,12 @@ export function handoverPdf(data) {
   pdf.text(`Átadási lista: ${data.carrier}`, M, y, { size: 20, bold: true });
   y += 20;
   pdf.text(`${date} · átadta: ${data.user} · ${data.packages.length} csomag`, M, y, { size: 10, gray: 0.35 });
-  y += 22;
+  y += 16;
+  if (data.driver || data.plate) {
+    pdf.text(`Futár: ${data.driver || '-'} · rendszám: ${data.plate || '-'}`, M, y, { size: 10, bold: true });
+    y += 16;
+  }
+  y += 6;
 
   const cols = [M, M + 28, M + 120, M + 270, M + 360, M + 450];
   const head = () => {
@@ -53,6 +58,6 @@ export function handoverPdf(data) {
   if (data.signature) pdf.image(data.signature, M, y, 200, 70);
   y += 78;
   pdf.line(M, y, M + 240, y);
-  pdf.text(`A futár aláírása (${data.carrier})`, M, y + 12, { size: 9 });
+  pdf.text(`A futár aláírása (${data.carrier}${data.driver ? `, ${data.driver}` : ''}${data.plate ? `, ${data.plate}` : ''})`, M, y + 12, { size: 9 });
   return pdf.output();
 }

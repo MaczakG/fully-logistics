@@ -12,6 +12,8 @@ A lépéskódok (ÁT, BT, VR, MR, KS, CS, ÁTT, SZ) a whiteboardon és ebben a d
 - **Azonosítás:** a termékeket a gyártói EAN-nal azonosítjuk, saját termékcímke nincs. Az **ügyfél + kód** együtt egyedi (ugyanaz az EAN több ügyfélnél is előfordulhat).
 - **EAN nélküli cikk:** a termékre nem kerül címke. A raktáros név vagy cikkszám alapján keresi ki (a találati listában fotóval). Mindig saját (dedikált) polchelyre kerül, ahol más cikk nem lehet; a helycímkén a hely kódja és a cikk neve szerepel.
 - **Minden lépés szkenneléssel igazolt** (hely, termék, egységcímke, rekesz). Rossz hely vagy rossz termék szkennelésére hibaüzenet jön.
+- **Élő adatok:** minden képernyő az adatbázis aktuális állapotát mutatja. Ha bárki (vagy egy ütemezett feladat, pl. webshop-szinkron) módosít valamit, a nyitott oldalak 1–2 mp-en belül maguktól frissülnek: a menü számlálói és a megnyitott lista vagy adatlap (a görgetés, a kiválasztott fül és a fókusz megmarad). Az oldal nem frissül, amíg valaki dolgozik rajta: nyitott ablak, elmentetlen mezőmódosítás (pl. átállított, de el nem küldött szűrő), kijelölt szöveg vagy futó művelet; utána frissül. A kézi eszköz folyamatlépései nem frissülnek menet közben (a raktáros épp szkennel), a kezdőképernyő igen.
+- **Szkennelés Enter nélkül:** a beolvasott kód magától továbbmegy, nem kell Entert nyomni (a szkenner gyorsan, egyben írja be a kódot; az utolsó karakter után 0,15 mp-cel indul). Kézzel beírt kódnál az Enter küldi el.
 - **Teendők menüpont (műszakvezető):** a műszakvezetőnek szóló feladatok listája. Minden teendő döntéssel zárul. Tartalma például: kivizsgálandó visszáru (VR3), hiányos hely (KS4, ÁTT6), „Súly hiányzik” lista, készlethiányos rendelés (MR3), csomagolási eltérés (CS4).
 - **Ügyfélportál:** az ügyfél mindig csak a saját adatait látja. Saját Teendők listája van, ahol döntéseket hoz (pl. nem értékesíthető visszáru); minden döntés után a rendszer megerősítést kér („Biztosan …?”). Ezen felül:
   - **Áttekintés** (a portál nyitóoldala): rendelések ma, az elmúlt 7 napban, ebben a hónapban és idén, mindegyik az előtte lévő azonos időszakkal összevetve; a feladott rendelések és az utánvét (ma, e hónapban); e havi visszáru; a folyamatban lévő rendelések állapotonként; ami figyelmet kér (döntésre váró teendő, feldolgozás alatti kérés, lejáró tétel, készlethiányos rendelés); az elfogyott és a fogyóban lévő cikkek; a futárok e havi megoszlása. Csempék nélkül, panelekben és táblázatokban.
@@ -57,7 +59,7 @@ flowchart LR
 - A gombok feliratában nincs folyamatazonosító (pl. „Lezárás”, nem „Lezárás (ÁT8)”); a lépés kódja csak a képernyő tetején, kis betűvel látszik.
 - LOT / lejárat / sorozatszám bekérése, ha az **ügyfélnél** be van kapcsolva.
 - ÁT7: tételenként „Eltérés” gomb: típus (hiány / többlet / sérült / rossz cikk / egyéb), mennyiség, fotó (sérültnél kötelező), leírás. A sérült mennyiséget a raktáros átárolja a rendszer által kiosztott karantén helyre (lásd Karantén).
-- ÁT8: összesítő, eltérés esetén jegyzőkönyv, aláírás.
+- ÁT8: összesítő, eltérés esetén jegyzőkönyv, aláírás. Tétel nélküli átvétel nem zárható le: ha tévedésből indult (nem rakodtak le semmit), a műszakvezető **archiválja** (Archiválás gomb a listán és az átvétel lapján; tétel és eltérés nélkül). Lekerül a nyitott átvételek közül, a sorszáma megmarad: a Lezártak (Rendeléstörténet) között „Archivált” állapottal látszik. Értesítő, betárolás, díjtétel nem keletkezik, az ügyfélportálon nem jelenik meg.
 - ÁT9: automatikus e-mail az ügyfélnek: tételek, mennyiségek, eltérések, fotók, jegyzőkönyv PDF.
 
 **Jegyzőkönyv**
@@ -104,6 +106,11 @@ flowchart LR
 - BT4 / BT8: hely szkennelése; ha eltér a javaslattól, figyelmeztetés, megerősítéssel elfogadható.
 - BT9: a készlet a helyre kerül, állapota „Elérhető”.
 - Betárolási határidő: **beérkezéstől számított 24 óra**; a lejáró és lejárt tételek kiemelve a betárolási listában.
+- **Csomagolóanyag betárolása**: a beszerzett csomagolóanyag is BT-vel kerül a helyére. A beszállító olyan partner, akinek a típusa **Csomagolóanyag-beszállító** (Ügyfelek; rendelésnél és számlázásnál nem választható).
+  - Az Átvételek **Új átvétel** ablakában a Partner listában a beszállítók is ott vannak („(beszállító)” jelöléssel, ha a felhasználó betárolhat). Beszállítónál a szállítólevél és a cikktételek helyett a csomagolóanyag-sorok jelennek meg (mint az Új betárolásnál), a gomb **Betárolás**: a csomagolóanyag egyből a helyére kerül, a BT adatlapja nyílik. Beszállítóval nincs piszkozat.
+  - Asztali gépen a Betárolás oldal alsó sávjának **Új betárolás** gombjával: a Partner listában minden partner benne van, a beszállítók „(beszállító)” jelöléssel. Beszállítónál soronként a csomagolóanyag, a mennyiség és a csomagolóanyag-hely (alapból a csomagolóanyag mostani helye; másik, üres csomagolóanyag-hely is választható, más csomagolóanyag helye nem). Ügyfélnél a dialógus csak jelzi, hogy az ügyfél áruja átvétellel érkezik (Átvételek > Új átvétel), a BT az átvétel lezárásával jön létre.
+  - Kézi eszközön a Betárolás listájának **Új betárolás (csomagolóanyag)** gombjával: beszállító kiválasztása, majd hely szkennelése (ANYAG-...); a helyen lévő csomagolóanyag adott, üres helynél ki kell választani; darabszám, Hozzáadás (Enter is). Több hely is felvehető, a végén Betárolás.
+  - A BT azonnal „Betárolva”, a mennyiség a hely készletéhez adódik; a BT adatlapján a sorok, a Rendeléstörténetben a többi BT között.
 
 ---
 
@@ -126,7 +133,7 @@ flowchart LR
 - Várható visszáruk: a kiszállításokat és a visszáru címkéket a rendszerünk adja át API-n a futárcégnek; a mentett csomagszámok alapján követi a visszáru és a „visszaküldve a feladónak” állapotú csomagokat, és ezekből „Várható visszáru” listát mutat.
 - VR1: a visszáru folyamat **mindig a futárcímke vonalkódjának szkennelésével** indul.
 - VR2: a beolvasott azonosítót a rendszer a rendelésekhez mentett futárcímke-azonosítókkal veti össze → egyezés esetén automatikusan megvan a rendelés és az ügyfél.
-- VR3: nincs egyezés: fotó, és a csomag automatikusan megjelenik a műszakvezető Teendők menüpontjában. A műszakvezető kivizsgálja (pl. rendelésszám a csomagban lévő lapról); ha megtalálja a rendelést → VR4; ha nem, a döntését a teendőnél rögzíti és lezárja.
+- VR3: nincs egyezés: fotó, és a csomag automatikusan megjelenik a műszakvezető Teendők menüpontjában. A műszakvezető kivizsgálja (pl. rendelésszám a csomagban lévő lapról); ha megtalálja a rendelést → VR4; ha nem, a döntését a teendőnél rögzíti és lezárja. A tévedésből indított, tétel nélküli visszárut (nyitott vagy kivizsgálás alatti) a műszakvezető **archiválja**: lekerül a nyitottak közül, a teendője lezárul, a Lezártak között „Archivált” állapottal megmarad; az ügyfél nem látja.
 - VR4: termék azonosítása EAN-nel vagy kereséssel; a rendszer jelez, ha a termék nem szerepelt a rendelésben, vagy több jött vissza, mint amennyit kiszállítottunk.
 - VR5: tételenként: Újra értékesíthető | Nem értékesíthető (sérült, hiányos, bontott); nem értékesíthetőnél fotó kötelező.
 - VR6: az újra értékesíthető tétel a betárolási listára kerül (BT1, egység: Darab).
@@ -156,11 +163,11 @@ flowchart LR
 - MR3: a rendelés „Készlethiány” állapotba kerül, megjelenik a műszakvezető Teendők menüpontjában, az ügyfél értesítést kap; amikor készlet érkezik (BT9), a rendszer újra ellenőrzi.
 - MR4: foglalás konkrét helyekre (melyik helyről mennyi). Sorrend: **FEFO** (legkorábban lejáró először), ha az ügyfélnél be van kapcsolva a lejárat kezelés; különben **FIFO** (legrégebben beérkezett először). Ehhez a készlet tételenként tárolja a beérkezés dátumát (és a lejáratot, ha van). A rendelés „Kiszedhető” állapotba kerül.
 - KS1: a raktáros a kézi eszközön a Kiszedésbe lép, és **csak a kiszedhető rendelések listáját** látja: a vásárló neve, a csomagszám (rendelésszám és webshop szám) és a cím. A 14:00-ig beérkezett rendelések vannak elöl. Rábök az egyikre; azt a rendelést más már nem veheti el. Egyszerre egy rendelést szed; a megkezdettet folytatja.
-- Rekesz: a rendeléshez egy üres rekeszt rendel (szkenneléssel); a rendelés **összes terméke ebbe** kerül. A tételek a helyek bejárási sorrendjében jönnek.
-- KS2: a raktáros a kijelzett helyre megy, beszkenneli a helyet, majd a terméket (EAN), és beírja a mennyiséget. EAN nélküli cikknél a hely szkennelése azonosítja a terméket (dedikált hely), a kijelző fotót mutat. Raklap / doboz kiszedésnél az egységcímke szkennelése is elfogadott.
+- Rekesz: a kiszedés megkezdése előtt a rendeléshez egy üres rekeszt rendel (szkenneléssel, **egyszer**); a rendelés **összes terméke ebbe** kerül. A tételek a helyek bejárási sorrendjében jönnek.
+- KS2: a raktáros a kijelzett helyre megy, beszkenneli a helyet, majd a terméket (EAN), és beírja a mennyiséget; a termék ezzel a rendelés rekeszébe kerül (**A rekeszbe** gomb), a rekeszt tételenként nem kell újra szkennelni. EAN nélküli cikknél a hely szkennelése azonosítja a terméket (dedikált hely), a kijelző fotót mutat. Raklap / doboz kiszedésnél az egységcímke szkennelése is elfogadott.
 - Rossz hely vagy rossz termék szkennelése: hibaüzenet, nem lehet továbblépni.
 - KS3 / KS4: ha a helyen kevesebb van: hiány rögzítése, a rendszer másik helyet javasol, ha van; a hely megjelenik a műszakvezető Teendők menüpontjában ellenőrzésre.
-- KS5: minden termék a rekeszben: a rekesz a csomagolóhelyre kerül (a csomagolóhely kódját szkenneli), onnan mehet a csomagolásra. Utána a raktáros a listából a következő rendelést választja.
+- KS5: minden termék a rekeszben: a raktáros **lezárja a rekeszt** (Rekesz lezárása gomb), a rendelés ezzel a csomagolásra kerül; csomagolóhelyet nem kell szkennelni. Utána a raktáros a listából a következő rendelést választja.
 - Webshop visszajelzés: amikor a raktáros kiválasztja a rendelést (KS1), a webshopban a rendelés a beállított állapotot kapja (például „Kiszedés alatt”); Shopify-nál „folyamatban” jelzést. Ügyfelenként, webshop kapcsolatonként állítható (az ügyfél adatlapján, a Webshop kártyán); üresen nem küldjük. A raktáros nem vár a webshopra: ha az nem elérhető, a szinkron később újrapróbálja.
 - A kiszedés képernyőin **Kilépés** gomb: a kiszedés nyitva marad, a Kiszedésbe visszalépve onnan folytatódik.
 - **Rekeszek** (asztali menü, Folyamatok > Rekeszek): minden rekesz az állapotával (Szabad · Kiszedés alatt · Csomagolásra vár · Áru van benne, rendelés nélkül), a benne lévő rendeléssel, kiszedéssel, raktárossal, kiszedett / rendelt és kiszedésre váró darabszámmal. Egy rekeszt megnyitva a rendelés tételei **egy táblázatban**: cikk, rendelt, kiszedve, kiszedésre vár, honnan kell még kiszedni, állapot (Kiszedésre vár · Kiszedve · Hiány, nincs készlet); elöl a még kiszedésre várók. Új rekeszek tartományként vehetők fel (pl. R-001 … R-020).
@@ -183,14 +190,14 @@ flowchart LR
 
 - CS1: a csomagoló beszkenneli a rekeszt, megnyílik a rendelés.
 - CS2: minden terméket beszkennel (EAN; EAN nélküli cikknél kiválasztás a listából fotóval); a rendszer ellenőrzi, hogy minden tétel és mennyiség stimmel.
-- CS4: eltérésnél (hiány, rossz termék) a rendelés nem zárható le; Teendők + újrakiszedés, utána CS2-től folytatás.
+- CS4: eltérésnél (hiány, rossz termék) a rendelés nem zárható le; Teendők + újrakiszedés, utána CS2-től folytatás. **Egy rendelés = egy rekesz = egy csomag:** az újrakiszedésnél a raktáros nem választ rekeszt, a rendszer automatikusan azt a rekeszt adja, amelyikben a rendelés többi tétele van (kivéve, ha közben másik rendelés foglalja), és a hiányzó tételek ugyanabba a csomagba kerülnek, amelybe a már beszkenneltek.
 - CS5: a csomagoló **beszkenneli a doboz / csomagolóanyag raktárhelyét**; ebből a rendszer tudja, melyik csomagolóanyag került felhasználásra, és csökkenti a készletét.
   - **A súlyt a rendszer számolja, csomagoláskor nincs mérés:** `csomag súlya = Σ (cikk súlya × db) + doboz súlya + csomagolóanyag súlya`.
-  - Több csomagnál a csomagoló csomagonként jelöli, mi melyik dobozba került, és a súly csomagonként számolódik.
+  - Egy rendelés egy csomag: a csomag csak akkor zárható le, ha minden tétel benne van (ami hiányzik, az eltérés, CS4).
   - Ha mégis van súly nélküli cikk (pl. indulás előtti készlet): a rendelés nem áll meg, a címke a meglevő súlyokkal készül, a csomagoló figyelmeztetést kap, és a cikk a Teendők „Súly hiányzik” listájára kerül.
-  - Ha a számolt súly túllépi a futár súlyhatárát: figyelmeztetés, a rendelést több csomagra kell bontani.
-- CS6: futárcímke generálása a futár API-ján a számolt súllyal, és nyomtatása. **A futárcímke azonosítóját (csomagszám) a rendeléshez menteni kell** – erre épül a visszáru azonosítása (VR2). Több csomag esetén csomagonként külön címke és azonosító.
-- CS7: a csomag a futár szerinti kiadóhelyre kerül; átadáskor a csomagok szkennelése, futáronkénti átadási lista (PDF), aláírás.
+  - Ha a számolt súly túllépi a futár súlyhatárát: a csomag lezárul, de **jóváhagyásra vár**. Teendő nyílik („Túlsúlyos csomag: jóváhagyás”) azoknak, akiknek a szerepkörében be van kapcsolva a **Csomagolás: Túlsúlyos csomag jóváhagyása** jog (Beállítások > Jogosultságok; alapból az adminisztrátor és a műszakvezető). Amíg nincs jóváhagyás, futárcímke nem készül, csomagszám kézzel sem adható meg, így a csomag nem mehet a futárnak; a kézi eszköz „Jóváhagyásra vár” lapot mutat, a csomagoló félreteszi a csomagot. A jóváhagyás a Teendőknél a **Jóváhagyás** gombbal történik (kézzel, döntéssel nem zárható le), vagy a kézi eszközön, ha a felhasználónak megvan a joga; a csomagon megmarad, ki és mikor hagyta jóvá. Jóváhagyás után a kézi eszköz magától a címke lépésre vált. Ha a rendelést közben törlik, a teendő lezárul.
+- CS6: futárcímke generálása a futár API-ján a számolt súllyal, és nyomtatása. **A futárcímke azonosítóját (csomagszám) a rendeléshez menteni kell** – erre épül a visszáru azonosítása (VR2). Rendelésenként egy csomag, egy címke.
+- CS7: a csomag a futár szerinti kiadóhelyre kerül; átadáskor a csomagok szkennelése, futáronkénti átadási lista (PDF), a **futár neve és a jármű rendszáma** (kötelező), aláírás. A név és a rendszám az átadási listán és a Futárátadás (FA) adatlapján is szerepel.
 - CS8: a rendelés „Feladva”; a státusz és a csomagszám automatikusan visszamegy a webshopnak.
 - Webshop visszajelzés csomagoláskor: a kiadóhely szkennelésekor (CS7) a rendelés a webshopban a „csomagolva” állapotot kapja, ha a kapcsolatnál be van állítva. Mit írunk vissza (a köztes állapotok, a feladás, a vásárló értesítése), az ügyfél adatlapján, a Webshop kártyán módosítható. Törölt vagy már feladott rendelés állapotát nem írjuk felül, és olyan állapot nem adható meg, amely a webshopban törölt rendelést jelent.
 - Napi zárás: a 14:00-ig beérkezett rendelés aznap feladásra kerül; a később beérkezettek a következő munkanapra.
@@ -255,6 +262,10 @@ flowchart LR
 
 **Cikktörzs:** a cikktörzset az ügyfél adja meg: az ügyfélportál Cikkek oldalán egyenként, vagy egyszerre CSV fájlból (az ügyféltől kapott fájlt a műszakvezető is importálhatja). **Kötelező a cikkszám és a megnevezés**; minden más adat (vonalkód, tárolási mód, súly, teli raklap és doboz mennyisége, méret) megadható, de nem kötelező. Ha a fájlban szereplő cikkszám már megvan, a cikk megnevezése és a kitöltött adatai frissülnek. Ami hiányzik, azt a raktár pótolja: a súlyt a BT1 előtt mérjük, a teli raklap és doboz mennyiségét a raktáros írja be (BT2), az EAN nélküli cikk saját kispolcra kerül.
 
+**Csomagolóanyag-törzs:** egyenként a Csomagolóanyagok oldalon, vagy egyszerre CSV fájlból (Importálás, pl. a beszállító árlistájából). **Kötelező a megnevezés**, új csomagolóanyagnál a típus is (Doboz; Boríték, tasak; Töltőanyag). Ha a megnevezés már megvan (kis- és nagybetű mindegy), csak a kitöltött oszlopok frissülnek (méret, súly, nettó listaár, raktárhely, aktív). Készletet az import nem ad meg: a készlet csak betárolással (BT) kerül be, a megadott hely 0 db-bal rendelődik a csomagolóanyaghoz, a meglévő darabszám marad (régi fájl Készlet oszlopát az import figyelmeztetéssel kihagyja). A raktárhely csomagolóanyag-hely kódja: ha nincs ilyen hely, létrejön; polc vagy más csomagolóanyag helye nem adható meg. Az import előbb ellenőriz (hibás sorok, figyelmeztetések), rögzíteni csak utána lehet. A csomagolóanyag helye a listában a **Hely és készlet** gombbal szerkeszthető: itt csak a hely rendelhető hozzá, a darabszám nem írható át (csak látszik). A helyválasztó lista két oszlopos: Tárhely és a rajta lévő csomagolóanyag megnevezése (szabad helynél „üres”); gépelésre szűr bármelyikre (ugyanígy a csomagolóanyag betárolásának soraiban). A készlet kizárólag a **betárolással (BT)** nő és a **csomagolásnál a felhasználással (CS5)** csökken. Egy anyag több helyen is lehet; új hely üresen kerül hozzá; áthelyezéshez a hely átírható, a készlete vele megy; csak üres hely törölhető (a készletes sor kuka gombja nem aktív). A beszerzett anyag a Csomagolóanyag betárolásával (BT) kerül a helyére.
+
+**Csomagolóanyag fogyó készlete:** a csomagolóanyag szerkesztőjében megadható a minimum („Fogyó készlet: teendő, ha a készlet ez alá esik”). Ha a teljes készlete (minden helyén együtt) ez alá esik (a csomagolásnál a felhasználás után, vagy ha a minimumot a készlet fölé írják), **Rendelni kell** teendő nyílik. A teendőt csak azok látják (és zárhatják le), akiknek a szerepkörében be van kapcsolva a **Csomagolóanyagok: Fogyó készlet teendő (rendelni kell)** jog (Beállítások > Jogosultságok; a teljes körű szerepkör mindig látja; bevezetéskor megkapta minden szerepkör, amely a csomagolóanyagot módosíthatja). Ha a készlet a beszállító BT-jével újra eléri a minimumot, a teendő magától lezárul; a minimum törlése is lezárja. A listában a Minimum oszlop és a minimum alatti készlet jelölése látszik.
+
 | Hol | Mező / beállítás | Mire hat |
 |---|---|---|
 | Cikk | ügyfél, **cikkszám, megnevezés (kötelező)**, fotó, tárolási mód (raklap / doboz / darabos) | azonosítás, helyjavaslat |
@@ -262,7 +273,8 @@ flowchart LR
 | Cikk | teli raklap mennyisége (db/raklap), doboz mennyisége (db/doboz) | átvételi ellenőrzés és bontott egység felismerése (ÁT6), címke darabszáma (BT2), helyjavaslat (BT3) |
 | Cikk | kispolc minimum (db), kispolc feltöltési mennyiség (db) | automatikus utántöltés (ÁTT1) |
 | Vonalkód | kód, típus (EAN-13, EAN-8, ITF-14 gyűjtőkarton), cikk; egy cikkhez több is | azonosítás ügyfél + kód alapján |
-| Csomagolóanyag-törzs | doboz / boríték / töltőanyag, megnevezés, méret, súly (g), raktárhely; készlet helyenként | csomag súlya, anyagfelhasználás (CS5) |
+| Csomagolóanyag-törzs | doboz / boríték, tasak / töltőanyag, megnevezés, méret, súly (g), nettó listaár (mellette a raklapos ár és az ügyfélár), raktárhely; készlet helyenként; CSV import | csomag súlya, anyagfelhasználás (CS5) |
+| Ügyfél | partner típusa: Ügyfél vagy Csomagolóanyag-beszállító (cikkel, bizonylattal rendelkező ügyfél nem lehet beszállító) | a beszállító csak a csomagolóanyag betárolásánál választható |
 | Ügyfél | LOT / lejárat / sorozatszám kezelése (be/ki) | bekérés átvételkor, FEFO foglalás |
 | Felhasználó | „Szabad áttárolás” jog (igen/nem) | SZ1 |
 | Felhasználó | műszakvezetői jogkör | ismeretlen kód hozzárendelése (ÁT5), Teendők |
@@ -309,7 +321,7 @@ Készletmozgás: a foglalás csökkenti az elérhető mennyiséget; kiszedéskor
 | Hogyan érkeznek a rendelések? | Webshopból API-n, automatikusan |
 | Egy kiszedésben több rendelés? | Nem: a raktáros egyszerre egy rendelést szed, egy rekeszbe |
 | Foglalási sorrend? | FEFO és FIFO |
-| Lehet egy rendelés több csomag? | Igen, csomagonként külön futárcímke |
+| Lehet egy rendelés több csomag? | Nem: egy rendelés egy rekesz és egy csomag, egy futárcímkével (újrakiszedésnél is ugyanaz a rekesz és csomag) |
 | Van súlymérés csomagoláskor? | Nincs: a rendszer számolja a cikktörzs és a doboz súlya alapján |
 | Napi zárási idő? | 14:00-ig beérkezett rendelés aznap megy |
 | Tárolási díj alapja? | Helyalapú (raklaphely, polchely, kispolc / nap) |
@@ -332,7 +344,7 @@ Elv: minden díjtétel automatikusan keletkezik a már meglévő szkennelésekb�
 | Áruátvétel | raklap / doboz / darab | ÁT4 (választott egység) | eltéréskezelés, jegyzőkönyv, új cikk felvétele, súlymérés: díjmentes |
 | Rendelés alapdíj | rendelés | CS8 (feladva) | tartalmazza az első tételt és a futárdíjat (a szerződés szerint) |
 | További darab | darab | CS2 | az első tétel felett |
-| Csomagolóanyag | darab, listaáron | CS5 | |
+| Csomagolóanyag | darab, listaár + felár | CS5 | felár: az ügyfél saját felára (Tarifák), ha nincs, az általános (Számlázás beállításai, alapból 0) |
 | Visszáru | csomag | VR1 | |
 | Visszáru tétel | tétel | VR4 | |
 | Ügyféldöntés végrehajtása | eset | VR7 | selejt / visszaküldés / B-áru |
@@ -345,6 +357,7 @@ Elv: minden díjtétel automatikusan keletkezik a már meglévő szkennelésekb�
 - Ügyfelenkénti díjtábla: díjtétel, nettó egységár, pénznem, érvényesség kezdete.
 - Díjtétel-napló: minden számlázható esemény automatikusan keletkezik: ügyfél, díjtétel, mennyiség, forrás lépés, dátum, hivatkozás (átvétel-, rendelés-, visszáruszám). Kézzel csak egyedi munka és korrekció rögzíthető (adminisztrátor, indoklással).
 - Tárolás: **helyalapú**. Éjjeli pillanatkép (00:00) a foglalt helyekről helytípusonként; a havi díj a napi díjak összege. **Egy hely egy ügyfélé, vegyes hely nem engedett** (BT3 helyjavaslat és SZ3 célhely-szabály is ezt érvényesíti).
+- Csomagolóanyag: az ár a beszállító nettó listaára (Csomagolóanyagok). Az ügyfél a listaár + **felár** összegét fizeti. A felár %-a ügyfelenként az ügyfél **Tarifák** fülén (Csomagolóanyag sor, Felár gomb, adminisztrátor) adható meg; ahol nincs megadva, az általános felár érvényes (Számlázás beállításai). A már elszámolt darabok megtartják az árukat. Ugyanott állítható a **raklapkedvezmény** (alapból 10 %, Frogpack): teli raklap vásárlásakor ennyivel olcsóbb a listaárnál. A Csomagolóanyagok listája mindkettőt mutatja (Raklapos ár, Ügyfélár).
 - Futárdíj: nincs külön díjtétel, a szerződés szerinti rendelés alapdíjba van kalkulálva. A futár valós költsége belső kimutatásként rögzül (CS6), hogy a fedezet látszódjon.
 - Havi zárás: ügyfelenkénti összesítő → adminisztrátori ellenőrzés és korrekció → számla a **Billingóba, API-n**.
 - Ügyfélportál (díjmentes): az aktuális havi költség menet közben, tételes bontásban.

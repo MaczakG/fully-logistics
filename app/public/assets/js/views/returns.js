@@ -221,6 +221,17 @@
     else if (draft) history.replaceState(null, '', BASE);
   };
 
+  // Archiválás: a return with nothing recorded on it leaves the open lists (Rendeléstörténet keeps it).
+  const archiveReturn = async (r) => {
+    if (!(await ui.confirm({ title: 'Visszáru archiválása', confirmLabel: 'Archiválás',
+      text: `${r.number} (csomagszám: ${r.code}): nincs rajta tétel. Archiválás után lekerül a nyitott visszáruk közül; a Lezártak között Archivált állapottal megmarad.` }))) return null;
+    try {
+      const done = await api.post(`/api/returns/${r.id}/archive`);
+      ui.toast(`${r.number} archiválva.`, 'ok');
+      return done;
+    } catch (err) { ui.toast(err.message, 'error'); return null; }
+  };
+
   async function list(root, ctx) {
     root.classList.add('list-page');
     const portal = FL.role() === 'client';
@@ -242,6 +253,9 @@
       { key: 'undecided', label: 'Döntésre vár', align: 'num', render: (x) => (x.undecided ? fmt.int(x.undecided) : '') },
       { key: 'status', label: 'Állapot', render: (x) => (x.draft ? 'Sorszám nélkül' : FL.status('return', x.status)) },
       { key: 'created_at', label: 'Érkezett', render: (x) => fmt.dateTime(x.created_at) },
+      // nothing recorded on it: it can only be archived
+      ...(FL.can('returns.archive') ? [{ key: 'act', label: '', cls: 'w-actions', render: (x) => (!x.draft && !x.pieces && ['investigating', 'open'].includes(x.status)
+        ? html`<button class="btn btn--sm" type="button" data-action="archive" data-id="${x.id}">${FL.icon('archive')}Archiválás</button>` : '') }] : []),
     ];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Visszáruk', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=VR">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
@@ -252,7 +266,10 @@
       ${ui.table({ caption: 'Visszáruk', rows: [...draftRows, ...items], columns, rowHref: hrefOf, empty: 'Nincs nyitott visszáru.' })}`);
     ui.enableRowLinks(root);
     root.querySelector('[data-filters]').addEventListener('submit', (e) => { e.preventDefault(); FL.go(`${BASE}${FL.qs({ q: e.target.q.value.trim() })}`); });
-    ui.bind(root, { export: () => ui.exportCsv('visszaruk', columns, items) });
+    ui.bind(root, {
+      export: () => ui.exportCsv('visszaruk', columns, items),
+      archive: async (el) => { if (await archiveReturn(items.find((x) => x.id === Number(el.dataset.id)))) FL.reload(); },
+    });
     const draft = await ui.draftOf(ctx);
     if (draft) FL.actions.newReturn(draft);
     return null;
@@ -291,20 +308,23 @@
       const tab = open ? open.id.replace(/^tab-/, '') : 'lines';
       root.innerHTML = String(html`
         ${ui.pageHead({ title: `${r.number}${r.client_name ? ` · ${r.client_name}` : ''}`, crumb: { href: BASE, label: 'Visszáruk' },
-          actions: edit ? html`<button class="btn" type="button" data-action="add-line">${FL.icon('plus')}Tétel rögzítése</button>
-            ${r.lines.length ? html`<button class="btn btn--primary" type="button" data-action="finish">${FL.icon('check-circle')}Lezárás</button>` : ''}` : '' })}
+          actions: html`${edit ? html`<button class="btn" type="button" data-action="add-line">${FL.icon('plus')}Tétel rögzítése</button>
+            ${r.lines.length ? html`<button class="btn btn--primary" type="button" data-action="finish">${FL.icon('check-circle')}Lezárás</button>` : ''}` : ''}
+            ${!r.lines.length && ['investigating', 'open'].includes(r.status) && FL.can('returns.archive')
+              ? html`<button class="btn" type="button" data-action="archive">${FL.icon('archive')}Archiválás</button>` : ''}` })}
         ${r.status === 'investigating' && lead ? html`<section class="panel"><h2>Kivizsgálás (VR3)</h2>${thumbs(r.photos)}
           <form class="toolbar" data-link>${ui.field({ name: 'order_number', label: 'Megvan a rendelés? Rendelésszám vagy webshop szám', required: true })}
             <div class="actions toolbar__buttons"><button class="btn btn--primary" type="submit">${FL.icon('link-simple')}Hozzárendelés</button>
             <button class="btn" type="button" data-action="noorder">Lezárás rendelés nélkül</button></div></form></section>` : ''}
         <section class="panel">${ui.facts([
-          { label: 'Állapot', value: FL.status('return', r.status) },
+          { label: 'Állapot', value: FL.status('return', r.archived_at ? 'archived' : r.status) },
           { label: 'Csomagszám', value: r.code },
           { label: 'Rendelés', value: r.order_number ? (lead ? html`<a href="#/rendelesek/${r.order_id}">${r.order_number}</a>` : r.order_number) : '-' },
           ...(r.external_number ? [{ label: 'Webshop szám', value: r.external_number }] : []),
           { label: 'Vásárló', value: r.customer_name || '-' },
           { label: 'Érkezett', value: `${fmt.dateTime(r.created_at)}${r.created_by_name && !portal ? ` (${r.created_by_name})` : ''}` },
-          ...(r.done_at ? [{ label: 'Feldolgozva', value: fmt.dateTime(r.done_at) }] : []),
+          ...(r.archived_at ? [{ label: 'Archiválva', value: `${fmt.dateTime(r.archived_at)}${r.archived_by_name ? ` (${r.archived_by_name})` : ''}` }]
+            : r.done_at ? [{ label: 'Feldolgozva', value: fmt.dateTime(r.done_at) }] : []),
           ...(r.putaways && r.putaways.length && !portal ? [{ label: 'Betárolás', value: FL.putawayLinks(r.putaways) }] : []),
         ])}</section>
         ${ui.tabPanels([
@@ -383,6 +403,7 @@
 
     ui.bind(root, {
       'add-line': () => lineDialog(),
+      archive: async () => { const done = await archiveReturn(r); if (done) { r = done; draw(); } },
       decide: async (el) => { if (await FL.returnDecision(Number(el.dataset.id), el.dataset.choice)) FL.reload(); },
       execute: (el) => ui.run(el, async () => { await api.post(`/api/return-lines/${el.dataset.id}/execute`); ui.toast('Végrehajtva: az áru kikerült a karanténból.', 'ok'); FL.reload(); }),
       noorder: () => ui.dialog({
