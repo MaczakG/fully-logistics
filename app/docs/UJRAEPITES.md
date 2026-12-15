@@ -119,7 +119,7 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   a foglalás felszabadul, utána teendő a visszatárolásra. Asztali nézet: Folyamatok > Rendelések.
 - [x] **4. Kiszedés (KS1–KS5):** kézi eszközön (Kézi eszköz > Kiszedés). A raktáros a kiszedhető
   rendelések listájából (csak vásárló, csomagszám, cím; a legkorábbi feladási nap elöl, 14:00-as
-  zárás) kiválaszt egyet; a rendelés üres rekeszt kap (szkenneléssel), a tételek a helyek bejárási
+  zárás) kiválaszt egyet; a rendelés üres rekeszt kap (szkenneléssel; a lap felsorolja a rendelés termékeit db-bal, a rekesz méretéhez), a tételek a helyek bejárási
   sorrendjében jönnek. Tételenként:
   hely szkennelése, termék EAN vagy egységcímke (EAN nélküli cikknél a dedikált hely azonosít),
   mennyiség beírása, és az áru a rendelés rekeszébe kerül (a rekeszt csak a kiszedés elején kell
