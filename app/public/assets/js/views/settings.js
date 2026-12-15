@@ -1,6 +1,6 @@
 /* Beállítások (#/beallitasok/...): Felhasználók (role, the client of a portal user, the
    "Szabad áttárolás" right), Jogosultságok (the roles and their rights as a matrix), Általános (company, 14:00 cut-off, putaway hours, the two buttons of
-   VR7, how often the articles come from the webshops), Kimenő e-mailek (ÁT9, VR8); other files
+   VR7, how often the articles come from the webshops, e-mail sending through Mailgun), Kimenő e-mailek (ÁT9, VR8); other files
    add sections with FL.settingsSection. */
 (() => {
   'use strict';
@@ -223,6 +223,7 @@
 
   async function general(root) {
     const s = await api.get('/api/settings');
+    const m = s.email;
     const choices = s.rules.return_choices || ['Selejtezés', 'Visszakérem'];
     root.innerHTML = String(html`
       ${ui.pageHead({ title: 'Általános', actions: html`<button class="btn btn--primary" type="submit" form="set-form">${FL.icon('check')}Mentés</button>` })}
@@ -244,21 +245,47 @@
     options: [[0, 'Kikapcsolva (csak az ügyfél adatlapjának gombjával)'], [1, 'Óránként'], [2, '2 óránként'], [4, '4 óránként'], [6, '6 óránként'], [12, '12 óránként'], [24, 'Naponta']],
     hint: 'Az ügyfelek webshopjaiból az új cikkek felvétele, a meglévők nevének frissítése; a súlyt és a méretet csak akkor tölti ki, ha még nincs megadva.' })}
         </div></section>
+        <section class="panel"><h2>E-mail küldés (Mailgun)</h2>
+          <p class="small muted">${m.configured ? 'Bekapcsolva: a kimenő e-mailek 10 percenként mennek ki.' : 'Kikapcsolva: a levelek a Kimenő e-mailek listájában várnak. A domain, a feladó és az API kulcs megadásával kapcsol be; a bekapcsolás előtt sorba került levelek nem mennek ki.'}</p>
+          <div class="form-grid">
+          ${ui.field({ name: 'mail_domain', label: 'Küldő domain', optional: true, value: m.domain, hint: 'A Mailgunban hitelesített domain, például mg.fully.hu. Üresen a küldés ki van kapcsolva.' })}
+          ${ui.field({ name: 'mail_region', label: 'Régió', type: 'select', value: m.region, options: [['eu', 'EU (api.eu.mailgun.net)'], ['us', 'US (api.mailgun.net)']] })}
+          ${ui.field({ name: 'mail_from', label: 'Feladó címe', type: 'email', optional: true, value: m.from, hint: 'A küldő domain egy címe, például noreply@mg.fully.hu.' })}
+          ${ui.field({ name: 'mail_from_name', label: 'Feladó neve', optional: true, value: m.from_name, placeholder: s.company.name || 'Fully Logistics' })}
+          ${ui.field({ name: 'mail_reply_to', label: 'Válaszcím', type: 'email', optional: true, value: m.reply_to, hint: 'Ide érkezik, ha az ügyfél válaszol.' })}
+          ${ui.field({ name: 'mail_api_key', label: 'API kulcs', type: 'password', optional: true, placeholder: m.api_key ? `Mentve: ${m.api_key}` : '', hint: m.api_key ? 'Hagyd üresen, ha nem változik.' : 'Mailgun: Sending > Domain settings > Sending API keys.', attrs: 'autocomplete="new-password"' })}
+          </div>
+          <div class="actions"><button class="btn" type="button" data-action="mail-test">${FL.icon('paper-plane-tilt')}Mentés és próbalevél nekem</button></div>
+        </section>
       </form>`);
     const form = root.querySelector('#set-form');
+    const save = async () => {
+      const v = ui.formValues(form);
+      await api.put('/api/settings', {
+        company: { name: v.name, address: v.address, email: v.email, phone: v.phone },
+        rules: { cutoff: v.cutoff, putaway_hours: v.putaway_hours, product_import_hours: Number(v.product_import_hours), return_choices: [v.choice_a, v.choice_b] },
+        email: { domain: v.mail_domain || '', region: v.mail_region, from: v.mail_from || '', from_name: v.mail_from_name || '', reply_to: v.mail_reply_to || '', api_key: v.mail_api_key || '' },
+      });
+      FL.state.me = await api.get('/api/me');
+    };
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const v = ui.formValues(form);
       try {
-        await api.put('/api/settings', {
-          company: { name: v.name, address: v.address, email: v.email, phone: v.phone },
-          rules: { cutoff: v.cutoff, putaway_hours: v.putaway_hours, product_import_hours: Number(v.product_import_hours), return_choices: [v.choice_a, v.choice_b] },
-        });
-        FL.state.me = await api.get('/api/me');
+        await save();
         ui.toast('Beállítások mentve.', 'ok');
+        FL.reload();
       } catch (err) {
         ui.showErrors(form, err);
       }
+    });
+    ui.bind(root, {
+      'mail-test': (el) => ui.run(el, async () => {
+        try { await save(); } catch (err) { ui.showErrors(form, err); return; }
+        try {
+          const r = await api.post('/api/settings/email-test', {});
+          ui.toast(r.message, 'ok');
+        } finally { FL.reload(); }
+      }),
     });
   }
 

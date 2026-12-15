@@ -5,7 +5,8 @@
 //   GET  /api/stock?q=&client_id=&status=&location=     stock rows with location, unit, product
 //   GET  /api/movements · GET /api/scans                the logs (0. Naplózás)
 //   GET  /api/emails                                    e-mails to clients (ÁT9, VR8)
-//   GET PUT /api/settings                               company, rules (cut-off, putaway hours, VR7 buttons)
+//   GET PUT /api/settings                               company, rules (cut-off, putaway hours, VR7 buttons), e-mail sending
+//   POST /api/settings/email-test                       a test e-mail to the signed-in user (Mailgun)
 
 import { all, first, getSetting, run, setSetting } from '../lib/db.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/http.js';
@@ -13,6 +14,15 @@ import { validate } from '../lib/validate.js';
 import { audit } from '../lib/audit.js';
 import { ADMIN, EVERYONE, LEADS, todoRightsSql } from '../lib/perm.js';
 import { nowIso } from '../lib/time.js';
+import { maskCredentials } from '../lib/crypto.js';
+import { mailSettings, saveMailSettings, sendMail, sendQueued } from '../lib/mail.js';
+import { registerJob } from '../cron.js';
+
+// The queued e-mails go out every 10 minutes once sending is set up (lib/mail.js).
+registerJob('*/10 * * * *', 'emails', (env) => sendQueued(env));
+
+const mailOut = (conf) => ({ ...conf.settings, api_key: maskCredentials({ k: conf.apiKey }).k, configured: conf.configured });
+const DOMAIN = /^(?=.{3,200}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
 
 const like = (q) => `%${String(q || '').trim()}%`;
 
@@ -120,12 +130,30 @@ export function register(r) {
   r.get('/api/settings', async (ctx) => ({
     company: await getSetting(ctx.env.DB, 'company', {}),
     rules: await getSetting(ctx.env.DB, 'rules', {}),
-    email: await getSetting(ctx.env.DB, 'email', {}),
+    email: mailOut(await mailSettings(ctx.env)),
   }), { roles: LEADS });
 
   r.put('/api/settings', async (ctx) => {
     const db = ctx.env.DB;
     const body = await ctx.body();
+    let mail = null;
+    if (body.email) {
+      try {
+        const d = validate(body.email, {
+          domain: { type: 'str', max: 200, default: '' }, region: { type: 'enum', values: ['eu', 'us'], default: 'eu' },
+          from: { type: 'email', default: '' }, from_name: { type: 'str', max: 100, default: '' }, reply_to: { type: 'email', default: '' },
+          api_key: { type: 'str', max: 200, default: '' },
+        });
+        d.domain = d.domain.trim().toLowerCase();
+        if (d.domain && !DOMAIN.test(d.domain)) throw badRequest('Érvénytelen domain.', { domain: 'Például mg.fully.hu' });
+        const { api_key: apiKey, ...settings } = d;
+        mail = { settings, apiKey: apiKey.trim() };
+      } catch (err) {
+        // the fields are mail_* on the page
+        if (err.fields) err.fields = Object.fromEntries(Object.entries(err.fields).map(([k, v]) => [`mail_${k}`, v]));
+        throw err;
+      }
+    }
     if (body.company) {
       const d = validate(body.company, { name: { type: 'str', required: true, max: 200 }, address: { type: 'str', max: 300, default: '' }, email: { type: 'email', default: '' }, phone: { type: 'str', max: 40, default: '' } });
       await setSetting(db, 'company', d);
@@ -140,12 +168,18 @@ export function register(r) {
       }
       await setSetting(db, 'rules', { ...d, return_choices: choices.map((c) => c.trim()) });
     }
-    if (body.email) {
-      const d = validate(body.email, { provider: { type: 'enum', values: ['', 'ses'], default: '' }, from: { type: 'email', default: '' } });
-      await setSetting(db, 'email', d);
-    }
-    await audit(ctx, { module: 'settings', action: 'edit', entity: 'settings', summary: 'Beállítások módosítva', details: Object.keys(body) });
-    return { ok: true };
+    if (mail) await saveMailSettings(ctx.env, mail.settings, mail.apiKey);
+    await audit(ctx, { module: 'settings', action: 'edit', entity: 'settings', summary: `Beállítások módosítva${body.email && body.email.api_key ? ' (új Mailgun kulcs)' : ''}`, details: Object.keys(body) });
+    return { ok: true, email: mailOut(await mailSettings(ctx.env)) };
+  }, { roles: ADMIN });
+
+  r.post('/api/settings/email-test', async (ctx) => {
+    const conf = await mailSettings(ctx.env);
+    if (!conf.configured) throw conflict('Előbb add meg a domaint, a feladót és az API kulcsot, és mentsd.');
+    const me = await first(ctx.env.DB, 'SELECT email FROM users WHERE id = ?', ctx.user.id);
+    const r = await sendMail(conf, { to: me.email, subject: 'Fully Logistics: próbalevél', html: '<p>Ez egy próbalevél. A kimenő e-mailek küldése működik.</p>' });
+    if (!r.ok) throw badRequest(r.error);
+    return { ok: true, message: `Próbalevél elküldve: ${me.email}` };
   }, { roles: ADMIN });
 }
 

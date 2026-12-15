@@ -109,7 +109,7 @@ export const ROUTE_PERMS = {
   'GET /api/stock': 'stock.view', 'GET /api/portal/stock': 'stock.view', 'POST /api/stock/:id/quarantine': 'stock.quarantine',
   'GET /api/movements': 'history.view', 'GET /api/history': 'history.view', 'GET /api/history/:type/:id': 'history.view',
   'GET /api/scans': 'scans.view', 'GET /api/portal/overview': 'overview.view',
-  'GET /api/emails': 'emails.view', 'GET /api/settings': 'settings.view', 'PUT /api/settings': 'settings.edit',
+  'GET /api/emails': 'emails.view', 'GET /api/settings': 'settings.view', 'PUT /api/settings': 'settings.edit', 'POST /api/settings/email-test': 'settings.edit',
 
   'GET /api/receipts': 'receipts.view', 'GET /api/receipts/:id': 'receipts.view', 'POST /api/receipts': 'receipts.create',
   'POST /api/receipts/:id/scan': 'receipts.create', 'POST /api/receipts/:id/lines': 'receipts.create',

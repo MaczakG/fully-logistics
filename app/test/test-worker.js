@@ -14,6 +14,7 @@ import * as wms from '../worker/lib/wms.js';
 import * as notify from '../worker/lib/notify.js';
 import * as billing from '../worker/lib/billing.js';
 import * as fx from '../worker/lib/fx.js';
+import * as mailLib from '../worker/lib/mail.js';
 import { scheduled } from '../worker/cron.js';
 import { listPlatforms, runWithMockedHttp, testConnection } from '../worker/integrations/webshops/index.js';
 
@@ -41,9 +42,26 @@ function splitSql(text) {
   return out;
 }
 
-const LIBS = { accounts, crypto, wms, notify, billing, fx, cron: { scheduled }, webshops: { runWithMockedHttp, listPlatforms, testConnection } };
+// The e-mail job against a scripted Mailgun: answers the statuses in order (then 200) and returns
+// what each request carried; putFile puts a file in the bucket for an attachment.
+const mail = {
+  async sendQueued(env, statuses = []) {
+    const requests = [];
+    const fetch = async (url, init) => {
+      const f = init.body;
+      requests.push({ url: String(url), auth: init.headers.authorization, from: f.get('from'), to: f.getAll('to'), subject: f.get('subject'),
+        html: f.get('html'), reply_to: f.get('h:Reply-To'), attachments: await Promise.all(f.getAll('attachment').map(async (a) => [a.name, a.type, await a.text()])) });
+      const status = statuses[requests.length - 1] ?? 200;
+      return Response.json(status === 200 ? { id: `<m${requests.length}@mg.example>`, message: 'Queued. Thank you.' } : { message: "'to' parameter is not a valid address" }, { status });
+    };
+    return { result: await mailLib.sendQueued(env, { fetch }), requests };
+  },
+  putFile: (env, key, text, type) => env.FILES.put(key, text, { httpMetadata: { contentType: type } }),
+};
+
+const LIBS = { accounts, crypto, wms, notify, billing, fx, mail, cron: { scheduled }, webshops: { runWithMockedHttp, listPlatforms, testConnection } };
 // Functions whose first parameter is env rather than ctx.
-const TAKES_ENV = /^(accounts|crypto|webshops)\.|^cron\.scheduled$|^notify\.runNotifications$|^billing\.storageSnapshot$|^fx\.(ratesJob|refreshRates)$/;
+const TAKES_ENV = /^(accounts|crypto|webshops|mail)\.|^cron\.scheduled$|^notify\.runNotifications$|^billing\.storageSnapshot$|^fx\.(ratesJob|refreshRates)$/;
 // Functions whose first parameter is the D1 database.
 const TAKES_DB = /^wms\.(productByCode|searchProducts|locationByCode|rules)$/;
 
