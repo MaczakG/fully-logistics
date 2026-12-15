@@ -247,6 +247,8 @@
   });
 
   /* ---------------------------------------------------------------- desktop: handovers */
+  // View only, two tabs: the parcels waiting for a courier and the handovers in progress. The handover itself
+  // is done on the handheld (Átadás futárnak); the closed ones are in Rendeléstörténet (Lezártak).
   FL.view('handovers', {
     async render(root, ctx) {
       root.classList.add('list-page');
@@ -262,17 +264,40 @@
         { key: 'closed_at', label: 'Lezárva', render: (h) => (h.closed_at ? fmt.dateTime(h.closed_at) : '') },
         { key: 'list_id', label: 'Lista', render: (h) => (h.list_id ? html`<a href="${api.documentUrl(h.list_id, true)}" target="_blank" rel="noopener">PDF</a>` : '') },
       ];
+      const parcelCols = [
+        { key: 'carrier', label: 'Futár', render: (p) => carrierName(p.carrier) },
+        { key: 'number', label: 'Rendelés', render: (p) => html`<a href="#/rendelesek/${p.order_id}">${p.number}</a>${p.external_number ? html` <span class="muted">${p.external_number}</span>` : ''}` },
+        { key: 'client_name', label: 'Ügyfél', cls: 'cap-s' },
+        { key: 'customer_name', label: 'Vásárló', cls: 'cap-s' },
+        { key: 'city', label: 'Település', render: (p) => [p.zip, p.city].filter(Boolean).join(' ') },
+        { key: 'tracking_number', label: 'Csomagszám', cls: 'mono' },
+        { key: 'seq', label: 'Csomag', align: 'num', render: (p) => (p.of_packages > 1 ? `${p.seq}/${p.of_packages}` : '') },
+        { key: 'weight_g', label: 'Súly', align: 'num', render: (p) => (p.weight_g ? kg(p.weight_g) : '') },
+        { key: 'cod_amount', label: 'Utánvét', align: 'num', render: (p) => (p.cod_amount ? fmt.money(p.cod_amount) : '') },
+        { key: 'location', label: 'Kiadóhely', cls: 'mono' },
+        { key: 'closed_at', label: 'Csomagolva', render: (p) => (p.closed_at ? fmt.dateTime(p.closed_at) : '') },
+      ];
       const waiting = d.waiting.map((w) => `${carrierName(w.carrier)}: ${w.n}`).join(', ');
+      const lists = {
+        parcels: { name: 'atadasra-var', columns: parcelCols, rows: d.parcels },
+        open: { name: 'atadasok-folyamatban', columns, rows: d.items },
+      };
       root.innerHTML = String(html`
         ${ui.pageHead({ title: 'Átadások', actions: html`<a class="btn" data-tool="closed" href="#/rendelestortenet?type=FA">${FL.icon('clock-counter-clockwise')}Lezártak</a><button class="btn" type="button" data-action="export" data-tool="export">${FL.icon('download-simple')}Exportálás</button>` })}
-        <p>${waiting ? `Átadásra vár: ${waiting} csomag.` : 'Nincs átadásra váró csomag.'}</p>
         <form class="toolbar" data-filters role="search">
           ${ui.field({ name: 'carrier', label: 'Futár', type: 'select', value: carrier, placeholder: 'Mind', options: Object.entries(FL.state.meta.carriers) })}
           ${ui.searchButtons(carrier ? { href: '#/atadasok' } : {})}
         </form>
-        ${ui.table({ caption: 'Átadások', rows: d.items, columns, rowHref: (h) => `#/rendelestortenet/fa/${h.id}`, empty: 'Nincs folyamatban átadás.' })}`);
+        ${waiting ? html`<p class="list-note small muted">Átadásra vár: ${waiting} csomag.</p>` : ''}
+        ${ui.tabPanels([
+          { key: 'parcels', label: 'Átadásra vár', count: d.parcels.length, body: ui.table({ caption: 'Átadásra vár', rows: d.parcels, columns: parcelCols, rowHref: (p) => `#/rendelesek/${p.order_id}`, empty: 'Nincs átadásra váró csomag.' }) },
+          { key: 'open', label: 'Folyamatban', count: d.items.length, body: ui.table({ caption: 'Folyamatban lévő átadások', rows: d.items, columns, rowHref: (h) => `#/rendelestortenet/fa/${h.id}`, empty: 'Nincs folyamatban átadás.' }) },
+        ], 'Az átadások listái')}`);
       root.querySelector('[data-filters]').addEventListener('submit', (e) => { e.preventDefault(); FL.go(`#/atadasok${FL.qs({ carrier: e.target.carrier.value })}`); });
-      ui.bind(root, { export: () => ui.exportCsv('atadasok', columns, d.items) });
+      ui.bind(root, { export: () => {
+        const l = lists[root.querySelector('[data-tabs] [role="tab"][aria-selected="true"]').id.replace(/^tab-/, '')];
+        ui.exportCsv(l.name, l.columns, l.rows);
+      } });
       return null;
     },
   });

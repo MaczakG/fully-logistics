@@ -14,7 +14,7 @@
 //   POST /api/packing/:id/tracking { numbers }          CS6 without the courier API: parcel numbers typed in
 //   POST /api/packing/:id/dispatch { code }             CS7: onto the courier's dispatch location ("Csomagolva")
 //
-//   GET  /api/handovers?carrier=&status=                the handovers (desktop)
+//   GET  /api/handovers?carrier=&status=                the handovers (desktop, view only) and the parcels waiting for one
 //   GET  /api/handovers/carrier/:carrier                the open handover of a courier and the parcels waiting for it
 //   POST /api/handovers/scan     { carrier, code }      CS7: a parcel (its label) onto the open handover
 //   POST /api/handovers/:id/close { driver_name, plate, signature }  CS7-CS8: the list with the driver's name, plate and
@@ -361,6 +361,13 @@ export function register(r) {
         FROM handovers h LEFT JOIN users u ON u.id = h.created_by WHERE ${where.join(' AND ')} ORDER BY h.id DESC LIMIT 1000`, ...args),
       waiting: await all(ctx.env.DB, `SELECT pk.carrier, COUNT(*) AS n FROM packages pk JOIN orders o ON o.id = pk.order_id
         WHERE o.status = 'packed' AND pk.handover_id IS NULL GROUP BY pk.carrier`),
+      // every parcel packed and not yet on a handover, of the courier chosen
+      parcels: await all(ctx.env.DB, `SELECT pk.id, pk.carrier, pk.seq, pk.tracking_number, pk.weight_g, pk.closed_at, l.code AS location,
+          o.id AS order_id, o.number, o.external_number, o.customer_name, o.zip, o.city, o.cod_amount, c.name AS client_name,
+          (SELECT COUNT(*) FROM packages x WHERE x.order_id = o.id) AS of_packages
+        FROM packages pk JOIN orders o ON o.id = pk.order_id JOIN clients c ON c.id = o.client_id LEFT JOIN locations l ON l.id = pk.location_id
+        WHERE o.status = 'packed' AND pk.handover_id IS NULL ${carrier ? 'AND pk.carrier = ?' : ''}
+        ORDER BY pk.carrier, pk.closed_at, o.number, pk.seq LIMIT 2000`, ...(carrier ? [carrier] : [])),
     };
   }, { roles: STAFF });
 

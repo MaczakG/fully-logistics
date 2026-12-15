@@ -99,6 +99,10 @@ test('CS6-CS8: parcel number, dispatch location, handover with signature', async
   assert.deepEqual(await stockAt('KIADO-GLS'), [{ sku: 'KG-2002', qty: 2 }, { sku: 'KG-2003', qty: 1 }]);
   assert.equal(ok(await op.get('/api/home')).counts.handover, 1);
 
+  // the desktop Átadások page (view only): the parcel waiting, by courier
+  const list = ok(await lead.get('/api/handovers?carrier=gls&status=open'));
+  assert.deepEqual(list.parcels.map((p) => [p.number, p.tracking_number, p.location]), [[first.number, 'GLS0001', 'KIADO-GLS']]);
+  assert.equal(ok(await lead.get('/api/handovers?carrier=dpd&status=open')).parcels.length, 0, 'another courier');
   let h = ok(await op.get('/api/handovers/carrier/gls'));
   assert.deepEqual([h.waiting.length, h.scanned.length], [1, 0]);
   assert.equal((await op.post('/api/handovers/scan', { carrier: 'gls', code: 'XXX' })).status, 400);
@@ -106,6 +110,7 @@ test('CS6-CS8: parcel number, dispatch location, handover with signature', async
   h = ok(await op.post('/api/handovers/scan', { carrier: 'gls', code: 'GLS0001' }));
   assert.deepEqual([h.waiting.length, h.scanned.length], [0, 1]);
   assert.match(h.handover.number, /^FA-\d{4}-\d{5}$/);
+  assert.equal(ok(await lead.get('/api/handovers?carrier=gls&status=open')).parcels.length, 0, 'on the handover in progress now');
   assert.equal((await op.post(`/api/handovers/${h.handover.id}/close`, { signature: SIG })).status, 400, 'the driver\'s name and plate');
   assert.equal((await op.post(`/api/handovers/${h.handover.id}/close`, { driver_name: 'Kiss Péter', plate: 'abc-123' })).status, 400, 'the driver signs');
   const closed = ok(await op.post(`/api/handovers/${h.handover.id}/close`, { driver_name: 'Kiss Péter', plate: 'abc 123', signature: SIG }));

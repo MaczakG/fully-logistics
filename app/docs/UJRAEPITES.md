@@ -150,7 +150,10 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   webshop a beállított csomagolás állapotot kapja).
   Átadáskor a futár csomagjainak szkennelése, a futár neve és rendszáma, aláírás, átadási lista PDF; a rendelések „Feladva”,
   az áru kikerül a készletből, a csomagszám visszamegy a webshopba, MPL-nél napi zárás.
-  Asztali nézet: Folyamatok > Átadások.
+  Asztali nézet: Folyamatok > Átadások, csak megtekintés (átadni a kézi eszközön lehet): két fül, az
+  „Átadásra vár” a csomagolt, még átadáshoz nem rendelt csomagok (futár, rendelés, vásárló, település,
+  csomagszám, súly, utánvét, kiadóhely; `GET /api/handovers` `parcels`), a „Folyamatban” a nyitott
+  átadások; a lezártak a Rendeléstörténetben (Lezártak), az Exportálás az aktív fül listáját adja.
 - [x] **6. Visszáru (VR1–VR8) és karantén:** kézi eszközön (Kézi eszköz > Visszáru). A futárcímke
   szkennelése a csomagszám alapján megtalálja a rendelést és az ügyfelet. Ha nincs egyezés: fotó,
   és a műszakvezető Teendői közé kerül; ő a visszáru oldalán rendelést rendel hozzá, vagy lezárja
