@@ -56,8 +56,11 @@ let first;
 test('CS1-CS3: the tote opens the order, every piece scanned', async () => {
   first = await pickedOrder(102, 'gls', [{ product_id: 1102, qty: 2 }, { product_id: 1103, qty: 1 }], 'T-001');
   assert.equal((await op.post('/api/packing/open', { code: 'T-002' })).status, 400, 'nothing in that tote');
+  const toteOf = async () => ok(await lead.get('/api/totes')).items.find((t) => t.code === 'T-001').state;
+  assert.equal(await toteOf(), 'picked', 'Csomagolásra vár');
   let d = ok(await op.post('/api/packing/open', { code: 'T-001' }));
   assert.deepEqual([d.id, d.status, d.complete], [first.id, 'packing', false]);
+  assert.equal(await toteOf(), 'packing', 'the packer scanned it: Csomagolás alatt');
   d = ok(await op.post(`/api/packing/${first.id}/scan`, { code: EAN['KG-2002'] }));
   d = ok(await op.post(`/api/packing/${first.id}/scan`, { code: EAN['KG-2002'] }));
   assert.equal((await op.post(`/api/packing/${first.id}/scan`, { code: EAN['KG-2002'] })).status, 400, 'more than ordered');

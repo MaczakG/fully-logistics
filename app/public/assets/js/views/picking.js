@@ -118,9 +118,18 @@
 
     const drawTote = () => {
       const o = orderOf(t.totes_missing[0]);
+      // what goes into the tote, a product once (it may come from several places), so the picker
+      // takes a tote that fits
+      const goods = [...t.items.filter((i) => i.order_id === o.order_id).reduce((m, i) => {
+        const g = m.get(i.product_id) || { name: i.name, sku: i.sku, qty: 0 };
+        g.qty += i.qty;
+        return m.set(i.product_id, g);
+      }, new Map()).values()];
       root.innerHTML = String(FL.hh.step({
-        code: 'KS5', title: 'Rekesz a rendeléshez', sub: 'Vegyél egy üres rekeszt, és szkenneld be. A rendelés összes terméke ebbe kerül; tételenként nem kell újra szkennelni.',
+        code: 'KS5', title: 'Rekesz a rendeléshez', sub: 'Ezek kerülnek a rekeszbe: ehhez illő üres rekeszt vegyél, és szkenneld be. Tételenként nem kell újra szkennelni.',
         body: html`<div class="hh-card hh-card--target"><p class="hh-big">${o.customer_name}</p><span class="muted">${o.number} · ${FL.state.meta.carriers[o.carrier] || ''}</span></div>
+          <div class="hh-card hh-goods"><div class="hh-row muted"><span>Termék</span><span>Összesen: ${fmt.int(goods.reduce((n, g) => n + g.qty, 0))} db</span></div>
+            ${goods.map((g) => html`<div class="hh-row"><span>${g.name} <span class="muted">${g.sku}</span></span><b>${fmt.int(g.qty)} db</b></div>`)}</div>
           ${FL.hh.scan({ id: 'ks-tote', label: 'Rekesz', placeholder: 'Üres rekesz szkennelése' })}${FL.hh.msgBox()}
           ${leave()}`,
       }));
@@ -174,7 +183,8 @@
   // Every tote with the order in it now; a tote's page lists the order's lines in one table: still
   // to pick (and from where) or already in the tote.
   const TOTE_STATES = {
-    free: ['Szabad', 'ok'], picking: ['Kiszedés alatt', 'info'], picked: ['Csomagolásra vár', 'warn'], goods: ['Áru van benne, rendelés nélkül', 'danger'],
+    free: ['Szabad', 'ok'], picking: ['Kiszedés alatt', 'info'], picked: ['Csomagolásra vár', 'warn'], packing: ['Csomagolás alatt', 'info'],
+    goods: ['Áru van benne, rendelés nélkül', 'danger'],
   };
   const LINE_STATES = { done: ['Kiszedve', 'ok'], open: ['Kiszedésre vár', 'info'], short: ['Hiány, nincs készlet', 'danger'] };
   const chip = ([label, tone]) => html`<span class="chip" data-tone="${tone}">${label}</span>`;

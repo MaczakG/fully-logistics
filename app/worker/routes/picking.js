@@ -44,8 +44,13 @@ const TOTE_COLS = `l.id, l.code, l.zone, l.active, pto.task_id, t.number AS task
     (SELECT COALESCE(SUM(qty), 0) FROM order_lines WHERE order_id = o.id) AS ordered,
     (SELECT COALESCE(SUM(picked_qty), 0) FROM order_lines WHERE order_id = o.id) AS picked,
     (SELECT COALESCE(SUM(qty), 0) FROM stock WHERE location_id = l.id) AS on_tote`;
-// free: empty and no order; picking: being picked into it; picked: all in, to packing; goods: something is in it without an order
-const toteState = (x) => (x.order_id ? (x.order_status === 'picking' && x.task_status !== 'done' ? 'picking' : 'picked') : x.on_tote > 0 ? 'goods' : 'free');
+// free: empty and no order; picking: being picked into it; picked: all in, to packing; packing: the packer
+// scanned it (CS1); goods: something is in it without an order
+const toteState = (x) => {
+  if (!x.order_id) return x.on_tote > 0 ? 'goods' : 'free';
+  if (x.order_status === 'picking' && x.task_status !== 'done') return 'picking';
+  return x.order_status === 'packing' ? 'packing' : 'picked';
+};
 const toteRow = (x) => ({ ...x, active: !!x.active, missing: x.order_id ? Math.max(0, x.ordered - x.picked) : 0, state: toteState(x) });
 
 const ITEM_SQL = `SELECT pi.*, p.sku, p.name, p.photo_id, l.code AS location, l.kind AS location_kind, l.product_id AS dedicated,
