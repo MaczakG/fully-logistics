@@ -183,7 +183,8 @@
   // Every tote with the order in it now; a tote's page lists the order's lines in one table: still
   // to pick (and from where) or already in the tote.
   const TOTE_STATES = {
-    free: ['Szabad', 'ok'], picking: ['Kiszedés alatt', 'info'], picked: ['Csomagolásra vár', 'warn'], goods: ['Áru van benne, rendelés nélkül', 'danger'],
+    free: ['Szabad', 'ok'], picking: ['Kiszedés alatt', 'info'], picked: ['Csomagolásra vár', 'warn'], packing: ['Csomagolás alatt', 'info'],
+    goods: ['Áru van benne, rendelés nélkül', 'danger'],
   };
   const LINE_STATES = { done: ['Kiszedve', 'ok'], open: ['Kiszedésre vár', 'info'], short: ['Hiány, nincs készlet', 'danger'] };
   const chip = ([label, tone]) => html`<span class="chip" data-tone="${tone}">${label}</span>`;
