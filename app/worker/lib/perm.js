@@ -129,6 +129,7 @@ export const ROUTE_PERMS = {
   'POST /api/picking/:id/tote': 'picking.work', 'POST /api/picking/:id/items/:item/location': 'picking.work',
   'POST /api/picking/:id/items/:item/product': 'picking.work', 'POST /api/picking/:id/items/:item/pick': 'picking.work',
   'POST /api/picking/:id/finish': 'picking.work',
+  'POST /api/picking/:id/leave': 'picking.work',
   'GET /api/totes': 'picking.view', 'GET /api/totes/:id': 'picking.view', 'POST /api/totes': 'picking.totes',
 
   'GET /api/packing/:id': 'packing.view', 'POST /api/packing/open': 'packing.work', 'POST /api/packing/:id/scan': 'packing.work',
