@@ -37,7 +37,7 @@ test('KS1: the orders to pick, only customer, numbers and address; the operator 
   assert.deepEqual(d.pickable.map((o) => [o.id, o.customer_name, o.zip, o.city, o.address]), [
     [ids.o1, 'Vevő', '1111', 'Budapest', 'Fő utca 1.'], [ids.o2, 'Vevő', '1111', 'Budapest', 'Fő utca 1.'], [ids.o3, 'Vevő', '1111', 'Budapest', 'Fő utca 1.'],
   ], 'the earliest first');
-  assert.deepEqual(Object.keys(d.pickable[0]).sort(), ['address', 'city', 'country', 'customer_name', 'external_number', 'id', 'number', 'zip']);
+  assert.deepEqual(Object.keys(d.pickable[0]).sort(), ['address', 'city', 'country', 'customer_name', 'external_number', 'id', 'number', 'tote', 'zip']);
   const queue = ok(await lead.get('/api/picking')).queue;
   assert.deepEqual(queue.map((o) => [o.id, o.status, o.lines, o.pieces, o.task_id]), [
     [ids.o1, 'pickable', 1, 3, null], [ids.o2, 'pickable', 2, 7, null], [ids.o3, 'pickable', 1, 8, null],
@@ -169,24 +169,26 @@ test('KS5: the tote to the packing station; then the next order; without EAN the
   ].sort());
 });
 
-test('Kilépés: the order back to the list; what is in the tote stays, the rest is picked next time into it', async () => {
+test('Kilépés: the order back to the list; a tote scanned stays the order\'s, the rest is picked next time into it', async () => {
   const toteOf = async (code) => ok(await lead.get('/api/totes')).items.find((t) => t.code === code);
   const statusOf = async (id) => (await srv.query('SELECT status FROM orders WHERE id = ?', id))[0].status;
-  // nothing picked yet: as if it was never taken
+  // no tote yet: as if it was never taken
   const mine = ok(await op.get('/api/picking')).active;
   const o2 = (await srv.query('SELECT number FROM orders WHERE id = ?', ids.o2))[0].number;
   assert.deepEqual([mine.order_number, mine.customer_name], [o2, 'Vevő'], 'the one in progress, on top of the list');
   assert.equal((await op2.post(`/api/picking/${mine.id}/leave`, {})).status, 403, 'another operator\'s picking');
-  assert.deepEqual(ok(await op.post(`/api/picking/${mine.id}/leave`, {})), { ok: true, kept: false });
+  assert.deepEqual(ok(await op.post(`/api/picking/${mine.id}/leave`, {})), { ok: true, kept: false, tote: null });
   assert.equal(await statusOf(ids.o2), 'pickable');
   assert.deepEqual(await srv.query('SELECT id FROM pick_tasks WHERE id = ?', mine.id), [], 'the picking goes');
   const d = ok(await op.get('/api/picking'));
   assert.equal(d.active, null);
   assert.ok(d.pickable.some((o) => o.id === ids.o2), 'back on the list');
-  // op2 left with a tote but nothing in it: the tote is free again
+  // op2 left after the tote scan, nothing in it yet: the tote stays the order's
   const t1 = ok(await op2.get('/api/picking')).active;
-  assert.deepEqual(ok(await op2.post(`/api/picking/${t1.id}/leave`, {})), { ok: true, kept: false });
-  assert.deepEqual([await statusOf(ids.o1), (await toteOf('T-001')).state], ['pickable', 'free']);
+  assert.deepEqual(ok(await op2.post(`/api/picking/${t1.id}/leave`, {})), { ok: true, kept: false, tote: 'T-001' });
+  let held = await toteOf('T-001');
+  assert.deepEqual([await statusOf(ids.o1), held.state, held.order_id, held.worker], ['pickable', 'paused', ids.o1, null], 'Kiszedésre vár, nobody on it');
+  assert.equal(ok(await op.get('/api/picking')).pickable.find((o) => o.id === ids.o1).tote, 'T-001', 'the list shows its tote');
 
   // something picked: it stays in the tote, the picking closes with it
   let t = ok(await op.post('/api/picking', { order_id: ids.o2 }));
@@ -195,7 +197,7 @@ test('Kilépés: the order back to the list; what is in the tote stays, the rest
   ok(await op.post(`/api/picking/${t.id}/items/${it.id}/location`, { code: it.location }));
   ok(await op.post(`/api/picking/${t.id}/items/${it.id}/product`, { code: EAN[it.sku] }));
   t = ok(await op.post(`/api/picking/${t.id}/items/${it.id}/pick`, { qty: it.qty }));
-  assert.deepEqual(ok(await op.post(`/api/picking/${t.id}/leave`, {})), { ok: true, kept: true });
+  assert.deepEqual(ok(await op.post(`/api/picking/${t.id}/leave`, {})), { ok: true, kept: true, tote: 'T-002' });
   assert.equal(await statusOf(ids.o2), 'pickable', 'not Kiszedés alatt');
   assert.deepEqual(await srv.query('SELECT status FROM pick_tasks WHERE id = ?', t.id), [{ status: 'done' }]);
   assert.equal((await op.post(`/api/picking/${t.id}/leave`, {})).status, 409, 'closed already');
@@ -204,9 +206,19 @@ test('Kilépés: the order back to the list; what is in the tote stays, the rest
   assert.deepEqual([tote.state, tote.order_id, tote.picked, tote.missing, tote.worker], ['paused', ids.o2, 2, 5, null], 'nobody works on it');
   const lines = ok(await lead.get(`/api/totes/${tote.id}`)).lines;
   assert.deepEqual(lines.map((l) => [l.sku, l.missing, l.state]), [['KB-1001', 0, 'done'], ['KB-1003', 5, 'open']]);
+  // o1 taken again: into its tote without a scan; o2's tote is not free for it
   const other = ok(await op2.post('/api/picking', { order_id: ids.o1 }));
-  assert.equal((await op2.post(`/api/picking/${other.id}/tote`, { order_id: ids.o1, code: 'T-002' })).status, 400, 'the goods in it are another order\'s');
-  ok(await op2.post(`/api/picking/${other.id}/leave`, {}));
+  assert.deepEqual([other.orders[0].tote, other.totes_missing], ['T-001', []]);
+  held = await toteOf('T-001');
+  assert.deepEqual([held.state, held.worker], ['picking', 'Teszt operator']);
+  assert.equal((await op2.post(`/api/picking/${other.id}/tote`, { order_id: ids.o1, code: 'T-002' })).status, 400, 'T-002 is o2\'s');
+  assert.deepEqual(ok(await op2.post(`/api/picking/${other.id}/leave`, {})).tote, 'T-001');
+  // an empty tote held by a left order is not free for another one either
+  const c = { customer_name: 'Y', zip: '1', city: 'B', address: 'C', carrier: 'gls' };
+  const y = ok(await lead.post('/api/orders', { client_id: 101, ...c, lines: [{ product_id: 1001, qty: 1 }] }));
+  const ty = ok(await op.post('/api/picking', { order_id: y.id }));
+  assert.equal((await op.post(`/api/picking/${ty.id}/tote`, { order_id: y.id, code: 'T-001' })).status, 400, 'T-001 is o1\'s');
+  assert.deepEqual(ok(await op.post(`/api/picking/${ty.id}/leave`, {})), { ok: true, kept: false, tote: null });
 
   // anyone goes on with it: the rest only, into the same tote without a scan
   t = ok(await op2.post('/api/picking', { order_id: ids.o2 }));
