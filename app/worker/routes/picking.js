@@ -15,8 +15,8 @@
 //                                                       shortage: another location if there is one, the location to Teendők
 //   POST /api/picking/:id/finish                        KS5: every item in the tote: the picker closes the tote, the
 //                                                       order goes to packing
-//   POST /api/picking/:id/leave                         Kilépés: the order goes back to the queue (Kiszedhető); what is
-//                                                       in the tote stays there, the rest is picked next time into it
+//   POST /api/picking/:id/leave                         Kilépés: the order goes back to the queue (Kiszedhető); a tote
+//                                                       scanned stays the order's, the rest is picked next time into it
 //   GET  /api/totes                                     Rekeszek: every tote with the order in it now, who works on it,
 //                                                       picked / missing
 //   GET  /api/totes/:id                                 a tote: its order's lines (ordered, picked, missing, where from),
@@ -37,12 +37,13 @@ import { markBroken } from '../lib/stockmove.js';
 import { stageReached } from '../integrations/webshops/index.js';
 
 
-// The order in a tote now: the latest picked order on it that is not past packing, or one waiting to be
-// picked on (left, or a packing discrepancy) while its goods are in the tote.
+// An order holds its tote from the tote scan (KS5) until it is packed, also while it waits to be picked
+// on (Kilépés, a packing discrepancy): its latest tote. HOLDS(x): the pick_task_orders row x is such a hold.
+const HOLDS = (x, o) => `${o}.status IN ('received', 'shortage', 'pickable', 'picking', 'picked', 'packing')
+  AND ${x}.task_id = (SELECT MAX(z.task_id) FROM pick_task_orders z WHERE z.order_id = ${x}.order_id AND z.tote_id IS NOT NULL)`;
+// The order in a tote now: the one holding it.
 const TOTE_LINK = `LEFT JOIN pick_task_orders pto ON pto.rowid = (SELECT x.rowid FROM pick_task_orders x JOIN orders xo ON xo.id = x.order_id
-      WHERE x.tote_id = l.id AND (xo.status IN ('picking', 'picked', 'packing')
-        OR (xo.status IN ('received', 'shortage', 'pickable') AND EXISTS (SELECT 1 FROM stock s WHERE s.location_id = l.id AND s.qty > 0)))
-      ORDER BY x.task_id DESC LIMIT 1)
+      WHERE x.tote_id = l.id AND ${HOLDS('x', 'xo')} ORDER BY x.task_id DESC LIMIT 1)
     LEFT JOIN pick_tasks t ON t.id = pto.task_id LEFT JOIN users u ON u.id = t.user_id
     LEFT JOIN orders o ON o.id = pto.order_id LEFT JOIN clients c ON c.id = o.client_id`;
 const TOTE_COLS = `l.id, l.code, l.zone, l.active, pto.task_id, t.number AS task_number, t.status AS task_status, u.name AS picker,
@@ -54,8 +55,8 @@ const TOTE_COLS = `l.id, l.code, l.zone, l.active, pto.task_id, t.number AS task
       WHEN o.status = 'packing' THEN (SELECT su.name FROM scans sc JOIN users su ON su.id = sc.user_id
         WHERE sc.location_id = l.id AND sc.step = 'CS1' AND sc.ok = 1 ORDER BY sc.id DESC LIMIT 1) END AS worker`;
 // worker: who works on the tote now: the picker while picking, the packer (the last CS1 scan of it) while packing.
-// free: empty and no order; picking: being picked into it; paused: part of its order is in it, the rest
-// waits to be picked; picked: all in, to packing; packing: the packer scanned it (CS1); goods: something
+// free: empty and no order; picking: being picked into it; paused: its order waits to be picked on into
+// it (the picker left; part of it may be in it already); picked: all in, to packing; packing: the packer scanned it (CS1); goods: something
 // is in it without an order
 const toteState = (x) => {
   if (!x.order_id) return x.on_tote > 0 ? 'goods' : 'free';
@@ -114,7 +115,9 @@ export function register(r) {
       LEFT JOIN pick_task_orders pto ON pto.rowid = (SELECT MIN(rowid) FROM pick_task_orders WHERE task_id = t.id) LEFT JOIN orders o ON o.id = pto.order_id
       WHERE t.user_id = ? AND t.status <> 'done' ORDER BY t.id LIMIT 1`, ctx.user.id);
     // the handheld list: who it goes to, its numbers and address, nothing more
-    const pickable = await all(db, `SELECT o.id, o.number, o.external_number, o.customer_name, o.zip, o.city, o.address, o.country
+    const pickable = await all(db, `SELECT o.id, o.number, o.external_number, o.customer_name, o.zip, o.city, o.address, o.country,
+        (SELECT l.code FROM pick_task_orders z JOIN locations l ON l.id = z.tote_id WHERE z.order_id = o.id AND z.tote_id IS NOT NULL
+          ORDER BY z.task_id DESC LIMIT 1) AS tote
       FROM orders o WHERE o.status = 'pickable' ORDER BY o.ship_date, o.created_at, o.id LIMIT 500`);
     const waiting = (await first(db, "SELECT COUNT(*) AS n FROM orders WHERE status = 'pickable'")).n;
     const rounds = LEADS.includes(ctx.user.role_key) ? await all(db, `SELECT t.id, t.number, t.status, t.created_at, t.done_at, u.name AS user_name,
@@ -235,7 +238,7 @@ export function register(r) {
     const prev = await first(db, `SELECT pto.tote_id, l.code FROM pick_task_orders pto JOIN locations l ON l.id = pto.tote_id
       WHERE pto.order_id = ? AND pto.tote_id IS NOT NULL ORDER BY pto.task_id DESC LIMIT 1`, order.id);
     const taken = prev && await first(db, `SELECT 1 FROM pick_task_orders pto JOIN orders o ON o.id = pto.order_id
-      WHERE pto.tote_id = ? AND pto.order_id <> ? AND o.status IN ('picking', 'picked', 'packing') LIMIT 1`, prev.tote_id, order.id);
+      WHERE pto.tote_id = ? AND pto.order_id <> ? AND ${HOLDS('pto', 'o')} LIMIT 1`, prev.tote_id, order.id);
     const tote = prev && !taken ? prev : null;
     await batch(db, [
       stmt(db, 'INSERT INTO pick_task_orders (task_id, order_id, tote_id) VALUES (?, ?, ?)', taskId, order.id, tote ? tote.tote_id : null),
@@ -261,7 +264,7 @@ export function register(r) {
     const tote = await locationByCode(db, d.code);
     if (!tote || tote.kind !== 'tote') throw await scanError(ctx, { step: 'KS5', code: d.code, message: 'Ez nem rekesz.' });
     const busy = await first(db, `SELECT o.number FROM pick_task_orders pto JOIN orders o ON o.id = pto.order_id
-      WHERE pto.tote_id = ? AND o.status IN ('picking', 'picked', 'packing') AND pto.order_id <> ? LIMIT 1`, tote.id, d.order_id);
+      WHERE pto.tote_id = ? AND ${HOLDS('pto', 'o')} AND pto.order_id <> ? LIMIT 1`, tote.id, d.order_id);
     if (busy) throw await scanError(ctx, { step: 'KS5', code: d.code, locationId: tote.id, message: `A(z) ${tote.code} rekesz foglalt: ${busy.number}.` });
     // goods in it are fine when they are this order's (it was in this tote before)
     const ours = await first(db, 'SELECT 1 FROM pick_task_orders WHERE tote_id = ? AND order_id = ? AND task_id <> ? LIMIT 1', tote.id, d.order_id, t.id);
@@ -387,9 +390,9 @@ export function register(r) {
   }, { roles: STAFF });
 
   /* ---------------- Kilépés: the order back to the queue */
-  // Nothing picked yet: as if it was never taken (the task goes). Something picked: it stays in the
-  // tote, the task closes with it; the rest keeps its reservations and is picked next time, by anyone,
-  // into the same tote (see KS1).
+  // No tote scanned yet: as if it was never taken (the task goes). A tote scanned: the order keeps it
+  // (HOLDS), with whatever is picked into it; the task closes; the rest keeps its reservations and is
+  // picked next time, by anyone, into the same tote without a scan (see KS1).
   r.post('/api/picking/:id/leave', async (ctx) => {
     const db = ctx.env.DB;
     const t = await loadTask(ctx, ctx.params.id);
@@ -397,9 +400,10 @@ export function register(r) {
     const detail = await taskDetail(ctx, t.id);
     const started = detail.items.some((i) => i.status !== 'open');
     const live = detail.orders.filter((o) => o.status === 'picking');
+    const keep = started || live.some((o) => o.tote_id);
     const now = nowIso();
     await batch(db, [
-      ...(started ? [
+      ...(keep ? [
         stmt(db, "DELETE FROM pick_items WHERE task_id = ? AND status = 'open'", t.id),
         stmt(db, "UPDATE pick_tasks SET status = 'done', done_at = ? WHERE id = ?", now, t.id),
       ] : [
@@ -408,12 +412,12 @@ export function register(r) {
         stmt(db, 'DELETE FROM pick_tasks WHERE id = ?', t.id),
       ]),
       ...live.map((o) => stmt(db, "UPDATE orders SET status = 'pickable', updated_at = ? WHERE id = ? AND status = 'picking'", now, o.order_id)),
-      ...live.map((o) => eventStmt(ctx, o.order_id, started
-        ? `Kiszedés félbehagyva: ${t.number} (${ctx.user.name}). Ami kész, a rekeszben (${o.tote}) marad; a többi újra kiszedhető.`
+      ...live.map((o) => eventStmt(ctx, o.order_id, o.tote
+        ? `Kiszedés félbehagyva: ${t.number} (${ctx.user.name}). A rekesz (${o.tote}) a rendelésé marad${started ? ', ami kész, benne van' : ''}; a többi újra kiszedhető.`
         : `Kiszedés megszakítva: ${t.number} (${ctx.user.name}). A rendelés újra kiszedhető.`)),
     ]);
     await audit(ctx, { module: 'picking', action: 'leave', entity: 'pick_task', entityId: t.id,
-      summary: `${t.number}: ${live.map((o) => o.number).join(', ')} ${started ? 'félbehagyva' : 'megszakítva'}` });
-    return { ok: true, kept: started };
+      summary: `${t.number}: ${live.map((o) => o.number).join(', ')} ${keep ? 'félbehagyva' : 'megszakítva'}` });
+    return { ok: true, kept: started, tote: live.map((o) => o.tote).find(Boolean) || null };
   }, { roles: STAFF });
 }

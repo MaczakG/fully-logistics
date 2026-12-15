@@ -28,7 +28,7 @@
           <div class="hh-actions"><button class="btn" type="button" data-action="leave" data-id="${a.id}">${FL.icon('sign-out')}Kilépés a megkezdettből</button></div>
           <h2 class="hh-sub">Kiszedhető rendelések</h2>` : ''}
         ${d.pickable.length ? html`<div class="hh-list">${d.pickable.map((o) => html`<button class="hh-item" type="button" data-action="take" data-id="${o.id}">
-          ${FL.icon('package')}<span><b>${o.customer_name}</b><small>${o.number}${o.external_number ? ` · ${o.external_number}` : ''}</small><small>${where(o)}</small></span></button>`)}</div>`
+          ${FL.icon('package')}<span><b>${o.customer_name}</b><small>${o.number}${o.external_number ? ` · ${o.external_number}` : ''}</small><small>${where(o)}</small>${o.tote ? html`<small>Rekesz: <b>${o.tote}</b></small>` : ''}</span></button>`)}</div>`
         : ui.empty('Nincs kiszedhető rendelés.', 'list-checks')}`,
     }));
     ui.bind(root, {
@@ -47,13 +47,13 @@
     return null;
   }
 
-  // Kilépés: the order goes back to the list (Kiszedhető), for anyone; what is in the tote stays there
-  // and the rest is picked into it next time. The picker sees the list again.
+  // Kilépés: the order goes back to the list (Kiszedhető), for anyone; a tote already scanned stays the
+  // order's, with what is in it, and the rest is picked into it next time. The picker sees the list again.
   const leave = (id) => html`<div class="hh-actions"><button class="btn" type="button" data-action="leave" data-id="${id}">${FL.icon('sign-out')}Kilépés</button></div>
-    <p class="muted small">Kilépéskor a rendelés visszakerül a kiszedhetők közé; ami már a rekeszben van, ott marad.</p>`;
+    <p class="muted small">Kilépéskor a rendelés visszakerül a kiszedhetők közé. A beszkennelt rekesz a rendelésé marad, a benne lévő áruval együtt.</p>`;
   const leaveTask = (el, id) => ui.run(el, async () => {
     const r = await api.post(`/api/picking/${id}/leave`, {});
-    ui.toast(r.kept ? 'Kiléptél. A rekeszben lévő áru ott marad, a rendelés újra kiszedhető.' : 'Kiléptél. A rendelés újra kiszedhető.', 'ok');
+    ui.toast(r.tote ? `Kiléptél. A(z) ${r.tote} rekesz a rendelésé marad, a rendelés újra kiszedhető.` : 'Kiléptél. A rendelés újra kiszedhető.', 'ok');
     if (location.hash === HH) FL.reload(); else FL.go(HH);
   });
 

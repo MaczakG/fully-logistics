@@ -128,9 +128,11 @@ Ez a fájl a munka nyilvántartása: döntések, adatmodell, szakaszok. Minden s
   műszakvezető Teendői közé kerül, és amíg ellenőrzi, onnan a rendszer nem foglal. A végén a
   rekeszt a raktáros lezárja (Rekesz lezárása gomb, csomagolóhely-szkennelés nélkül), a rendelés a csomagolásra kerül, és jöhet a következő rendelés.
   Kilépés gomb (`POST /api/picking/:id/leave`): a rendelés újra Kiszedhető, a raktáros a listát látja;
-  ha még semmi sincs a rekeszben, a kiszedés törlődik, különben a rekeszben lévő áru ott marad, a
-  kiszedés lezárul, a maradék foglalása megmarad, és a következő kiszedés ugyanabba a rekeszbe megy
-  (a rekesz állapota addig „Kiszedésre vár”). A lista tetején a megkezdett, el nem hagyott kiszedés
+  ha még nincs beszkennelt rekesz, a kiszedés törlődik; különben a rekesz a rendelésé marad (a benne
+  lévő áruval), a kiszedés lezárul, a maradék foglalása megmarad, és a következő kiszedés ugyanabba a
+  rekeszbe megy (a rekesz állapota addig „Kiszedésre vár”). Egy rendelés a legutóbbi rekeszét a
+  rekeszszkenneléstől a csomagolásig tartja (`HOLDS`), akkor is, ha újra kiszedésre vár; a KS1 lista
+  mutatja a rekeszét. A lista tetején a megkezdett, el nem hagyott kiszedés
   (folytatás vagy kilépés). A rendelés kiválasztásakor a webshop a beállított
   állapotot kapja (ha van). Asztali nézet: Folyamatok > Kiszedés (Komissiók: a
   kiszedés alatt álló és a kiszedhető rendelések sorrendben; Folyamatban lévő kiszedések) és
